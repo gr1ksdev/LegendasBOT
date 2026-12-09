@@ -56,6 +56,20 @@ func (r *Repository) GlobalCaptions(ctx context.Context) (defaultCaption, newPac
 	return read("captions.global_default"), read("captions.global_new_pack")
 }
 
+// BasePrice retorna o preço base da assinatura premium em Stars.
+func (r *Repository) BasePrice(ctx context.Context) int {
+	var raw []byte
+	if err := r.pool.QueryRow(ctx,
+		"SELECT value FROM server_settings WHERE key = 'subscription.base_price'").Scan(&raw); err != nil {
+		return 80
+	}
+	var price int
+	if err := json.Unmarshal(raw, &price); err == nil && price > 0 {
+		return price
+	}
+	return 80
+}
+
 // LogRetentionDays informa por quantos dias manter os logs de canal.
 func (r *Repository) LogRetentionDays(ctx context.Context) int {
 	var raw []byte

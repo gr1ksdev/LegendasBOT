@@ -12,6 +12,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/postbuilder"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/scheduling"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/subscriptions"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/users"
 )
 
@@ -29,6 +30,8 @@ type Handlers struct {
 	Executor      channelpost.NewPackSender
 	Scheduler     *scheduling.ScheduledRepository
 	ScheduleQueue scheduling.Queue
+	Subscriptions *subscriptions.Service
+	BasePrice     func(ctx context.Context) int
 	Sessions      *Sessions
 	Log           *zap.Logger
 

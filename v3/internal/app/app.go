@@ -22,6 +22,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/postbuilder"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/scheduling"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/settings"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/subscriptions"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/users"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/cache"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/config"
@@ -148,6 +149,8 @@ func Run(ctx context.Context, cfg config.Config) error {
 		log:        log,
 	})
 	scheduledService.SetErrorHandler(func(err error) { log.Error("scheduler", zap.Error(err)) })
+
+	subscriptionsService := subscriptions.NewService(subscriptions.NewRepository(pool))
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
@@ -159,6 +162,8 @@ func Run(ctx context.Context, cfg config.Config) error {
 		Executor:             sender,
 		Scheduler:            scheduledRepo,
 		ScheduleQueue:        scheduledQueue,
+		Subscriptions:        subscriptionsService,
+		BasePrice:            settingsRepo.BasePrice,
 		Sessions:             sessions,
 		Log:                  log,
 		BotID:                bot.User.Id,
@@ -248,6 +253,22 @@ func Run(ctx context.Context, cfg config.Config) error {
 	}
 	go scheduledService.Run(runCtx)
 
+	// Expira assinaturas vencidas a cada hora.
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			if _, err := subscriptionsService.ExpireDue(runCtx); err != nil && runCtx.Err() == nil {
+				log.Warn("expirar assinaturas", zap.Error(err))
+			}
+			select {
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+
 	// Retenção dos logs de canal: limpa no boot e a cada 6h.
 	go func() {
 		purge := func() {
@@ -313,7 +334,7 @@ func (a *app) pollUpdates(ctx context.Context) {
 		updates, err := a.bot.GetUpdates(&gotgbot.GetUpdatesOpts{
 			Offset:         offset,
 			Timeout:        10,
-			AllowedUpdates: []string{"channel_post", "message", "my_chat_member", "callback_query", "inline_query"},
+			AllowedUpdates: []string{"channel_post", "message", "my_chat_member", "callback_query", "inline_query", "pre_checkout_query"},
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -360,8 +381,20 @@ func (a *app) handleUpdate(ctx context.Context, u *gotgbot.Update) {
 		if err := a.handlers.InlineQuery(ctx, u.InlineQuery); err != nil {
 			a.log.Error("inline_query", zap.Error(err))
 		}
+	case u.PreCheckoutQuery != nil:
+		if err := a.handlers.PreCheckout(ctx, u.PreCheckoutQuery); err != nil {
+			a.log.Error("pre_checkout", zap.Error(err))
+		}
 	case u.Message != nil:
 		switch {
+		case u.Message.SuccessfulPayment != nil:
+			if err := a.handlers.SuccessfulPayment(ctx, u.Message); err != nil {
+				a.log.Error("successful_payment", zap.Error(err))
+			}
+		case strings.HasPrefix(u.Message.Text, "/premium"):
+			if err := a.handlers.PremiumCommand(ctx, u.Message); err != nil {
+				a.log.Error("premium", zap.Error(err))
+			}
 		case strings.HasPrefix(u.Message.Text, "/start"):
 			if err := a.handlers.StartCommand(ctx, u.Message); err != nil {
 				a.log.Error("start", zap.Error(err))
