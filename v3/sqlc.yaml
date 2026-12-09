@@ -28,3 +28,14 @@ sql:
         out: "internal/domains/events/db"
         sql_package: "pgx/v5"
         emit_json_tags: false
+  - engine: "postgresql"
+    schema:
+      - "internal/platform/database/migrations/000001_init.up.sql"
+      - "internal/platform/database/migrations/000002_channel_bot_reactions.up.sql"
+    queries: "internal/domains/users/queries"
+    gen:
+      go:
+        package: "usersdb"
+        out: "internal/domains/users/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: false
