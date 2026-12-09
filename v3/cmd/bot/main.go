@@ -43,6 +43,11 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := database.Migrate(cfg.DatabaseURL); err != nil {
+		return err
+	}
+	log.Info("migrações aplicadas")
+
 	db, err := database.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err

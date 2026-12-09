@@ -32,6 +32,7 @@ go.work.sum
 *.dat
 *.rdb
 *.sql
+!**/migrations/*.sql
 *.dmp
 /tmp/*
 
