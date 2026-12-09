@@ -1,0 +1,166 @@
+// Package channels carrega a configuração de canais do banco.
+package channels
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"github.com/google/uuid"
+
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
+	channelsdb "github.com/leirbagxis/FreddyBot/v3/internal/domains/channels/db"
+)
+
+// Repository implementa channelpost.ChannelProvider sobre as queries sqlc.
+type Repository struct {
+	q *channelsdb.Queries
+}
+
+// New cria o repositório a partir de um pool/tx do pgx.
+func New(dbtx channelsdb.DBTX) *Repository {
+	return &Repository{q: channelsdb.New(dbtx)}
+}
+
+var _ channelpost.ChannelProvider = (*Repository)(nil)
+
+// GetChannel monta o agregado do canal: settings, legenda padrão com
+// permissões, legendas customizadas com botões, botões default, separador e
+// blacklist do dono. Retorna nil quando o canal não existe.
+func (r *Repository) GetChannel(ctx context.Context, id int64) (*channelpost.Channel, error) {
+	row, err := r.q.GetChannel(ctx, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	ch := &channelpost.Channel{ID: row.ID, Title: row.Title, OwnerID: row.OwnerID}
+
+	settings, err := r.q.GetChannelSettings(ctx, id)
+	switch {
+	case err == nil:
+		ch.DynamicLinks = settings.DynamicLinks
+		ch.DLBotButtons = settings.DlBotButtons
+		ch.DLBotCaptions = settings.DlBotCaptions
+		ch.DLBotReactions = settings.DlBotReactions
+		ch.Reactions = parseStringList(settings.BotReactions)
+		ch.ReactionPosition = int(settings.BotReactionsPosition)
+		ch.NativeReactionsEnabled = settings.NativeReactionsEnabled
+		ch.NativeReactionMode = settings.NativeReactionMode
+		ch.NativeReactions = parseStringList(settings.NativeReactions)
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
+
+	if blacklisted, err := r.q.IsUserBlacklisted(ctx, row.OwnerID); err == nil {
+		ch.OwnerBlacklisted = blacklisted
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	var (
+		captionIDs       []uuid.UUID
+		defaultCaptionID uuid.UUID
+	)
+
+	if caption, err := r.q.GetDefaultCaption(ctx, id); err == nil {
+		defaultCaptionID = caption.ID
+		captionIDs = append(captionIDs, caption.ID)
+		ch.DefaultCaption = &channelpost.Caption{
+			Text:         caption.Text,
+			EntitiesJSON: string(caption.Entities),
+			UseEntities:  caption.UseEntities,
+			LinkPreview:  caption.LinkPreview,
+		}
+
+		if perm, err := r.q.GetMessagePermissions(ctx, caption.ID); err == nil {
+			ch.MessagePermissions = &channelpost.MessagePermissions{
+				LinkPreview: perm.LinkPreview, Message: perm.Message, Audio: perm.Audio,
+				Video: perm.Video, Photo: perm.Photo, Document: perm.Document,
+				Sticker: perm.Sticker, GIF: perm.Gif, Reactions: perm.Reactions,
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+
+		if perm, err := r.q.GetButtonPermissions(ctx, caption.ID); err == nil {
+			ch.ButtonPermissions = &channelpost.ButtonPermissions{
+				Message: perm.Message, Audio: perm.Audio, Video: perm.Video,
+				Photo: perm.Photo, Document: perm.Document, Sticker: perm.Sticker, GIF: perm.Gif,
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	custom, err := r.q.ListCustomCaptions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	customIndex := map[uuid.UUID]int{}
+	for _, cc := range custom {
+		ch.CustomCaptions = append(ch.CustomCaptions, channelpost.Caption{
+			Code:         cc.Code.String,
+			Text:         cc.Text,
+			EntitiesJSON: string(cc.Entities),
+			UseEntities:  cc.UseEntities,
+			LinkPreview:  cc.LinkPreview,
+		})
+		customIndex[cc.ID] = len(ch.CustomCaptions) - 1
+		captionIDs = append(captionIDs, cc.ID)
+	}
+
+	if len(captionIDs) > 0 {
+		buttons, err := r.q.ListCaptionButtons(ctx, captionIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range buttons {
+			btn := channelpost.Button{
+				ID:    b.ID.String(),
+				Label: b.Label,
+				URL:   b.Url,
+				Style: b.Style.String,
+				Row:   int(b.Row),
+				Col:   int(b.Col),
+			}
+			if ch.DefaultCaption != nil && b.CaptionID == defaultCaptionID {
+				ch.Buttons = append(ch.Buttons, btn)
+				ch.DefaultCaption.Buttons = append(ch.DefaultCaption.Buttons, btn)
+			}
+			if idx, ok := customIndex[b.CaptionID]; ok {
+				ch.CustomCaptions[idx].Buttons = append(ch.CustomCaptions[idx].Buttons, btn)
+			}
+		}
+	}
+
+	if sep, err := r.q.GetSeparator(ctx, id); err == nil {
+		ch.Separator = &channelpost.Separator{
+			Type:          sep.Type,
+			StickerFileID: sep.StickerFileID.String,
+			EmojiText:     sep.EmojiText.String,
+			EmojiID:       sep.EmojiID.String,
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	return ch, nil
+}
+
+// parseStringList converte um JSONB de []string.
+func parseStringList(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	return out
+}

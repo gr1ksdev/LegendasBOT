@@ -281,7 +281,6 @@ ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title, invite_url=EXCLUDED.invite_
 
 func migrateChannelSettings(m *migrator) error {
 	tr := m.rep.table("channel_settings")
-	reactionsSkipped := 0
 
 	err := m.query(`SELECT id, new_pack_caption, new_pack_message_buttons, new_pack_sticker_buttons,
 			new_pack_message_position, new_pack_reply_to_sticker, reaction_position, dynamic_links,
@@ -289,14 +288,11 @@ func migrateChannelSettings(m *migrator) error {
 			native_reactions, native_reaction_mode, reactions, updated_at FROM channels`, func(row map[string]any) error {
 		tr.source++
 		channelID := i64(row["id"])
-		if str(row["reactions"]) != "" {
-			reactionsSkipped++
-		}
 		err := m.execRow(`INSERT INTO channel_settings (channel_id, new_pack_caption, new_pack_buttons,
 	new_pack_sticker_buttons, new_pack_position, new_pack_reply_sticker, reaction_position, dynamic_links,
 	dl_bot_buttons, dl_bot_captions, dl_bot_reactions, native_reactions_enabled, native_reactions,
-	native_reaction_mode, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15)
+	native_reaction_mode, bot_reactions, bot_reactions_position, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15::jsonb,$16,$17)
 ON CONFLICT (channel_id) DO UPDATE SET new_pack_caption=EXCLUDED.new_pack_caption,
 	new_pack_buttons=EXCLUDED.new_pack_buttons, new_pack_sticker_buttons=EXCLUDED.new_pack_sticker_buttons,
 	new_pack_position=EXCLUDED.new_pack_position, new_pack_reply_sticker=EXCLUDED.new_pack_reply_sticker,
@@ -304,6 +300,7 @@ ON CONFLICT (channel_id) DO UPDATE SET new_pack_caption=EXCLUDED.new_pack_captio
 	dl_bot_buttons=EXCLUDED.dl_bot_buttons, dl_bot_captions=EXCLUDED.dl_bot_captions,
 	dl_bot_reactions=EXCLUDED.dl_bot_reactions, native_reactions_enabled=EXCLUDED.native_reactions_enabled,
 	native_reactions=EXCLUDED.native_reactions, native_reaction_mode=EXCLUDED.native_reaction_mode,
+	bot_reactions=EXCLUDED.bot_reactions, bot_reactions_position=EXCLUDED.bot_reactions_position,
 	updated_at=EXCLUDED.updated_at`,
 			channelID, nullableString(str(row["new_pack_caption"])),
 			boolVal(row["new_pack_message_buttons"]), boolVal(row["new_pack_sticker_buttons"]),
@@ -311,7 +308,8 @@ ON CONFLICT (channel_id) DO UPDATE SET new_pack_caption=EXCLUDED.new_pack_captio
 			i64(row["reaction_position"]), boolVal(row["dynamic_links"]),
 			boolVal(row["dl_bot_buttons"]), boolVal(row["dl_bot_captions"]), boolVal(row["dl_bot_reactions"]),
 			boolVal(row["native_reactions_enabled"]), jsonOrEmptyArray(str(row["native_reactions"])),
-			str(row["native_reaction_mode"]), timeOrNow(timeVal(row["updated_at"])))
+			str(row["native_reaction_mode"]), splitReactionsJSON(str(row["reactions"])), i64(row["reaction_position"]),
+			timeOrNow(timeVal(row["updated_at"])))
 		if err != nil {
 			tr.fail(err)
 			return nil
@@ -320,10 +318,23 @@ ON CONFLICT (channel_id) DO UPDATE SET new_pack_caption=EXCLUDED.new_pack_captio
 		tr.key(fmt.Sprintf("settings:%d", channelID))
 		return nil
 	})
-	if reactionsSkipped > 0 {
-		m.rep.note(fmt.Sprintf("%d canal(is) com campo reactions preenchido: não migrado (v3 ainda não tem coluna equivalente)", reactionsSkipped))
-	}
 	return err
+}
+
+// splitReactionsJSON converte a lista separada por vírgula da v2 em JSON.
+func splitReactionsJSON(raw string) string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
 }
 
 func migrateSeparators(m *migrator) error {

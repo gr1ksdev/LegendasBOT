@@ -1,0 +1,19 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    schema:
+      - "internal/platform/database/migrations/000001_init.up.sql"
+      - "internal/platform/database/migrations/000002_channel_bot_reactions.up.sql"
+    queries: "internal/domains/channels/queries"
+    gen:
+      go:
+        package: "channelsdb"
+        out: "internal/domains/channels/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: false
+        emit_interface: false
+        overrides:
+          - db_type: "uuid"
+            go_type: "github.com/google/uuid.UUID"
+          - db_type: "jsonb"
+            go_type: "encoding/json.RawMessage"
