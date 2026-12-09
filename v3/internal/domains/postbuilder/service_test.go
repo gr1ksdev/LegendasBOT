@@ -8,7 +8,7 @@ import (
 )
 
 func newTestService() *Service {
-	return NewService(NewMemoryStore())
+	return NewService(NewMemoryStore(), nil)
 }
 
 func TestFullFlow(t *testing.T) {

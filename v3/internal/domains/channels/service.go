@@ -185,6 +185,11 @@ func (s *Service) CountByOwner(ctx context.Context, ownerID int64) (int64, error
 	return New(s.pool).q.CountChannelsByOwner(ctx, ownerID)
 }
 
+// ListByOwner lista os canais do usuário.
+func (s *Service) ListByOwner(ctx context.Context, ownerID int64) ([]ChannelSummary, error) {
+	return New(s.pool).ListByOwner(ctx, ownerID)
+}
+
 func nullableText(s string) pgtype.Text {
 	return pgtype.Text{String: s, Valid: s != ""}
 }

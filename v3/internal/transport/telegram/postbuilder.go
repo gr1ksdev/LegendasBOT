@@ -8,6 +8,7 @@ import (
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
 
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/postbuilder"
 )
 
@@ -86,9 +87,136 @@ func (h *Handlers) PostBuilderCallback(ctx context.Context, cq *gotgbot.Callback
 			return h.postBuilderError(ctx, chatID, postbuilder.ErrNoSession)
 		}
 		return h.sendPostBuilderPreview(ctx, chatID, session)
+
+	case data == "pb-save-template":
+		if _, err := h.PostBuilder.BeginTemplateName(ctx, userID); err != nil {
+			return h.postBuilderError(ctx, chatID, err)
+		}
+		return h.sendText(ctx, chatID, "💾 Envie um <b>nome</b> para salvar o template:")
+
+	case data == "pb-templates":
+		return h.sendTemplateList(ctx, chatID, userID)
+
+	case strings.HasPrefix(data, "pb-load-template:"):
+		session, err := h.PostBuilder.LoadTemplate(ctx, userID, strings.TrimPrefix(data, "pb-load-template:"))
+		if err != nil {
+			return h.postBuilderError(ctx, chatID, err)
+		}
+		return h.sendPostBuilderMenu(ctx, chatID, session)
+
+	case strings.HasPrefix(data, "pb-del-template:"):
+		if err := h.PostBuilder.DeleteTemplate(ctx, userID, strings.TrimPrefix(data, "pb-del-template:")); err != nil {
+			_ = h.sendText(ctx, chatID, "❌ "+err.Error())
+		}
+		return h.sendTemplateList(ctx, chatID, userID)
+
+	case data == "pb-send":
+		return h.sendChannelPicker(ctx, chatID, userID)
+
+	case strings.HasPrefix(data, "pb-send-to:"):
+		channelID, err := strconv.ParseInt(strings.TrimPrefix(data, "pb-send-to:"), 10, 64)
+		if err != nil {
+			return h.sendText(ctx, chatID, "❌ Canal inválido.")
+		}
+		return h.sendPostToChannel(ctx, chatID, userID, channelID)
 	}
 
 	return nil
+}
+
+// sendTemplateList mostra os templates salvos com carregar/excluir.
+func (h *Handlers) sendTemplateList(ctx context.Context, chatID, userID int64) error {
+	templates, err := h.PostBuilder.ListTemplates(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if len(templates) == 0 {
+		return h.sendText(ctx, chatID, "📂 Nenhum template salvo ainda.")
+	}
+
+	rows := make([][]gotgbot.InlineKeyboardButton, 0, len(templates))
+	for _, tpl := range templates {
+		rows = append(rows, []gotgbot.InlineKeyboardButton{
+			{Text: "📂 " + tpl.Name, CallbackData: "pb-load-template:" + tpl.ID},
+			{Text: "🗑", CallbackData: "pb-del-template:" + tpl.ID},
+		})
+	}
+
+	_, err = h.Bot.SendMessageWithContext(ctx, chatID, "📂 <b>Seus templates</b>", &gotgbot.SendMessageOpts{
+		ParseMode:   parseHTML,
+		ReplyMarkup: gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows},
+	})
+	return err
+}
+
+// sendChannelPicker lista os canais do usuário para envio.
+func (h *Handlers) sendChannelPicker(ctx context.Context, chatID, userID int64) error {
+	list, err := h.Channels.ListByOwner(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		return h.sendText(ctx, chatID, "📢 Você não tem canais vinculados.")
+	}
+
+	rows := make([][]gotgbot.InlineKeyboardButton, 0, len(list))
+	for _, ch := range list {
+		rows = append(rows, []gotgbot.InlineKeyboardButton{
+			{Text: "📢 " + ch.Title, CallbackData: fmt.Sprintf("pb-send-to:%d", ch.ID)},
+		})
+	}
+
+	_, err = h.Bot.SendMessageWithContext(ctx, chatID, "📤 <b>Enviar para qual canal?</b>", &gotgbot.SendMessageOpts{
+		ParseMode:   parseHTML,
+		ReplyMarkup: gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows},
+	})
+	return err
+}
+
+// sendPostToChannel envia o rascunho atual para o canal escolhido.
+func (h *Handlers) sendPostToChannel(ctx context.Context, chatID, userID, channelID int64) error {
+	session, err := h.PostBuilder.Get(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if session == nil {
+		return h.postBuilderError(ctx, chatID, postbuilder.ErrNoSession)
+	}
+
+	preview := h.PostBuilder.Preview(session)
+	if preview.Empty() {
+		return h.sendText(ctx, chatID, "❌ O post está vazio.")
+	}
+
+	var keyboard *channelpost.Keyboard
+	if len(preview.Buttons) > 0 {
+		keyboard = &channelpost.Keyboard{}
+		for _, b := range preview.Buttons {
+			keyboard.Rows = append(keyboard.Rows, []channelpost.KeyboardButton{{Label: b.Text, URL: b.URL}})
+		}
+	}
+
+	if preview.MediaFileID != "" {
+		_, err = h.Executor.SendMedia(ctx, channelpost.MediaMessageRequest{
+			ChatID:      channelID,
+			MediaType:   preview.MediaType,
+			MediaFileID: preview.MediaFileID,
+			Caption:     preview.Text,
+			ParseMode:   parseHTML,
+			Keyboard:    keyboard,
+		})
+	} else {
+		_, err = h.Executor.SendMessage(ctx, channelpost.MessageRequest{
+			ChatID:    channelID,
+			Text:      preview.Text,
+			ParseMode: parseHTML,
+			Keyboard:  keyboard,
+		})
+	}
+	if err != nil {
+		return h.sendText(ctx, chatID, "❌ Falha ao enviar: "+err.Error())
+	}
+	return h.sendText(ctx, chatID, "✅ Post enviado ao canal.")
 }
 
 // PostBuilderText consome texto quando a sessão está esperando entrada.
@@ -100,7 +228,8 @@ func (h *Handlers) PostBuilderText(ctx context.Context, msg *gotgbot.Message) (b
 
 	switch session.Step {
 	case postbuilder.StepTitle, postbuilder.StepBody, postbuilder.StepFooter,
-		postbuilder.StepButton, postbuilder.StepButtonURL, postbuilder.StepReactions:
+		postbuilder.StepButton, postbuilder.StepButtonURL, postbuilder.StepReactions,
+		postbuilder.StepTemplateName:
 	default:
 		return false, nil
 	}
@@ -183,8 +312,9 @@ func postBuilderMenuKeyboard(session *postbuilder.Session) gotgbot.InlineKeyboar
 		{btn("🖼 Mídia", "pb-media"), btn("✏️ Título", "pb-title")},
 		{btn("📝 Corpo", "pb-body"), btn("🔻 Rodapé", "pb-footer")},
 		{btn("🎭 Reações", "pb-reactions"), btn("🔗 Adicionar Botão", "pb-add-button")},
-		{btn("👀 Preview", "pb-preview"), btn("🧹 Limpar", "pb-clear")},
-		{btn("❌ Cancelar", "pb-cancel")},
+		{btn("💾 Salvar", "pb-save-template"), btn("📂 Templates", "pb-templates")},
+		{btn("📤 Enviar", "pb-send"), btn("👀 Preview", "pb-preview")},
+		{btn("🧹 Limpar", "pb-clear"), btn("❌ Cancelar", "pb-cancel")},
 	}
 
 	for i, b := range session.Post.Buttons {

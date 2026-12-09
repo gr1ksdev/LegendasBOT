@@ -119,7 +119,7 @@ func (s *BotAPISender) SendSeparator(ctx context.Context, req channelpost.Separa
 }
 
 func (s *BotAPISender) SendMessage(ctx context.Context, req channelpost.MessageRequest) (int, error) {
-	opts := &gotgbot.SendMessageOpts{ReplyMarkup: keyboardToGotgbot(req.Keyboard)}
+	opts := &gotgbot.SendMessageOpts{ReplyMarkup: keyboardToGotgbot(req.Keyboard), ParseMode: req.ParseMode}
 	if req.DisableLinkPreview {
 		opts.LinkPreviewOptions = &gotgbot.LinkPreviewOptions{IsDisabled: true}
 	}
@@ -131,6 +131,32 @@ func (s *BotAPISender) SendMessage(ctx context.Context, req channelpost.MessageR
 	}
 
 	msg, err := s.bot.SendMessageWithContext(ctx, req.ChatID, req.Text, opts)
+	if err != nil {
+		return 0, err
+	}
+	return int(msg.MessageId), nil
+}
+
+func (s *BotAPISender) SendMedia(ctx context.Context, req channelpost.MediaMessageRequest) (int, error) {
+	file := gotgbot.InputFileByID(req.MediaFileID)
+	keyboard := keyboardToGotgbot(req.Keyboard)
+
+	var (
+		msg *gotgbot.Message
+		err error
+	)
+	switch req.MediaType {
+	case "video":
+		msg, err = s.bot.SendVideoWithContext(ctx, req.ChatID, file, &gotgbot.SendVideoOpts{Caption: req.Caption, ParseMode: req.ParseMode, ReplyMarkup: keyboard})
+	case "animation":
+		msg, err = s.bot.SendAnimationWithContext(ctx, req.ChatID, file, &gotgbot.SendAnimationOpts{Caption: req.Caption, ParseMode: req.ParseMode, ReplyMarkup: keyboard})
+	case "document":
+		msg, err = s.bot.SendDocumentWithContext(ctx, req.ChatID, file, &gotgbot.SendDocumentOpts{Caption: req.Caption, ParseMode: req.ParseMode, ReplyMarkup: keyboard})
+	case "audio":
+		msg, err = s.bot.SendAudioWithContext(ctx, req.ChatID, file, &gotgbot.SendAudioOpts{Caption: req.Caption, ParseMode: req.ParseMode, ReplyMarkup: keyboard})
+	default:
+		msg, err = s.bot.SendPhotoWithContext(ctx, req.ChatID, file, &gotgbot.SendPhotoOpts{Caption: req.Caption, ParseMode: req.ParseMode, ReplyMarkup: keyboard})
+	}
 	if err != nil {
 		return 0, err
 	}

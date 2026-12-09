@@ -8,14 +8,15 @@ import "time"
 type Step string
 
 const (
-	StepMenu      Step = "menu"
-	StepMedia     Step = "media"
-	StepTitle     Step = "title"
-	StepBody      Step = "body"
-	StepFooter    Step = "footer"
-	StepReactions Step = "reactions"
-	StepButton    Step = "button_text"
-	StepButtonURL Step = "button_url"
+	StepMenu         Step = "menu"
+	StepMedia        Step = "media"
+	StepTitle        Step = "title"
+	StepBody         Step = "body"
+	StepFooter       Step = "footer"
+	StepReactions    Step = "reactions"
+	StepButton       Step = "button_text"
+	StepButtonURL    Step = "button_url"
+	StepTemplateName Step = "template_name"
 )
 
 // Field identifica um campo textual do post.

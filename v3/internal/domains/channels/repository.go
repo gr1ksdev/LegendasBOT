@@ -162,6 +162,25 @@ func (r *Repository) GetChannel(ctx context.Context, id int64) (*channelpost.Cha
 	return ch, nil
 }
 
+// ChannelSummary é a visão curta de um canal.
+type ChannelSummary struct {
+	ID    int64
+	Title string
+}
+
+// ListByOwner lista id e título dos canais do usuário.
+func (r *Repository) ListByOwner(ctx context.Context, ownerID int64) ([]ChannelSummary, error) {
+	rows, err := r.q.ListChannelsByOwner(ctx, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ChannelSummary, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ChannelSummary{ID: row.ID, Title: row.Title})
+	}
+	return out, nil
+}
+
 // parseStringList converte um JSONB de []string.
 func parseStringList(raw json.RawMessage) []string {
 	if len(raw) == 0 {

@@ -39,3 +39,19 @@ sql:
         out: "internal/domains/users/db"
         sql_package: "pgx/v5"
         emit_json_tags: false
+  - engine: "postgresql"
+    schema:
+      - "internal/platform/database/migrations/000001_init.up.sql"
+      - "internal/platform/database/migrations/000002_channel_bot_reactions.up.sql"
+    queries: "internal/domains/postbuilder/queries"
+    gen:
+      go:
+        package: "postbuilderdb"
+        out: "internal/domains/postbuilder/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: false
+        overrides:
+          - db_type: "uuid"
+            go_type: "github.com/google/uuid.UUID"
+          - db_type: "jsonb"
+            go_type: "encoding/json.RawMessage"

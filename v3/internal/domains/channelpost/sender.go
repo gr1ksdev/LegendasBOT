@@ -41,6 +41,16 @@ type SeparatorRequest struct {
 	Separator Separator
 }
 
+// MediaMessageRequest envia uma mídia com legenda e teclado.
+type MediaMessageRequest struct {
+	ChatID      int64
+	MediaType   string
+	MediaFileID string
+	Caption     string
+	ParseMode   string
+	Keyboard    *Keyboard
+}
+
 // Sender é o executor de saída da v3 (Bot API hoje, MTProto depois).
 type Sender interface {
 	EditMessage(ctx context.Context, req EditMessageRequest) error
@@ -48,6 +58,7 @@ type Sender interface {
 	EditReplyMarkup(ctx context.Context, req EditMarkupRequest) error
 	SetReaction(ctx context.Context, req ReactionRequest) error
 	SendSeparator(ctx context.Context, req SeparatorRequest) error
+	SendMedia(ctx context.Context, req MediaMessageRequest) (int, error)
 }
 
 // SendStage aplica a edição final no post do canal.

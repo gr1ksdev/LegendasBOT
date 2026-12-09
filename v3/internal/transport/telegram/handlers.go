@@ -25,6 +25,7 @@ type Handlers struct {
 	ChannelRead channelpost.ChannelProvider
 	Users       *users.Repository
 	PostBuilder *postbuilder.Service
+	Executor    channelpost.NewPackSender
 	Sessions    *Sessions
 	Log         *zap.Logger
 

@@ -28,13 +28,14 @@ type Store interface {
 
 // Service aplica as transições do builder.
 type Service struct {
-	store Store
-	now   func() time.Time
+	store     Store
+	templates TemplateStore
+	now       func() time.Time
 }
 
-// NewService cria o serviço.
-func NewService(store Store) *Service {
-	return &Service{store: store, now: time.Now}
+// NewService cria o serviço. templates pode ser nil (sem persistência).
+func NewService(store Store, templates TemplateStore) *Service {
+	return &Service{store: store, templates: templates, now: time.Now}
 }
 
 // Start (re)inicia a sessão do usuário no menu.
@@ -125,6 +126,10 @@ func (s *Service) InputText(ctx context.Context, userID int64, text string) (*Se
 		session.Draft = Button{}
 	case StepReactions:
 		session.Post.Reactions = splitReactions(text)
+	case StepTemplateName:
+		if _, err := s.saveTemplate(ctx, userID, text); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnexpectedStep, session.Step)
 	}

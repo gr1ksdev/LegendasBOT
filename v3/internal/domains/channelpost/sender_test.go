@@ -29,6 +29,9 @@ func (f *fakeSender) SetReaction(_ context.Context, req ReactionRequest) error {
 	return nil
 }
 func (f *fakeSender) SendSeparator(context.Context, SeparatorRequest) error { return nil }
+func (f *fakeSender) SendMedia(context.Context, MediaMessageRequest) (int, error) {
+	return 0, nil
+}
 
 func sendCtx(mt MessageType) *Context {
 	return &Context{

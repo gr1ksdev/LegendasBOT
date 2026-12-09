@@ -125,7 +125,10 @@ func Run(ctx context.Context, cfg config.Config) error {
 	sessions := tgtransport.NewSessions(rdb.Client, 10*time.Minute)
 	channelService := channels.NewService(pool)
 	usersRepo := users.New(pool)
-	postBuilderService := postbuilder.NewService(postbuilder.NewRedisStore(rdb.Client, 2*time.Hour))
+	postBuilderService := postbuilder.NewService(
+		postbuilder.NewRedisStore(rdb.Client, 2*time.Hour),
+		postbuilder.NewTemplateRepository(pool),
+	)
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
@@ -134,6 +137,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		ChannelRead:          channelRepo,
 		Users:                usersRepo,
 		PostBuilder:          postBuilderService,
+		Executor:             sender,
 		Sessions:             sessions,
 		Log:                  log,
 		BotID:                bot.User.Id,

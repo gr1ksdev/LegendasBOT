@@ -25,6 +25,9 @@ func (f *fakeNewPackSender) EditReplyMarkup(_ context.Context, req EditMarkupReq
 	return nil
 }
 func (f *fakeNewPackSender) SetReaction(context.Context, ReactionRequest) error { return nil }
+func (f *fakeNewPackSender) SendMedia(context.Context, MediaMessageRequest) (int, error) {
+	return 0, nil
+}
 func (f *fakeNewPackSender) SendSeparator(_ context.Context, req SeparatorRequest) error {
 	f.separators = append(f.separators, req)
 	return nil

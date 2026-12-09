@@ -20,6 +20,7 @@ type StickerSet struct {
 type MessageRequest struct {
 	ChatID             int64
 	Text               string
+	ParseMode          string
 	Keyboard           *Keyboard
 	DisableLinkPreview bool
 	ReplyToMessageID   int

@@ -53,6 +53,9 @@ SELECT owner_id FROM channels WHERE id = $1;
 -- name: CountChannelsByOwner :one
 SELECT count(*) FROM channels WHERE owner_id = $1;
 
+-- name: ListChannelsByOwner :many
+SELECT id, title FROM channels WHERE owner_id = $1 ORDER BY title;
+
 -- name: InsertChannel :exec
 INSERT INTO channels (id, title, username, invite_url, owner_id)
 VALUES ($1, $2, $3, $4, $5);

@@ -399,6 +399,35 @@ func (q *Queries) ListCaptionButtons(ctx context.Context, captionIds []uuid.UUID
 	return items, nil
 }
 
+const listChannelsByOwner = `-- name: ListChannelsByOwner :many
+SELECT id, title FROM channels WHERE owner_id = $1 ORDER BY title
+`
+
+type ListChannelsByOwnerRow struct {
+	ID    int64
+	Title string
+}
+
+func (q *Queries) ListChannelsByOwner(ctx context.Context, ownerID int64) ([]ListChannelsByOwnerRow, error) {
+	rows, err := q.db.Query(ctx, listChannelsByOwner, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChannelsByOwnerRow
+	for rows.Next() {
+		var i ListChannelsByOwnerRow
+		if err := rows.Scan(&i.ID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCustomCaptions = `-- name: ListCustomCaptions :many
 SELECT id, channel_id, code, text, entities, use_entities, link_preview
 FROM captions
