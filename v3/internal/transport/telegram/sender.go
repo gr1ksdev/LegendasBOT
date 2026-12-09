@@ -3,20 +3,48 @@ package telegram
 
 import (
 	"context"
+	"sync"
+	"time"
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
 
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 )
 
-// BotAPISender implementa channelpost.Sender usando a Bot API (gotgbot).
+// BotAPISender implementa channelpost.Sender e channelpost.SeparatorGuard
+// usando a Bot API (gotgbot).
 type BotAPISender struct {
 	bot *gotgbot.Bot
+
+	mu            sync.Mutex
+	lastSeparator map[int64]time.Time
 }
 
 // NewBotAPISender cria o sender a partir do bot da gotgbot.
 func NewBotAPISender(bot *gotgbot.Bot) *BotAPISender {
-	return &BotAPISender{bot: bot}
+	return &BotAPISender{bot: bot, lastSeparator: map[int64]time.Time{}}
+}
+
+var _ channelpost.SeparatorGuard = (*BotAPISender)(nil)
+
+// RecentlySent informa se o bot enviou um separador no canal há pouco tempo.
+func (s *BotAPISender) RecentlySent(channelID int64, within time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, ok := s.lastSeparator[channelID]
+	return ok && time.Since(at) <= within
+}
+
+func (s *BotAPISender) markSeparator(channelID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for id, at := range s.lastSeparator {
+		if now.Sub(at) > time.Hour {
+			delete(s.lastSeparator, id)
+		}
+	}
+	s.lastSeparator[channelID] = now
 }
 
 func (s *BotAPISender) EditMessage(ctx context.Context, req channelpost.EditMessageRequest) error {
@@ -73,6 +101,8 @@ func (s *BotAPISender) SetReaction(ctx context.Context, req channelpost.Reaction
 }
 
 func (s *BotAPISender) SendSeparator(ctx context.Context, req channelpost.SeparatorRequest) error {
+	s.markSeparator(req.ChatID)
+
 	if req.Separator.Type == "custom_emoji" {
 		if req.Separator.EmojiText == "" {
 			return nil

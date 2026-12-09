@@ -88,6 +88,19 @@ func SendStage(sender Sender) Stage {
 	}
 }
 
+// SeparatorStage envia o separador configurado após o post.
+func SeparatorStage(sender Sender) Stage {
+	return func(ctx *Context) error {
+		if sender == nil || ctx.Channel == nil || ctx.Channel.Separator == nil {
+			return nil
+		}
+		return sender.SendSeparator(ctx.context(), SeparatorRequest{
+			ChatID:    ctx.Post.ChatID,
+			Separator: *ctx.Channel.Separator,
+		})
+	}
+}
+
 // NativeReactionStage reage ao post quando habilitado no canal.
 // pick escolhe uma reação; se nil, usa a primeira disponível.
 func NativeReactionStage(sender Sender, pick func([]string) string) Stage {

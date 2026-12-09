@@ -1,0 +1,320 @@
+// Package app monta e executa a aplicação v3 (bot + API + workers).
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/PaulSonOfLars/gotgbot/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
+
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/settings"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/cache"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/config"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/database"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/health"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/logger"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/queue"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/telemetry"
+	"github.com/leirbagxis/FreddyBot/v3/internal/transport/httpapi"
+	"github.com/leirbagxis/FreddyBot/v3/internal/transport/httpapi/auth"
+	tgtransport "github.com/leirbagxis/FreddyBot/v3/internal/transport/telegram"
+)
+
+const (
+	streamKey   = "pipeline:updates"
+	streamGroup = "workers"
+	workerCount = 8
+	jobTimeout  = 30 * time.Second
+)
+
+type app struct {
+	cfg config.Config
+	log *zap.Logger
+
+	bot        *gotgbot.Bot
+	pool       *pgxpool.Pool
+	rdb        *cache.Client
+	tel        *telemetry.Telemetry
+	stream     *queue.Stream
+	idem       *queue.Idempotency
+	collector  *channelpost.MediaGroupCollector
+	pipeline   *channelpost.Pipeline
+	httpServer *http.Server
+	workers    sync.WaitGroup
+
+	// channelLocks serializa o processamento por canal (posts do mesmo canal
+	// nunca rodam em paralelo), como na v2.
+	channelLocks sync.Map // int64 -> *sync.Mutex
+}
+
+// Run sobe a v3 e bloqueia até o contexto ser cancelado.
+func Run(ctx context.Context, cfg config.Config) error {
+	log, err := logger.New(cfg.AppEnv)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = log.Sync() }()
+
+	if err := database.Migrate(cfg.DatabaseURL); err != nil {
+		return err
+	}
+	log.Info("migrações aplicadas")
+
+	pool, err := database.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	rdb, err := cache.Open(ctx, cfg.RedisURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rdb.Close() }()
+
+	tel, err := telemetry.New(telemetry.Config{Addr: cfg.MetricsAddr, AppEnv: cfg.AppEnv, SentryDSN: cfg.SentryDSN})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tel.Shutdown(flushCtx)
+	}()
+	telErr := tel.Start()
+
+	botOpts := &gotgbot.BotOpts{}
+	if cfg.TelegramAPIURL != "" {
+		botOpts.BotClient = &gotgbot.BaseBotClient{
+			Client:             http.Client{},
+			DefaultRequestOpts: &gotgbot.RequestOpts{APIURL: cfg.TelegramAPIURL},
+		}
+	}
+	bot, err := gotgbot.NewBot(cfg.TelegramBotToken, botOpts)
+	if err != nil {
+		return fmt.Errorf("iniciar bot: %w", err)
+	}
+	log.Info("bot conectado", zap.String("username", bot.User.Username))
+
+	sender := tgtransport.NewBotAPISender(bot)
+	channelRepo := channels.New(pool)
+	settingsRepo := settings.New(pool)
+
+	pipeline := channelpost.NewPipeline("execution",
+		channelpost.PreflightStage(channelpost.PreflightDeps{
+			BotID:      bot.User.Id,
+			Channels:   channelRepo,
+			Settings:   settingsRepo,
+			Separators: sender,
+		}),
+		channelpost.TransformStage(channelpost.TransformDeps{}),
+		channelpost.DecorateStage(),
+		channelpost.SendStage(sender),
+		channelpost.NativeReactionStage(sender, nil),
+		channelpost.SeparatorStage(sender),
+	)
+
+	consumer := consumerName()
+	stream := queue.NewStream(rdb.Client, streamKey, streamGroup, consumer, 10000)
+	if err := stream.EnsureGroup(ctx); err != nil {
+		return err
+	}
+	idem := queue.NewIdempotency(rdb.Client, "tg:update:", time.Hour)
+
+	a := &app{
+		cfg:      cfg,
+		log:      log,
+		bot:      bot,
+		pool:     pool,
+		rdb:      rdb,
+		tel:      tel,
+		stream:   stream,
+		idem:     idem,
+		pipeline: pipeline,
+	}
+	a.collector = channelpost.NewMediaGroupCollector(nil, func(album *channelpost.Context) {
+		pubCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := a.stream.Publish(pubCtx, mustJSON(album.Post)); err != nil {
+			a.log.Error("publicar álbum na fila", zap.Error(err))
+		}
+	})
+
+	issuer, err := auth.NewIssuer(cfg.JWTSecret, cfg.JWTIssuer, 12*time.Hour)
+	if err != nil {
+		return err
+	}
+	router := httpapi.NewRouter(httpapi.Deps{
+		Config: cfg,
+		Logger: log,
+		Issuer: issuer,
+		Ready: []health.Check{
+			{Name: "postgres", Pinger: pool},
+			{Name: "redis", Pinger: rdb},
+		},
+	})
+	a.httpServer = &http.Server{
+		Addr:              cfg.Addr(),
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer func() {
+		cancelRun()
+		a.workers.Wait()
+	}()
+
+	apiErr := make(chan error, 1)
+	go func() {
+		log.Info("api iniciada", zap.String("addr", cfg.Addr()), zap.String("env", cfg.AppEnv))
+		if err := a.httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			apiErr <- err
+		}
+	}()
+
+	// Recupera jobs pendentes de execuções anteriores antes de abrir os workers.
+	if _, err := stream.ClaimPending(runCtx, 2*time.Minute, 100, a.processPayload); err != nil {
+		log.Warn("recuperar jobs pendentes", zap.Error(err))
+	}
+	for i := 0; i < workerCount; i++ {
+		a.workers.Add(1)
+		go func() {
+			defer a.workers.Done()
+			a.worker(runCtx)
+		}()
+	}
+
+	go a.pollUpdates(runCtx)
+	log.Info("v3 iniciada", zap.String("consumer", consumer))
+
+	select {
+	case <-ctx.Done():
+	case err := <-apiErr:
+		return err
+	case err := <-telErr:
+		return err
+	}
+
+	log.Info("encerrando com shutdown gracioso")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return a.httpServer.Shutdown(shutdownCtx)
+}
+
+// pollUpdates consome updates da Bot API e publica na fila durável.
+func (a *app) pollUpdates(ctx context.Context) {
+	var offset int64
+	for ctx.Err() == nil {
+		updates, err := a.bot.GetUpdates(&gotgbot.GetUpdatesOpts{
+			Offset:         offset,
+			Timeout:        10,
+			AllowedUpdates: []string{"channel_post"},
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			a.log.Error("getUpdates falhou", zap.Error(err))
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+
+		for i := range updates {
+			offset = updates[i].UpdateId + 1
+			a.handleUpdate(ctx, &updates[i])
+		}
+	}
+}
+
+func (a *app) handleUpdate(ctx context.Context, u *gotgbot.Update) {
+	key := fmt.Sprintf("%d", u.UpdateId)
+
+	first, err := a.idem.Acquire(ctx, key)
+	if err != nil {
+		a.log.Warn("idempotência indisponível", zap.Error(err))
+	} else if !first {
+		return
+	}
+
+	post, ok := tgtransport.PostFromUpdate(u)
+	if !ok {
+		return
+	}
+
+	if a.collector.Add(&channelpost.Context{Ctx: ctx, Post: *post}) {
+		return
+	}
+
+	if _, err := a.stream.Publish(ctx, mustJSON(*post)); err != nil {
+		a.log.Error("publicar update na fila", zap.Error(err))
+		_ = a.idem.Release(ctx, key)
+	}
+}
+
+func (a *app) worker(ctx context.Context) {
+	for ctx.Err() == nil {
+		if _, err := a.stream.Consume(ctx, 10, 2*time.Second, a.processPayload); err != nil && ctx.Err() == nil {
+			a.log.Error("consumir fila", zap.Error(err))
+			time.Sleep(time.Second)
+		}
+	}
+}
+
+func (a *app) processPayload(_ string, payload []byte) error {
+	var post channelpost.Post
+	if err := json.Unmarshal(payload, &post); err != nil {
+		a.log.Warn("job inválido descartado", zap.Error(err))
+		return nil
+	}
+
+	lockAny, _ := a.channelLocks.LoadOrStore(post.ChatID, &sync.Mutex{})
+	lock := lockAny.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
+	defer cancel()
+
+	pCtx := &channelpost.Context{Ctx: ctx, Post: post}
+	if err := a.pipeline.Execute(pCtx); err != nil {
+		a.log.Error("pipeline falhou",
+			zap.Int64("channel_id", post.ChatID),
+			zap.Int("message_id", post.MessageID),
+			zap.Error(err),
+		)
+		a.tel.CaptureError(err)
+		return err
+	}
+	return nil
+}
+
+func mustJSON(v any) []byte {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+func consumerName() string {
+	host, err := os.Hostname()
+	if err != nil {
+		host = "bot"
+	}
+	return fmt.Sprintf("%s-%d", host, os.Getpid())
+}

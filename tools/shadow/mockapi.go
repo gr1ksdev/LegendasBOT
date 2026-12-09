@@ -89,6 +89,8 @@ func cannedResponse(method string, payload any, messageID *atomic.Int64) map[str
 	ok := func(result any) map[string]any { return map[string]any{"ok": true, "result": result} }
 
 	switch method {
+	case "getUpdates":
+		return ok([]any{})
 	case "getMe":
 		return ok(map[string]any{"id": 999000111, "is_bot": true, "first_name": "Shadow", "username": "shadow_bot"})
 	case "getChat":

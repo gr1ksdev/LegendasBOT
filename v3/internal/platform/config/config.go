@@ -17,6 +17,7 @@ type Config struct {
 	RedisURL    string
 
 	TelegramBotToken string
+	TelegramAPIURL   string // vazio = API oficial; usado no shadow harness
 	WebhookURL       string
 	WebhookSecret    string
 
@@ -44,6 +45,7 @@ func Load() (Config, error) {
 		DatabaseURL:      os.Getenv("DATABASE_URL"),
 		RedisURL:         env("REDIS_URL", "redis://localhost:6379"),
 		TelegramBotToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
+		TelegramAPIURL:   os.Getenv("TELEGRAM_API_URL"),
 		WebhookURL:       os.Getenv("WEBHOOK_URL"),
 		WebhookSecret:    os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
 		JWTSecret:        os.Getenv("SECRET_KEY"),
