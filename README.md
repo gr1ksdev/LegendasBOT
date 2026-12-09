@@ -3,6 +3,10 @@
 > **CONFIDENTIAL & PROPRIETARY**
 > This repository contains proprietary code. Unauthorized access, distribution, or copying is strictly prohibited.
 
+> **⚠️ STATUS: MANUTENÇÃO**
+> A v2 está congelada em produção (tag `v2.0.0`). Apenas correções de bug e segurança são aceitas.
+> Novas funcionalidades são desenvolvidas na v3.
+
 FreddyBot é um motor avançado de automação para Telegram, focado em gerenciamento de canais, processamento de legendas e construção de postagens interativas (Post Builder).
 
 ---
