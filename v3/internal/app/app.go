@@ -322,9 +322,16 @@ func (a *app) handleUpdate(ctx context.Context, u *gotgbot.Update) {
 		if err := a.handlers.InlineQuery(ctx, u.InlineQuery); err != nil {
 			a.log.Error("inline_query", zap.Error(err))
 		}
-	case u.Message != nil && strings.HasPrefix(u.Message.Text, "/start"):
-		if err := a.handlers.StartCommand(ctx, u.Message); err != nil {
-			a.log.Error("start", zap.Error(err))
+	case u.Message != nil:
+		switch {
+		case strings.HasPrefix(u.Message.Text, "/start"):
+			if err := a.handlers.StartCommand(ctx, u.Message); err != nil {
+				a.log.Error("start", zap.Error(err))
+			}
+		case u.Message.Chat.Type == "private" && !strings.HasPrefix(u.Message.Text, "/"):
+			if err := a.handlers.TextMessage(ctx, u.Message); err != nil {
+				a.log.Error("text_message", zap.Error(err))
+			}
 		}
 	}
 }

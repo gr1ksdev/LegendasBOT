@@ -59,6 +59,57 @@ func (h *Handlers) StartCommand(ctx context.Context, msg *gotgbot.Message) error
 	return err
 }
 
+// TextMessage trata texto livre no privado: hoje, o ID do novo dono durante a
+// transferência de um canal.
+func (h *Handlers) TextMessage(ctx context.Context, msg *gotgbot.Message) error {
+	if msg.Chat.Type != "private" || msg.From == nil || msg.Text == "" {
+		return nil
+	}
+
+	channelID, waiting := h.Sessions.TakeAwaitingTransfer(ctx, msg.From.Id)
+	if !waiting {
+		return nil
+	}
+
+	newOwnerID, err := strconv.ParseInt(strings.TrimSpace(msg.Text), 10, 64)
+	if err != nil || newOwnerID <= 0 {
+		_, sendErr := h.Bot.SendMessageWithContext(ctx, msg.Chat.Id,
+			"❌ ID de usuário inválido! Tente novamente com um ID válido.",
+			&gotgbot.SendMessageOpts{ReplyParameters: &gotgbot.ReplyParameters{MessageId: msg.MessageId}})
+		return sendErr
+	}
+
+	ch, err := h.ChannelRead.GetChannel(ctx, channelID)
+	if err != nil || ch == nil || ch.OwnerID != msg.From.Id {
+		return h.reply(ctx, msg.Chat.Id, "notfound-message", nil)
+	}
+
+	target, err := h.Users.Get(ctx, newOwnerID)
+	if err != nil || target == nil {
+		return h.reply(ctx, msg.Chat.Id, "notfound-message", nil)
+	}
+
+	if err := h.Channels.Transfer(ctx, msg.From.Id, channelID, newOwnerID, false); err != nil {
+		h.Log.Error("transferir canal", zap.Error(err))
+		return h.reply(ctx, msg.Chat.Id, "notfound-message", nil)
+	}
+
+	if err := h.reply(ctx, msg.Chat.Id, "success-old-paccess-message", map[string]string{
+		"channelName":  ch.Title,
+		"channelId":    strconv.FormatInt(channelID, 10),
+		"newOwnerName": target.FirstName,
+		"newOwnerId":   strconv.FormatInt(newOwnerID, 10),
+	}); err != nil {
+		return err
+	}
+
+	return h.reply(ctx, newOwnerID, "success-new-paccess-message", map[string]string{
+		"channelName": ch.Title,
+		"channelId":   strconv.FormatInt(channelID, 10),
+		"miniAppUrl":  h.MiniAppURL,
+	})
+}
+
 // MyChatMember trata a adição do bot a um canal: se ainda não cadastrado,
 // pergunta ao usuário que adicionou se pode vincular.
 func (h *Handlers) MyChatMember(ctx context.Context, mc *gotgbot.ChatMemberUpdated) error {
@@ -138,6 +189,54 @@ func (h *Handlers) Callback(ctx context.Context, cq *gotgbot.CallbackQuery) erro
 			_, _ = h.Sessions.TakePendingAdd(ctx, channelID)
 		}
 		return h.reply(ctx, cq.From.Id, "toadd-cancel-message", vars)
+	}
+
+	if id, ok := strings.CutPrefix(cq.Data, "config:"); ok {
+		channelID, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			return h.reply(ctx, cq.From.Id, "notfound-message", vars)
+		}
+		ch, err := h.ChannelRead.GetChannel(ctx, channelID)
+		if err != nil || ch == nil || ch.OwnerID != cq.From.Id {
+			return h.reply(ctx, cq.From.Id, "notfound-message", vars)
+		}
+		_ = h.Sessions.SetSelectedChannel(ctx, cq.From.Id, channelID)
+		vars["title"] = ch.Title
+		vars["channelId"] = id
+		vars["webAppUrl"] = h.MiniAppURL
+		return h.reply(ctx, cq.From.Id, "config-channel", vars)
+	}
+
+	if cq.Data == "paccess-info" {
+		channelID, ok := h.Sessions.GetSelectedChannel(ctx, cq.From.Id)
+		if !ok {
+			return h.reply(ctx, cq.From.Id, "notfound-message", vars)
+		}
+		ch, err := h.ChannelRead.GetChannel(ctx, channelID)
+		if err != nil || ch == nil || ch.OwnerID != cq.From.Id {
+			return h.reply(ctx, cq.From.Id, "notfound-message", vars)
+		}
+		vars["channelId"] = strconv.FormatInt(channelID, 10)
+		return h.reply(ctx, cq.From.Id, "ask-paccess-message", vars)
+	}
+
+	if cq.Data == "transfer" {
+		channelID, ok := h.Sessions.GetSelectedChannel(ctx, cq.From.Id)
+		if !ok {
+			return h.reply(ctx, cq.From.Id, "notfound-message", vars)
+		}
+		ch, err := h.ChannelRead.GetChannel(ctx, channelID)
+		if err != nil || ch == nil || ch.OwnerID != cq.From.Id {
+			return h.reply(ctx, cq.From.Id, "notfound-message", vars)
+		}
+		if err := h.Sessions.SetAwaitingTransfer(ctx, cq.From.Id, channelID); err != nil {
+			return err
+		}
+		vars["channelName"] = ch.Title
+		vars["channelId"] = strconv.FormatInt(channelID, 10)
+		vars["ownerId"] = strconv.FormatInt(cq.From.Id, 10)
+		vars["ownerName"] = cq.From.FirstName
+		return h.reply(ctx, cq.From.Id, "require-paccess-message", vars)
 	}
 
 	if key, ok := strings.CutPrefix(cq.Data, "accept-claim:"); ok {

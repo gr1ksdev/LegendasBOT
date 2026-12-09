@@ -57,6 +57,37 @@ func (s *Sessions) TakePendingAdd(ctx context.Context, channelID int64) (Pending
 	return p, true
 }
 
+func selectedKey(userID int64) string { return fmt.Sprintf("tg:selected:%d", userID) }
+func transferKey(userID int64) string { return fmt.Sprintf("tg:transfer:%d", userID) }
+
+// SetSelectedChannel guarda o canal em configuração na conversa.
+func (s *Sessions) SetSelectedChannel(ctx context.Context, userID, channelID int64) error {
+	return s.client.Set(ctx, selectedKey(userID), channelID, s.ttl).Err()
+}
+
+// GetSelectedChannel devolve o canal em configuração.
+func (s *Sessions) GetSelectedChannel(ctx context.Context, userID int64) (int64, bool) {
+	id, err := s.client.Get(ctx, selectedKey(userID)).Int64()
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
+// SetAwaitingTransfer marca que o próximo texto é o ID do novo dono.
+func (s *Sessions) SetAwaitingTransfer(ctx context.Context, userID, channelID int64) error {
+	return s.client.Set(ctx, transferKey(userID), channelID, s.ttl).Err()
+}
+
+// TakeAwaitingTransfer recupera e apaga a espera de ID (uso único).
+func (s *Sessions) TakeAwaitingTransfer(ctx context.Context, userID int64) (int64, bool) {
+	id, err := s.client.GetDel(ctx, transferKey(userID)).Int64()
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
 // ClaimSession é um pedido de posse de canal aguardando confirmação.
 type ClaimSession struct {
 	ChannelID  int64 `json:"channelId"`
