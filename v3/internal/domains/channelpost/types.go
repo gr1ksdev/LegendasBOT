@@ -90,8 +90,25 @@ type Channel struct {
 	CustomCaptions []Caption
 	Buttons        []Button
 
+	Reactions              []string
+	ReactionPosition       int
+	NativeReactions        []string
+	NativeReactionsEnabled bool
+	NativeReactionMode     string
+
+	OwnerBlacklisted bool
+	Separator        *Separator
+
 	MessagePermissions *MessagePermissions
 	ButtonPermissions  *ButtonPermissions
+}
+
+// Separator é o sticker ou emoji enviado após o post.
+type Separator struct {
+	Type          string // sticker | custom_emoji
+	StickerFileID string
+	EmojiText     string
+	EmojiID       string
 }
 
 // FindCustomCaption busca uma legenda customizada pelo código (#hashtag),
@@ -119,15 +136,23 @@ type MediaItem struct {
 
 // Post é o post recebido do canal, já normalizado pelo adapter.
 type Post struct {
-	ChatID          int64
-	MessageID       int
+	ChatID       int64
+	ChatTitle    string
+	ChatUsername string
+	MessageID    int
+	SenderID     int64
+	ViaBotID     int64
+
 	Type            MessageType
 	Text            string
 	Entities        []Entity
 	Caption         string
 	CaptionEntities []Entity
-	MediaGroupID    string
-	GroupMessages   []MediaItem
+	MediaFileID     string
+	StickerFileID   string
+
+	MediaGroupID  string
+	GroupMessages []MediaItem
 }
 
 // IsMediaGroup indica álbum de mídia.

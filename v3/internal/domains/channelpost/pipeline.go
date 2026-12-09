@@ -1,6 +1,9 @@
 package channelpost
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // Stage é uma etapa do pipeline.
 type Stage func(*Context) error
@@ -33,22 +36,34 @@ func (p *Pipeline) Execute(ctx *Context) error {
 
 // Context carrega o estado de um post durante o pipeline.
 type Context struct {
+	Ctx context.Context
+
 	Post    Post
 	Channel *Channel
 
 	Permissions *PermissionResult
 
 	// Transformação
-	OriginalCaption    string
-	FormattedText      string
-	PostEntitiesJSON   string
-	FinalEntities      string
-	DisableLinkPreview bool
-	FinalButtons       []Button
+	OriginalCaption      string
+	FormattedText        string
+	PostEntitiesJSON     string
+	FinalEntities        string
+	DisableLinkPreview   bool
+	FinalButtons         []Button
+	CustomButtonsApplied bool
+	Keyboard             *Keyboard
 
 	// Controle
 	Stop bool
 	Err  error
+}
+
+// context devolve o contexto da execução ou um vazio.
+func (c *Context) context() context.Context {
+	if c.Ctx != nil {
+		return c.Ctx
+	}
+	return context.Background()
 }
 
 // PermissionResult é o resultado do cálculo de permissões.

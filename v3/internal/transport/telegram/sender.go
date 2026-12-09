@@ -1,0 +1,139 @@
+// Package telegram adapta a gotgbot para as portas do domínio.
+package telegram
+
+import (
+	"context"
+
+	"github.com/PaulSonOfLars/gotgbot/v2"
+
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
+)
+
+// BotAPISender implementa channelpost.Sender usando a Bot API (gotgbot).
+type BotAPISender struct {
+	bot *gotgbot.Bot
+}
+
+// NewBotAPISender cria o sender a partir do bot da gotgbot.
+func NewBotAPISender(bot *gotgbot.Bot) *BotAPISender {
+	return &BotAPISender{bot: bot}
+}
+
+func (s *BotAPISender) EditMessage(ctx context.Context, req channelpost.EditMessageRequest) error {
+	entities, err := entitiesToGotgbot(req.EntitiesJSON)
+	if err != nil {
+		return err
+	}
+
+	opts := &gotgbot.EditMessageTextOpts{
+		ChatId:      req.ChatID,
+		MessageId:   int64(req.MessageID),
+		Text:        req.Text,
+		Entities:    entities,
+		ReplyMarkup: keyboardToGotgbot(req.Keyboard),
+	}
+	if req.DisableLinkPreview {
+		opts.LinkPreviewOptions = &gotgbot.LinkPreviewOptions{IsDisabled: true}
+	}
+
+	_, _, err = s.bot.EditMessageTextWithContext(ctx, opts)
+	return err
+}
+
+func (s *BotAPISender) EditCaption(ctx context.Context, req channelpost.EditCaptionRequest) error {
+	entities, err := entitiesToGotgbot(req.EntitiesJSON)
+	if err != nil {
+		return err
+	}
+
+	_, _, err = s.bot.EditMessageCaptionWithContext(ctx, &gotgbot.EditMessageCaptionOpts{
+		ChatId:          req.ChatID,
+		MessageId:       int64(req.MessageID),
+		Caption:         req.Caption,
+		CaptionEntities: entities,
+		ReplyMarkup:     keyboardToGotgbot(req.Keyboard),
+	})
+	return err
+}
+
+func (s *BotAPISender) EditReplyMarkup(ctx context.Context, req channelpost.EditMarkupRequest) error {
+	_, _, err := s.bot.EditMessageReplyMarkupWithContext(ctx, &gotgbot.EditMessageReplyMarkupOpts{
+		ChatId:      req.ChatID,
+		MessageId:   int64(req.MessageID),
+		ReplyMarkup: keyboardToGotgbot(req.Keyboard),
+	})
+	return err
+}
+
+func (s *BotAPISender) SetReaction(ctx context.Context, req channelpost.ReactionRequest) error {
+	_, err := s.bot.SetMessageReactionWithContext(ctx, req.ChatID, int64(req.MessageID), &gotgbot.SetMessageReactionOpts{
+		Reaction: []gotgbot.ReactionType{gotgbot.ReactionTypeEmoji{Emoji: req.Emoji}},
+	})
+	return err
+}
+
+func (s *BotAPISender) SendSeparator(ctx context.Context, req channelpost.SeparatorRequest) error {
+	if req.Separator.Type == "custom_emoji" {
+		if req.Separator.EmojiText == "" {
+			return nil
+		}
+		_, err := s.bot.SendMessageWithContext(ctx, req.ChatID, req.Separator.EmojiText, &gotgbot.SendMessageOpts{})
+		return err
+	}
+
+	if req.Separator.StickerFileID == "" {
+		return nil
+	}
+	_, err := s.bot.SendStickerWithContext(ctx, req.ChatID, gotgbot.InputFileByID(req.Separator.StickerFileID), &gotgbot.SendStickerOpts{})
+	return err
+}
+
+// keyboardToGotgbot converte o teclado do domínio. Nunca retorna nil: uma
+// slice vazia remove o teclado anterior com segurança.
+func keyboardToGotgbot(kb *channelpost.Keyboard) gotgbot.InlineKeyboardMarkup {
+	markup := gotgbot.InlineKeyboardMarkup{InlineKeyboard: [][]gotgbot.InlineKeyboardButton{}}
+	if kb == nil {
+		return markup
+	}
+	for _, row := range kb.Rows {
+		line := make([]gotgbot.InlineKeyboardButton, 0, len(row))
+		for _, b := range row {
+			line = append(line, gotgbot.InlineKeyboardButton{
+				Text:         b.Label,
+				Url:          b.URL,
+				CallbackData: b.CallbackData,
+				Style:        b.Style,
+			})
+		}
+		markup.InlineKeyboard = append(markup.InlineKeyboard, line)
+	}
+	return markup
+}
+
+// entitiesToGotgbot converte o JSON de entities do domínio.
+func entitiesToGotgbot(raw string) ([]gotgbot.MessageEntity, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	entities, err := channelpost.EntitiesFromJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]gotgbot.MessageEntity, 0, len(entities))
+	for _, e := range entities {
+		me := gotgbot.MessageEntity{
+			Type:          e.Type,
+			Offset:        int64(e.Offset),
+			Length:        int64(e.Length),
+			Url:           e.URL,
+			Language:      e.Language,
+			CustomEmojiId: e.CustomEmojiID,
+		}
+		if e.UserID != 0 {
+			me.User = &gotgbot.User{Id: e.UserID}
+		}
+		out = append(out, me)
+	}
+	return out, nil
+}

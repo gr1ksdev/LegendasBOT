@@ -69,13 +69,14 @@ func TransformStage(deps TransformDeps) Stage {
 		// 1. Template do usuário (!prefixo)
 		userTplFound := false
 		if prefix != "" && deps.UserTemplates != nil {
-			tpl, _ := deps.UserTemplates.GetByUserAndCode(context.Background(), ch.OwnerID, prefix)
+			tpl, _ := deps.UserTemplates.GetByUserAndCode(ctx.context(), ch.OwnerID, prefix)
 			if tpl != nil {
 				userTplFound = true
 				formattedBase = removeMarker(formattedBase, "!"+prefix)
 				dbCaption = DetectParseMode(tpl.Text)
 				if len(tpl.Buttons) > 0 {
 					finalButtons = tpl.Buttons
+					ctx.CustomButtonsApplied = true
 				}
 			}
 		}
@@ -88,6 +89,7 @@ func TransformStage(deps TransformDeps) Stage {
 				dbCaption = DetectParseMode(cc.Text)
 				if len(cc.Buttons) > 0 {
 					finalButtons = cc.Buttons
+					ctx.CustomButtonsApplied = true
 				}
 				if post.Type == MessageTypeText && !cc.LinkPreview {
 					ctx.DisableLinkPreview = true
@@ -99,7 +101,7 @@ func TransformStage(deps TransformDeps) Stage {
 		useEntities := false
 		if !userTplFound && custom == nil && ch.DefaultCaption != nil {
 			dc := ch.DefaultCaption
-			if dc.UseEntities && dc.EntitiesJSON != "" && deps.Accounts != nil && deps.Accounts.HasActiveAccount(context.Background(), ch.OwnerID) {
+			if dc.UseEntities && dc.EntitiesJSON != "" && deps.Accounts != nil && deps.Accounts.HasActiveAccount(ctx.context(), ch.OwnerID) {
 				useEntities = true
 				dbCaption = dc.Text
 			} else {
