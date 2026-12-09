@@ -13,6 +13,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countChannelsByOwner = `-- name: CountChannelsByOwner :one
+SELECT count(*) FROM channels WHERE owner_id = $1
+`
+
+func (q *Queries) CountChannelsByOwner(ctx context.Context, ownerID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countChannelsByOwner, ownerID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteChannel = `-- name: DeleteChannel :execrows
+DELETE FROM channels
+WHERE id = $1 AND owner_id = $2
+`
+
+type DeleteChannelParams struct {
+	ChannelID       int64
+	ExpectedOwnerID int64
+}
+
+func (q *Queries) DeleteChannel(ctx context.Context, arg DeleteChannelParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteChannel, arg.ChannelID, arg.ExpectedOwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getButtonPermissions = `-- name: GetButtonPermissions :one
 SELECT caption_id, message, audio, video, photo, document, sticker, gif
 FROM button_permissions
@@ -60,6 +89,17 @@ func (q *Queries) GetChannel(ctx context.Context, id int64) (GetChannelRow, erro
 		&i.TokenVersion,
 	)
 	return i, err
+}
+
+const getChannelOwner = `-- name: GetChannelOwner :one
+SELECT owner_id FROM channels WHERE id = $1
+`
+
+func (q *Queries) GetChannelOwner(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, getChannelOwner, id)
+	var owner_id int64
+	err := row.Scan(&owner_id)
+	return owner_id, err
 }
 
 const getChannelSettings = `-- name: GetChannelSettings :one
@@ -201,6 +241,108 @@ func (q *Queries) GetSeparator(ctx context.Context, channelID int64) (GetSeparat
 	return i, err
 }
 
+const insertButtonPermissions = `-- name: InsertButtonPermissions :exec
+INSERT INTO button_permissions (caption_id) VALUES ($1)
+ON CONFLICT (caption_id) DO NOTHING
+`
+
+func (q *Queries) InsertButtonPermissions(ctx context.Context, captionID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, insertButtonPermissions, captionID)
+	return err
+}
+
+const insertCaptionButton = `-- name: InsertCaptionButton :exec
+INSERT INTO caption_buttons (caption_id, label, url, row, col)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertCaptionButtonParams struct {
+	CaptionID uuid.UUID
+	Label     string
+	Url       string
+	Row       int32
+	Col       int32
+}
+
+func (q *Queries) InsertCaptionButton(ctx context.Context, arg InsertCaptionButtonParams) error {
+	_, err := q.db.Exec(ctx, insertCaptionButton,
+		arg.CaptionID,
+		arg.Label,
+		arg.Url,
+		arg.Row,
+		arg.Col,
+	)
+	return err
+}
+
+const insertChannel = `-- name: InsertChannel :exec
+INSERT INTO channels (id, title, username, invite_url, owner_id)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertChannelParams struct {
+	ID        int64
+	Title     string
+	Username  pgtype.Text
+	InviteUrl pgtype.Text
+	OwnerID   int64
+}
+
+func (q *Queries) InsertChannel(ctx context.Context, arg InsertChannelParams) error {
+	_, err := q.db.Exec(ctx, insertChannel,
+		arg.ID,
+		arg.Title,
+		arg.Username,
+		arg.InviteUrl,
+		arg.OwnerID,
+	)
+	return err
+}
+
+const insertChannelSettings = `-- name: InsertChannelSettings :exec
+INSERT INTO channel_settings (channel_id, new_pack_caption)
+VALUES ($1, $2)
+ON CONFLICT (channel_id) DO NOTHING
+`
+
+type InsertChannelSettingsParams struct {
+	ChannelID      int64
+	NewPackCaption pgtype.Text
+}
+
+func (q *Queries) InsertChannelSettings(ctx context.Context, arg InsertChannelSettingsParams) error {
+	_, err := q.db.Exec(ctx, insertChannelSettings, arg.ChannelID, arg.NewPackCaption)
+	return err
+}
+
+const insertDefaultCaption = `-- name: InsertDefaultCaption :one
+INSERT INTO captions (channel_id, kind, text)
+VALUES ($1, 'default', $2)
+RETURNING id
+`
+
+type InsertDefaultCaptionParams struct {
+	ChannelID int64
+	Text      string
+}
+
+func (q *Queries) InsertDefaultCaption(ctx context.Context, arg InsertDefaultCaptionParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertDefaultCaption, arg.ChannelID, arg.Text)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertMessagePermissions = `-- name: InsertMessagePermissions :exec
+INSERT INTO message_permissions (caption_id) VALUES ($1)
+ON CONFLICT (caption_id) DO NOTHING
+`
+
+func (q *Queries) InsertMessagePermissions(ctx context.Context, captionID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, insertMessagePermissions, captionID)
+	return err
+}
+
 const isUserBlacklisted = `-- name: IsUserBlacklisted :one
 SELECT is_blacklisted FROM users WHERE user_id = $1
 `
@@ -300,4 +442,23 @@ func (q *Queries) ListCustomCaptions(ctx context.Context, channelID int64) ([]Li
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateChannelOwner = `-- name: UpdateChannelOwner :execrows
+UPDATE channels SET owner_id = $1, updated_at = now()
+WHERE id = $2 AND owner_id = $3
+`
+
+type UpdateChannelOwnerParams struct {
+	NewOwnerID      int64
+	ChannelID       int64
+	ExpectedOwnerID int64
+}
+
+func (q *Queries) UpdateChannelOwner(ctx context.Context, arg UpdateChannelOwnerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateChannelOwner, arg.NewOwnerID, arg.ChannelID, arg.ExpectedOwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

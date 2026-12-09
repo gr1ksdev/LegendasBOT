@@ -46,3 +46,43 @@ WHERE channel_id = $1;
 
 -- name: IsUserBlacklisted :one
 SELECT is_blacklisted FROM users WHERE user_id = $1;
+
+-- name: GetChannelOwner :one
+SELECT owner_id FROM channels WHERE id = $1;
+
+-- name: CountChannelsByOwner :one
+SELECT count(*) FROM channels WHERE owner_id = $1;
+
+-- name: InsertChannel :exec
+INSERT INTO channels (id, title, username, invite_url, owner_id)
+VALUES ($1, $2, $3, $4, $5);
+
+-- name: InsertChannelSettings :exec
+INSERT INTO channel_settings (channel_id, new_pack_caption)
+VALUES ($1, $2)
+ON CONFLICT (channel_id) DO NOTHING;
+
+-- name: InsertDefaultCaption :one
+INSERT INTO captions (channel_id, kind, text)
+VALUES ($1, 'default', $2)
+RETURNING id;
+
+-- name: InsertMessagePermissions :exec
+INSERT INTO message_permissions (caption_id) VALUES ($1)
+ON CONFLICT (caption_id) DO NOTHING;
+
+-- name: InsertButtonPermissions :exec
+INSERT INTO button_permissions (caption_id) VALUES ($1)
+ON CONFLICT (caption_id) DO NOTHING;
+
+-- name: InsertCaptionButton :exec
+INSERT INTO caption_buttons (caption_id, label, url, row, col)
+VALUES ($1, $2, $3, $4, $5);
+
+-- name: UpdateChannelOwner :execrows
+UPDATE channels SET owner_id = sqlc.arg(new_owner_id), updated_at = now()
+WHERE id = sqlc.arg(channel_id) AND owner_id = sqlc.arg(expected_owner_id);
+
+-- name: DeleteChannel :execrows
+DELETE FROM channels
+WHERE id = sqlc.arg(channel_id) AND owner_id = sqlc.arg(expected_owner_id);

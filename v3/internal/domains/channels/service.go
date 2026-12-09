@@ -1,0 +1,190 @@
+package channels
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	channelsdb "github.com/leirbagxis/FreddyBot/v3/internal/domains/channels/db"
+)
+
+// Erros de negócio do domínio.
+var (
+	ErrNotFound  = errors.New("canal não encontrado")
+	ErrForbidden = errors.New("sem permissão para este canal")
+	ErrConflict  = errors.New("canal já cadastrado ou alterado por outra operação")
+)
+
+// Pool agrega o que o serviço precisa do banco (implementado por *pgxpool.Pool).
+type Pool interface {
+	channelsdb.DBTX
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// Service aplica as regras de gestão de canais.
+type Service struct {
+	pool Pool
+}
+
+// NewService cria o serviço.
+func NewService(pool Pool) *Service {
+	return &Service{pool: pool}
+}
+
+// ChannelInfo são os dados necessários para cadastrar um canal.
+type ChannelInfo struct {
+	ID             int64
+	Title          string
+	Username       string
+	InviteURL      string
+	NewPackCaption string
+	DefaultCaption string
+}
+
+// Create cadastra o canal com settings, legenda padrão, permissões e o botão
+// inicial (título → invite).
+func (s *Service) Create(ctx context.Context, info ChannelInfo, ownerID int64) error {
+	if info.ID == 0 || ownerID == 0 {
+		return fmt.Errorf("canal e dono são obrigatórios")
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	repo := New(tx)
+	if _, err := repo.q.GetChannelOwner(ctx, info.ID); err == nil {
+		return fmt.Errorf("%w: canal %d", ErrConflict, info.ID)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+
+	if err := repo.q.InsertChannel(ctx, channelsdb.InsertChannelParams{
+		ID:        info.ID,
+		Title:     info.Title,
+		Username:  nullableText(info.Username),
+		InviteUrl: nullableText(info.InviteURL),
+		OwnerID:   ownerID,
+	}); err != nil {
+		return err
+	}
+
+	if err := repo.q.InsertChannelSettings(ctx, channelsdb.InsertChannelSettingsParams{
+		ChannelID:      info.ID,
+		NewPackCaption: nullableText(info.NewPackCaption),
+	}); err != nil {
+		return err
+	}
+
+	captionID, err := repo.q.InsertDefaultCaption(ctx, channelsdb.InsertDefaultCaptionParams{
+		ChannelID: info.ID,
+		Text:      info.DefaultCaption,
+	})
+	if err != nil {
+		return err
+	}
+	if err := repo.q.InsertMessagePermissions(ctx, captionID); err != nil {
+		return err
+	}
+	if err := repo.q.InsertButtonPermissions(ctx, captionID); err != nil {
+		return err
+	}
+	if info.InviteURL != "" {
+		if err := repo.q.InsertCaptionButton(ctx, channelsdb.InsertCaptionButtonParams{
+			CaptionID: captionID,
+			Label:     info.Title,
+			Url:       info.InviteURL,
+			Row:       0,
+			Col:       0,
+		}); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
+// Transfer muda o dono do canal. Só o dono atual (ou um privilegiado) pode.
+func (s *Service) Transfer(ctx context.Context, actorID, channelID, newOwnerID int64, privileged bool) error {
+	if newOwnerID == 0 {
+		return fmt.Errorf("novo dono é obrigatório")
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	repo := New(tx)
+	owner, err := repo.q.GetChannelOwner(ctx, channelID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if !privileged && owner != actorID {
+		return ErrForbidden
+	}
+
+	rows, err := repo.q.UpdateChannelOwner(ctx, channelsdb.UpdateChannelOwnerParams{
+		NewOwnerID:      newOwnerID,
+		ChannelID:       channelID,
+		ExpectedOwnerID: owner,
+	})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrConflict
+	}
+	return tx.Commit(ctx)
+}
+
+// Delete remove o canal e tudo em cascata. Só o dono atual (ou privilegiado).
+func (s *Service) Delete(ctx context.Context, actorID, channelID int64, privileged bool) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	repo := New(tx)
+	owner, err := repo.q.GetChannelOwner(ctx, channelID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if !privileged && owner != actorID {
+		return ErrForbidden
+	}
+
+	rows, err := repo.q.DeleteChannel(ctx, channelsdb.DeleteChannelParams{
+		ChannelID:       channelID,
+		ExpectedOwnerID: owner,
+	})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrConflict
+	}
+	return tx.Commit(ctx)
+}
+
+// CountByOwner conta canais de um usuário.
+func (s *Service) CountByOwner(ctx context.Context, ownerID int64) (int64, error) {
+	return New(s.pool).q.CountChannelsByOwner(ctx, ownerID)
+}
+
+func nullableText(s string) pgtype.Text {
+	return pgtype.Text{String: s, Valid: s != ""}
+}
