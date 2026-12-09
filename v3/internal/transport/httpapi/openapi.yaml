@@ -1,0 +1,117 @@
+openapi: 3.0.3
+info:
+  title: LegendasBOT V3 API
+  version: 0.1.0
+  description: API base da v3. Autenticação via initData do Telegram WebApp trocado por JWT.
+servers:
+  - url: /
+tags:
+  - name: health
+  - name: auth
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      summary: Liveness do processo
+      responses:
+        '200':
+          description: Processo de pé
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: ok
+  /readyz:
+    get:
+      tags: [health]
+      summary: Readiness (Postgres e Redis)
+      responses:
+        '200':
+          description: Dependências prontas
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: ready
+        '503':
+          description: Alguma dependência indisponível
+  /api/login:
+    post:
+      tags: [auth]
+      summary: Troca o initData do Telegram por um JWT
+      parameters:
+        - in: header
+          name: x-telegram-init-data
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Token emitido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          description: Dados inválidos
+        '401':
+          description: initData ausente, inválido ou expirado
+        '403':
+          description: userID não corresponde ao initData
+  /api/me:
+    get:
+      tags: [auth]
+      summary: Claims do token atual
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Usuário autenticado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '401':
+          description: Token ausente ou inválido
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    LoginRequest:
+      type: object
+      required: [userID]
+      properties:
+        userID:
+          type: integer
+          format: int64
+          example: 123456789
+    LoginResponse:
+      type: object
+      required: [token, role, expiresAt]
+      properties:
+        token:
+          type: string
+        role:
+          type: string
+          enum: [user, admin, owner]
+        expiresAt:
+          type: string
+          format: date-time
+    Me:
+      type: object
+      required: [userId, role]
+      properties:
+        userId:
+          type: integer
+          format: int64
+        role:
+          type: string

@@ -19,6 +19,8 @@ import (
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/health"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/logger"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/telemetry"
+	"github.com/leirbagxis/FreddyBot/v3/internal/transport/httpapi"
+	"github.com/leirbagxis/FreddyBot/v3/internal/transport/httpapi/auth"
 )
 
 func main() {
@@ -74,16 +76,24 @@ func run() error {
 		_ = tel.Shutdown(flushCtx)
 	}()
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", health.Live)
-	mux.HandleFunc("GET /readyz", health.Ready(
-		health.Check{Name: "postgres", Pinger: db},
-		health.Check{Name: "redis", Pinger: rdb},
-	))
+	issuer, err := auth.NewIssuer(cfg.JWTSecret, cfg.JWTIssuer, 12*time.Hour)
+	if err != nil {
+		return err
+	}
+
+	router := httpapi.NewRouter(httpapi.Deps{
+		Config: cfg,
+		Logger: log,
+		Issuer: issuer,
+		Ready: []health.Check{
+			{Name: "postgres", Pinger: db},
+			{Name: "redis", Pinger: rdb},
+		},
+	})
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
-		Handler:           mux,
+		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

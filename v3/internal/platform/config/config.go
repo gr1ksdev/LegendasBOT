@@ -21,6 +21,7 @@ type Config struct {
 	WebhookSecret    string
 
 	JWTSecret string
+	JWTIssuer string
 	OwnerID   int64
 
 	MetricsAddr string
@@ -45,6 +46,7 @@ func Load() (Config, error) {
 		WebhookURL:       os.Getenv("WEBHOOK_URL"),
 		WebhookSecret:    os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
 		JWTSecret:        os.Getenv("SECRET_KEY"),
+		JWTIssuer:        env("JWT_ISSUER", "legendasbot-v3"),
 		MetricsAddr:      env("METRICS_ADDR", "127.0.0.1:9090"),
 		SentryDSN:        os.Getenv("SENTRY_DSN"),
 	}
@@ -91,6 +93,9 @@ func (c Config) Validate() error {
 	}
 	if c.WebhookURL != "" && c.WebhookSecret == "" {
 		problems = append(problems, "TELEGRAM_WEBHOOK_SECRET é obrigatória quando WEBHOOK_URL está definida")
+	}
+	if c.JWTSecret == "" {
+		problems = append(problems, "SECRET_KEY é obrigatória")
 	}
 	if c.AppEnv == EnvProd && len(c.JWTSecret) < 32 {
 		problems = append(problems, "SECRET_KEY deve ter ao menos 32 caracteres em produção")
