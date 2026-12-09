@@ -10,6 +10,7 @@ import (
 
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/postbuilder"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/users"
 )
 
@@ -23,6 +24,7 @@ type Handlers struct {
 	Channels    *channels.Service
 	ChannelRead channelpost.ChannelProvider
 	Users       *users.Repository
+	PostBuilder *postbuilder.Service
 	Sessions    *Sessions
 	Log         *zap.Logger
 
@@ -57,6 +59,34 @@ func (h *Handlers) StartCommand(ctx context.Context, msg *gotgbot.Message) error
 		ReplyMarkup: ButtonsToKeyboard(buttons),
 	})
 	return err
+}
+
+// PrivateMessage roteia mensagens do privado entre os fluxos ativos:
+// entrada do Post Builder (texto/mídia) e, por último, transferência de canal.
+func (h *Handlers) PrivateMessage(ctx context.Context, msg *gotgbot.Message) error {
+	if msg.From == nil {
+		return nil
+	}
+
+	if msg.Text != "" {
+		if handled, err := h.PostBuilderText(ctx, msg); handled || err != nil {
+			return err
+		}
+		return h.TextMessage(ctx, msg)
+	}
+	return h.PostBuilderMedia(ctx, msg)
+}
+
+// StartPostBuilder abre o builder no privado (/pb).
+func (h *Handlers) StartPostBuilder(ctx context.Context, msg *gotgbot.Message) error {
+	if msg.Chat.Type != "private" || msg.From == nil {
+		return nil
+	}
+	session, err := h.PostBuilder.Start(ctx, msg.From.Id)
+	if err != nil {
+		return err
+	}
+	return h.sendPostBuilderMenu(ctx, msg.Chat.Id, session)
 }
 
 // TextMessage trata texto livre no privado: hoje, o ID do novo dono durante a
@@ -154,6 +184,10 @@ func (h *Handlers) MyChatMember(ctx context.Context, mc *gotgbot.ChatMemberUpdat
 
 // Callback trata os callbacks de conversa.
 func (h *Handlers) Callback(ctx context.Context, cq *gotgbot.CallbackQuery) error {
+	if strings.HasPrefix(cq.Data, "pb-") {
+		return h.PostBuilderCallback(ctx, cq)
+	}
+
 	_, _ = h.Bot.AnswerCallbackQueryWithContext(ctx, cq.Id, &gotgbot.AnswerCallbackQueryOpts{})
 
 	vars := map[string]string{

@@ -19,6 +19,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/events"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/postbuilder"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/settings"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/users"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/cache"
@@ -124,6 +125,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 	sessions := tgtransport.NewSessions(rdb.Client, 10*time.Minute)
 	channelService := channels.NewService(pool)
 	usersRepo := users.New(pool)
+	postBuilderService := postbuilder.NewService(postbuilder.NewRedisStore(rdb.Client, 2*time.Hour))
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
@@ -131,6 +133,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		Channels:             channelService,
 		ChannelRead:          channelRepo,
 		Users:                usersRepo,
+		PostBuilder:          postBuilderService,
 		Sessions:             sessions,
 		Log:                  log,
 		BotID:                bot.User.Id,
@@ -328,9 +331,13 @@ func (a *app) handleUpdate(ctx context.Context, u *gotgbot.Update) {
 			if err := a.handlers.StartCommand(ctx, u.Message); err != nil {
 				a.log.Error("start", zap.Error(err))
 			}
+		case strings.HasPrefix(u.Message.Text, "/pb"):
+			if err := a.handlers.StartPostBuilder(ctx, u.Message); err != nil {
+				a.log.Error("postbuilder", zap.Error(err))
+			}
 		case u.Message.Chat.Type == "private" && !strings.HasPrefix(u.Message.Text, "/"):
-			if err := a.handlers.TextMessage(ctx, u.Message); err != nil {
-				a.log.Error("text_message", zap.Error(err))
+			if err := a.handlers.PrivateMessage(ctx, u.Message); err != nil {
+				a.log.Error("private_message", zap.Error(err))
 			}
 		}
 	}

@@ -73,6 +73,26 @@ func (s *Service) BeginText(ctx context.Context, userID int64, field Field) (*Se
 	return session, s.save(ctx, session)
 }
 
+// BeginMedia coloca o builder em espera de uma mídia.
+func (s *Service) BeginMedia(ctx context.Context, userID int64) (*Session, error) {
+	session, err := s.require(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	session.Step = StepMedia
+	return session, s.save(ctx, session)
+}
+
+// BeginReactions coloca o builder em espera das reações.
+func (s *Service) BeginReactions(ctx context.Context, userID int64) (*Session, error) {
+	session, err := s.require(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	session.Step = StepReactions
+	return session, s.save(ctx, session)
+}
+
 // InputText consome o texto enviado conforme a etapa atual.
 func (s *Service) InputText(ctx context.Context, userID int64, text string) (*Session, error) {
 	text = strings.TrimSpace(text)
@@ -103,6 +123,8 @@ func (s *Service) InputText(ctx context.Context, userID int64, text string) (*Se
 		}
 		session.Post.Buttons = append(session.Post.Buttons, Button{Text: session.Draft.Text, URL: normalized})
 		session.Draft = Button{}
+	case StepReactions:
+		session.Post.Reactions = splitReactions(text)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnexpectedStep, session.Step)
 	}
@@ -209,6 +231,20 @@ func (s *Service) require(ctx context.Context, userID int64) (*Session, error) {
 func (s *Service) save(ctx context.Context, session *Session) error {
 	session.UpdatedAt = s.now().UTC()
 	return s.store.Save(ctx, session)
+}
+
+// splitReactions separa reações por vírgula/espaço.
+func splitReactions(text string) []string {
+	fields := strings.FieldsFunc(text, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\n' || r == ';'
+	})
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // NormalizeButtonURL valida e normaliza a URL de um botão (@handle, t.me/x,
