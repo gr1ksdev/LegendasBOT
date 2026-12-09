@@ -37,14 +37,17 @@ func PreflightStage(deps PreflightDeps) Stage {
 
 		if deps.BotID != 0 && (post.SenderID == deps.BotID || post.ViaBotID == deps.BotID) {
 			ctx.Stop = true
+			ctx.StopReason = "bot_message"
 			return nil
 		}
 		if deps.Separators != nil && deps.Separators.RecentlySent(post.ChatID, 3*time.Second) {
 			ctx.Stop = true
+			ctx.StopReason = "bot_separator"
 			return nil
 		}
 		if deps.Settings != nil && deps.Settings.Maintenance(ctx.context()) {
 			ctx.Stop = true
+			ctx.StopReason = "maintenance"
 			return nil
 		}
 		if deps.Channels == nil {
@@ -54,10 +57,12 @@ func PreflightStage(deps PreflightDeps) Stage {
 		channel, err := deps.Channels.GetChannel(ctx.context(), post.ChatID)
 		if err != nil || channel == nil {
 			ctx.Stop = true
+			ctx.StopReason = "channel_not_found"
 			return nil
 		}
 		if channel.OwnerBlacklisted {
 			ctx.Stop = true
+			ctx.StopReason = "owner_blacklisted"
 			return nil
 		}
 
@@ -65,12 +70,14 @@ func PreflightStage(deps PreflightDeps) Stage {
 
 		if post.Type == "" {
 			ctx.Stop = true
+			ctx.StopReason = "unsupported_message_type"
 			return nil
 		}
 
 		ctx.Permissions = ComputePermissions(channel, post.Type)
 		if !ctx.Permissions.CanEdit && !ctx.Permissions.CanAddButtons {
 			ctx.Stop = true
+			ctx.StopReason = "permission_missing"
 			return nil
 		}
 		return nil

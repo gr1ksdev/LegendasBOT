@@ -17,6 +17,7 @@ import (
 
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/events"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/settings"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/cache"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/config"
@@ -47,6 +48,7 @@ type app struct {
 	tel        *telemetry.Telemetry
 	stream     *queue.Stream
 	idem       *queue.Idempotency
+	recorder   *events.Recorder
 	collector  *channelpost.MediaGroupCollector
 	pipeline   *channelpost.Pipeline
 	httpServer *http.Server
@@ -109,6 +111,8 @@ func Run(ctx context.Context, cfg config.Config) error {
 	sender := tgtransport.NewBotAPISender(bot)
 	channelRepo := channels.New(pool)
 	settingsRepo := settings.New(pool)
+	eventsRepo := events.New(pool)
+	recorder := events.NewRecorder(eventsRepo, log, 1024)
 
 	pipeline := channelpost.NewPipeline("execution",
 		channelpost.PreflightStage(channelpost.PreflightDeps{
@@ -140,6 +144,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		tel:      tel,
 		stream:   stream,
 		idem:     idem,
+		recorder: recorder,
 		pipeline: pipeline,
 	}
 	a.collector = channelpost.NewMediaGroupCollector(nil, func(album *channelpost.Context) {
@@ -173,6 +178,28 @@ func Run(ctx context.Context, cfg config.Config) error {
 	defer func() {
 		cancelRun()
 		a.workers.Wait()
+		a.recorder.Close()
+	}()
+
+	// Retenção dos logs de canal: limpa no boot e a cada 6h.
+	go func() {
+		purge := func() {
+			cutoff := time.Now().AddDate(0, 0, -settingsRepo.LogRetentionDays(runCtx))
+			if err := eventsRepo.PurgeOlderThan(runCtx, cutoff); err != nil && runCtx.Err() == nil {
+				log.Warn("limpar logs antigos", zap.Error(err))
+			}
+		}
+		purge()
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+				purge()
+			}
+		}
 	}()
 
 	apiErr := make(chan error, 1)
@@ -290,8 +317,21 @@ func (a *app) processPayload(_ string, payload []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
 	defer cancel()
 
+	start := time.Now()
 	pCtx := &channelpost.Context{Ctx: ctx, Post: post}
-	if err := a.pipeline.Execute(pCtx); err != nil {
+	err := a.pipeline.Execute(pCtx)
+
+	var ownerID int64
+	title := post.ChatTitle
+	if pCtx.Channel != nil {
+		ownerID = pCtx.Channel.OwnerID
+		title = pCtx.Channel.Title
+	}
+	durationMs := time.Since(start).Milliseconds()
+
+	switch {
+	case err != nil:
+		a.recordEvent(ctx, post, ownerID, title, "post_failed", "error", err.Error(), durationMs)
 		a.log.Error("pipeline falhou",
 			zap.Int64("channel_id", post.ChatID),
 			zap.Int("message_id", post.MessageID),
@@ -299,8 +339,39 @@ func (a *app) processPayload(_ string, payload []byte) error {
 		)
 		a.tel.CaptureError(err)
 		return err
+	case pCtx.Stop:
+		a.recordEvent(ctx, post, ownerID, title, "post_skipped", "skipped", pCtx.StopReason, durationMs)
+	default:
+		a.recordEvent(ctx, post, ownerID, title, "post_processed", "success", "", durationMs)
 	}
 	return nil
+}
+
+func (a *app) recordEvent(ctx context.Context, post channelpost.Post, ownerID int64, title, eventType, status, detail string, durationMs int64) {
+	metadata := map[string]any{"duration_ms": durationMs}
+	if eventType == "post_skipped" && detail != "" {
+		metadata["reason"] = detail
+	}
+
+	a.recorder.Record(ctx, events.Event{
+		ChannelID:         post.ChatID,
+		ChannelTitle:      title,
+		OwnerID:           ownerID,
+		Source:            "channel_post",
+		Type:              eventType,
+		Status:            status,
+		MessageType:       string(post.Type),
+		TelegramMessageID: post.MessageID,
+		Error:             detailOrEmpty(eventType, detail),
+		Metadata:          metadata,
+	})
+}
+
+func detailOrEmpty(eventType, detail string) string {
+	if eventType == "post_failed" {
+		return detail
+	}
+	return ""
 }
 
 func mustJSON(v any) []byte {

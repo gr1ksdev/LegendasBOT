@@ -54,8 +54,9 @@ type Context struct {
 	Keyboard             *Keyboard
 
 	// Controle
-	Stop bool
-	Err  error
+	Stop       bool
+	StopReason string
+	Err        error
 }
 
 // context devolve o contexto da execução ou um vazio.

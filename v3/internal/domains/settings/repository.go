@@ -38,3 +38,17 @@ func (r *Repository) Maintenance(ctx context.Context) bool {
 	}
 	return false
 }
+
+// LogRetentionDays informa por quantos dias manter os logs de canal.
+func (r *Repository) LogRetentionDays(ctx context.Context) int {
+	var raw []byte
+	if err := r.pool.QueryRow(ctx,
+		"SELECT value FROM server_settings WHERE key = 'logs.retention_days'").Scan(&raw); err != nil {
+		return 30
+	}
+	var days int
+	if err := json.Unmarshal(raw, &days); err == nil && days > 0 {
+		return days
+	}
+	return 30
+}
