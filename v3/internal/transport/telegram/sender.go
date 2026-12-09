@@ -118,6 +118,38 @@ func (s *BotAPISender) SendSeparator(ctx context.Context, req channelpost.Separa
 	return err
 }
 
+func (s *BotAPISender) SendMessage(ctx context.Context, req channelpost.MessageRequest) (int, error) {
+	opts := &gotgbot.SendMessageOpts{ReplyMarkup: keyboardToGotgbot(req.Keyboard)}
+	if req.DisableLinkPreview {
+		opts.LinkPreviewOptions = &gotgbot.LinkPreviewOptions{IsDisabled: true}
+	}
+	if req.ReplyToMessageID != 0 {
+		opts.ReplyParameters = &gotgbot.ReplyParameters{
+			MessageId:                int64(req.ReplyToMessageID),
+			AllowSendingWithoutReply: true,
+		}
+	}
+
+	msg, err := s.bot.SendMessageWithContext(ctx, req.ChatID, req.Text, opts)
+	if err != nil {
+		return 0, err
+	}
+	return int(msg.MessageId), nil
+}
+
+func (s *BotAPISender) DeleteMessage(ctx context.Context, chatID int64, messageID int) error {
+	_, err := s.bot.DeleteMessageWithContext(ctx, chatID, int64(messageID), &gotgbot.DeleteMessageOpts{})
+	return err
+}
+
+func (s *BotAPISender) GetStickerSet(ctx context.Context, name string) (*channelpost.StickerSet, error) {
+	set, err := s.bot.GetStickerSetWithContext(ctx, name, &gotgbot.GetStickerSetOpts{})
+	if err != nil {
+		return nil, err
+	}
+	return &channelpost.StickerSet{Name: set.Name, Title: set.Title, Count: len(set.Stickers)}, nil
+}
+
 // keyboardToGotgbot converte o teclado do domínio. Nunca retorna nil: uma
 // slice vazia remove o teclado anterior com segurança.
 func keyboardToGotgbot(kb *channelpost.Keyboard) gotgbot.InlineKeyboardMarkup {

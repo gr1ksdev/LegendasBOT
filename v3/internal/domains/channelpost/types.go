@@ -99,6 +99,12 @@ type Channel struct {
 	OwnerBlacklisted bool
 	Separator        *Separator
 
+	NewPackCaption        string
+	NewPackButtons        bool
+	NewPackStickerButtons bool
+	NewPackPosition       string
+	NewPackReplyToSticker bool
+
 	MessagePermissions *MessagePermissions
 	ButtonPermissions  *ButtonPermissions
 }
@@ -150,6 +156,7 @@ type Post struct {
 	CaptionEntities []Entity
 	MediaFileID     string
 	StickerFileID   string
+	StickerSetName  string
 
 	MediaGroupID  string
 	GroupMessages []MediaItem

@@ -55,6 +55,7 @@ func PostFromMessage(msg *gotgbot.Message) *channelpost.Post {
 	case msg.Sticker != nil:
 		post.Type = channelpost.MessageTypeSticker
 		post.StickerFileID = msg.Sticker.FileId
+		post.StickerSetName = msg.Sticker.SetName
 	}
 	return post
 }

@@ -39,6 +39,10 @@ func (r *Repository) GetChannel(ctx context.Context, id int64) (*channelpost.Cha
 
 	ch := &channelpost.Channel{ID: row.ID, Title: row.Title, OwnerID: row.OwnerID}
 
+	ch.NewPackButtons = true
+	ch.NewPackStickerButtons = true
+	ch.NewPackPosition = "above"
+
 	settings, err := r.q.GetChannelSettings(ctx, id)
 	switch {
 	case err == nil:
@@ -51,6 +55,11 @@ func (r *Repository) GetChannel(ctx context.Context, id int64) (*channelpost.Cha
 		ch.NativeReactionsEnabled = settings.NativeReactionsEnabled
 		ch.NativeReactionMode = settings.NativeReactionMode
 		ch.NativeReactions = parseStringList(settings.NativeReactions)
+		ch.NewPackCaption = settings.NewPackCaption.String
+		ch.NewPackButtons = settings.NewPackButtons
+		ch.NewPackStickerButtons = settings.NewPackStickerButtons
+		ch.NewPackPosition = settings.NewPackPosition
+		ch.NewPackReplyToSticker = settings.NewPackReplySticker
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
 	}

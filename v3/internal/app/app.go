@@ -114,6 +114,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 	eventsRepo := events.New(pool)
 	recorder := events.NewRecorder(eventsRepo, log, 1024)
 
+	newPackState := channelpost.NewNewPackState()
 	pipeline := channelpost.NewPipeline("execution",
 		channelpost.PreflightStage(channelpost.PreflightDeps{
 			BotID:      bot.User.Id,
@@ -121,6 +122,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 			Settings:   settingsRepo,
 			Separators: sender,
 		}),
+		channelpost.SpecialFlowsStage(sender, newPackState),
 		channelpost.TransformStage(channelpost.TransformDeps{}),
 		channelpost.DecorateStage(),
 		channelpost.SendStage(sender),
