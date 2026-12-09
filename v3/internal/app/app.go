@@ -20,6 +20,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/events"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/postbuilder"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/scheduling"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/settings"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/users"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/cache"
@@ -129,6 +130,13 @@ func Run(ctx context.Context, cfg config.Config) error {
 		postbuilder.NewRedisStore(rdb.Client, 2*time.Hour),
 		postbuilder.NewTemplateRepository(pool),
 	)
+
+	autoDeleteService := scheduling.NewService(
+		scheduling.NewAutoDeleteRepository(pool),
+		scheduling.NewRedisQueue(rdb.Client, "sched:autodelete"),
+		scheduling.NewDeleteSender(sender),
+	)
+	autoDeleteService.SetErrorHandler(func(err error) { log.Error("autodelete", zap.Error(err)) })
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
@@ -216,6 +224,11 @@ func Run(ctx context.Context, cfg config.Config) error {
 		a.workers.Wait()
 		a.recorder.Close()
 	}()
+
+	if err := autoDeleteService.Rebuild(runCtx); err != nil {
+		log.Warn("reconstruir fila do autodelete", zap.Error(err))
+	}
+	go autoDeleteService.Run(runCtx)
 
 	// Retenção dos logs de canal: limpa no boot e a cada 6h.
 	go func() {

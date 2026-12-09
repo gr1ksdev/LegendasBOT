@@ -12,6 +12,7 @@ type Job struct {
 	ID            string
 	ChannelID     int64
 	OwnerID       int64
+	MessageID     int // usado pelo auto-delete
 	Payload       []byte
 	ScheduleType  string
 	NextRunAt     time.Time
