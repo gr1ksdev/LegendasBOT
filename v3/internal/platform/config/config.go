@@ -20,6 +20,7 @@ type Config struct {
 	TelegramAPIURL   string // vazio = API oficial; usado no shadow harness
 	WebhookURL       string
 	WebhookSecret    string
+	WebAppURL        string
 
 	JWTSecret string
 	JWTIssuer string
@@ -48,6 +49,7 @@ func Load() (Config, error) {
 		TelegramAPIURL:   os.Getenv("TELEGRAM_API_URL"),
 		WebhookURL:       os.Getenv("WEBHOOK_URL"),
 		WebhookSecret:    os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
+		WebAppURL:        os.Getenv("WEBAPP_URL"),
 		JWTSecret:        os.Getenv("SECRET_KEY"),
 		JWTIssuer:        env("JWT_ISSUER", "legendasbot-v3"),
 		MetricsAddr:      env("METRICS_ADDR", "127.0.0.1:9090"),

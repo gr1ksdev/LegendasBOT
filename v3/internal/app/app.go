@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,6 +51,7 @@ type app struct {
 	idem       *queue.Idempotency
 	recorder   *events.Recorder
 	collector  *channelpost.MediaGroupCollector
+	handlers   *tgtransport.Handlers
 	pipeline   *channelpost.Pipeline
 	httpServer *http.Server
 	workers    sync.WaitGroup
@@ -114,6 +116,27 @@ func Run(ctx context.Context, cfg config.Config) error {
 	eventsRepo := events.New(pool)
 	recorder := events.NewRecorder(eventsRepo, log, 1024)
 
+	messages, err := tgtransport.LoadMessages()
+	if err != nil {
+		return err
+	}
+	sessions := tgtransport.NewSessions(rdb.Client, 10*time.Minute)
+	channelService := channels.NewService(pool)
+	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
+	handlers := &tgtransport.Handlers{
+		Bot:                  bot,
+		Messages:             messages,
+		Channels:             channelService,
+		ChannelRead:          channelRepo,
+		Sessions:             sessions,
+		Log:                  log,
+		BotID:                bot.User.Id,
+		BotUsername:          bot.User.Username,
+		MiniAppURL:           cfg.WebAppURL,
+		GlobalDefaultCaption: globalDefault,
+		GlobalNewPackCaption: globalNewPack,
+	}
+
 	newPackState := channelpost.NewNewPackState()
 	pipeline := channelpost.NewPipeline("execution",
 		channelpost.PreflightStage(channelpost.PreflightDeps{
@@ -147,6 +170,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		stream:   stream,
 		idem:     idem,
 		recorder: recorder,
+		handlers: handlers,
 		pipeline: pipeline,
 	}
 	a.collector = channelpost.NewMediaGroupCollector(nil, func(album *channelpost.Context) {
@@ -248,7 +272,7 @@ func (a *app) pollUpdates(ctx context.Context) {
 		updates, err := a.bot.GetUpdates(&gotgbot.GetUpdatesOpts{
 			Offset:         offset,
 			Timeout:        10,
-			AllowedUpdates: []string{"channel_post"},
+			AllowedUpdates: []string{"channel_post", "message", "my_chat_member", "callback_query"},
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -280,6 +304,25 @@ func (a *app) handleUpdate(ctx context.Context, u *gotgbot.Update) {
 		return
 	}
 
+	switch {
+	case u.ChannelPost != nil:
+		a.handleChannelPost(ctx, u)
+	case u.MyChatMember != nil:
+		if err := a.handlers.MyChatMember(ctx, u.MyChatMember); err != nil {
+			a.log.Error("my_chat_member", zap.Error(err))
+		}
+	case u.CallbackQuery != nil:
+		if err := a.handlers.Callback(ctx, u.CallbackQuery); err != nil {
+			a.log.Error("callback", zap.Error(err))
+		}
+	case u.Message != nil && strings.HasPrefix(u.Message.Text, "/start"):
+		if err := a.handlers.StartCommand(ctx, u.Message); err != nil {
+			a.log.Error("start", zap.Error(err))
+		}
+	}
+}
+
+func (a *app) handleChannelPost(ctx context.Context, u *gotgbot.Update) {
 	post, ok := tgtransport.PostFromUpdate(u)
 	if !ok {
 		return
@@ -291,7 +334,7 @@ func (a *app) handleUpdate(ctx context.Context, u *gotgbot.Update) {
 
 	if _, err := a.stream.Publish(ctx, mustJSON(*post)); err != nil {
 		a.log.Error("publicar update na fila", zap.Error(err))
-		_ = a.idem.Release(ctx, key)
+		_ = a.idem.Release(ctx, fmt.Sprintf("%d", u.UpdateId))
 	}
 }
 

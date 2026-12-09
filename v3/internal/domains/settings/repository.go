@@ -39,6 +39,23 @@ func (r *Repository) Maintenance(ctx context.Context) bool {
 	return false
 }
 
+// GlobalCaptions retorna as legendas globais padrão e de novo pack.
+func (r *Repository) GlobalCaptions(ctx context.Context) (defaultCaption, newPackCaption string) {
+	read := func(key string) string {
+		var raw []byte
+		if err := r.pool.QueryRow(ctx,
+			"SELECT value FROM server_settings WHERE key = $1", key).Scan(&raw); err != nil {
+			return ""
+		}
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return ""
+		}
+		return s
+	}
+	return read("captions.global_default"), read("captions.global_new_pack")
+}
+
 // LogRetentionDays informa por quantos dias manter os logs de canal.
 func (r *Repository) LogRetentionDays(ctx context.Context) int {
 	var raw []byte
