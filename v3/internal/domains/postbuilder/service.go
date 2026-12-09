@@ -74,6 +74,27 @@ func (s *Service) BeginText(ctx context.Context, userID int64, field Field) (*Se
 	return session, s.save(ctx, session)
 }
 
+// BeginScheduleTime guarda o canal alvo e espera a data/hora do agendamento.
+func (s *Service) BeginScheduleTime(ctx context.Context, userID, channelID int64) (*Session, error) {
+	session, err := s.require(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	session.ScheduleChannelID = channelID
+	session.Step = StepScheduleTime
+	return session, s.save(ctx, session)
+}
+
+// ResetStep volta a sessão ao menu sem perder o conteúdo.
+func (s *Service) ResetStep(ctx context.Context, userID int64) (*Session, error) {
+	session, err := s.require(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	session.Step = StepMenu
+	return session, s.save(ctx, session)
+}
+
 // BeginMedia coloca o builder em espera de uma mídia.
 func (s *Service) BeginMedia(ctx context.Context, userID int64) (*Session, error) {
 	session, err := s.require(ctx, userID)

@@ -25,6 +25,32 @@ func NewScheduledRepository(dbtx schedulingdb.DBTX) *ScheduledRepository {
 
 var _ Repo = (*ScheduledRepository)(nil)
 
+// NewPost são os dados para agendar um post.
+type NewPost struct {
+	ChannelID     int64
+	OwnerID       int64
+	Payload       []byte
+	At            time.Time
+	Pin           bool
+	AutoDeleteMin int
+}
+
+// Insert agenda um post para execução única e devolve o ID.
+func (r *ScheduledRepository) Insert(ctx context.Context, p NewPost) (string, error) {
+	id, err := r.q.InsertScheduledPost(ctx, schedulingdb.InsertScheduledPostParams{
+		ChannelID:     p.ChannelID,
+		OwnerID:       p.OwnerID,
+		Payload:       p.Payload,
+		At:            pgtype.Timestamptz{Time: p.At, Valid: true},
+		PinMessage:    p.Pin,
+		AutoDeleteMin: int32(p.AutoDeleteMin),
+	})
+	if err != nil {
+		return "", err
+	}
+	return id.String(), nil
+}
+
 // Claim reivindica o agendamento pendente.
 func (r *ScheduledRepository) Claim(ctx context.Context, id string, _ time.Time) (*Job, bool, error) {
 	uid, err := uuid.Parse(id)

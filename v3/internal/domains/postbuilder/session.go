@@ -17,6 +17,7 @@ const (
 	StepButton       Step = "button_text"
 	StepButtonURL    Step = "button_url"
 	StepTemplateName Step = "template_name"
+	StepScheduleTime Step = "schedule_time"
 )
 
 // Field identifica um campo textual do post.
@@ -47,11 +48,12 @@ type Post struct {
 
 // Session é o estado do builder de um usuário.
 type Session struct {
-	UserID    int64     `json:"userId"`
-	Step      Step      `json:"step"`
-	Post      Post      `json:"post"`
-	Draft     Button    `json:"draftButton,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	UserID            int64     `json:"userId"`
+	Step              Step      `json:"step"`
+	Post              Post      `json:"post"`
+	Draft             Button    `json:"draftButton,omitempty"`
+	ScheduleChannelID int64     `json:"scheduleChannelId,omitempty"`
+	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
 // Preview é o post pronto para renderizar/enviar.

@@ -1,3 +1,9 @@
+-- name: InsertScheduledPost :one
+INSERT INTO scheduled_posts (channel_id, owner_id, payload, schedule_type, scheduled_at,
+                             next_run_at, pin_message, auto_delete_min)
+VALUES ($1, $2, sqlc.arg(payload)::jsonb, 'once', sqlc.arg(at), sqlc.arg(at), $3, $4)
+RETURNING id;
+
 -- name: ClaimScheduledPost :one
 UPDATE scheduled_posts
 SET status = 'processing', claimed_at = now(), updated_at = now()

@@ -2,14 +2,18 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/PaulSonOfLars/gotgbot/v2"
+	"go.uber.org/zap"
 
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/postbuilder"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/scheduling"
 )
 
 const pbMenuText = "<b>🧩 Post Builder</b>\n\nMonte seu post com mídia, texto, botões e reações."
@@ -111,7 +115,7 @@ func (h *Handlers) PostBuilderCallback(ctx context.Context, cq *gotgbot.Callback
 		return h.sendTemplateList(ctx, chatID, userID)
 
 	case data == "pb-send":
-		return h.sendChannelPicker(ctx, chatID, userID)
+		return h.sendChannelPicker(ctx, chatID, userID, "pb-send-to:")
 
 	case strings.HasPrefix(data, "pb-send-to:"):
 		channelID, err := strconv.ParseInt(strings.TrimPrefix(data, "pb-send-to:"), 10, 64)
@@ -119,6 +123,19 @@ func (h *Handlers) PostBuilderCallback(ctx context.Context, cq *gotgbot.Callback
 			return h.sendText(ctx, chatID, "❌ Canal inválido.")
 		}
 		return h.sendPostToChannel(ctx, chatID, userID, channelID)
+
+	case data == "pb-schedule":
+		return h.sendChannelPicker(ctx, chatID, userID, "pb-schedule-to:")
+
+	case strings.HasPrefix(data, "pb-schedule-to:"):
+		channelID, err := strconv.ParseInt(strings.TrimPrefix(data, "pb-schedule-to:"), 10, 64)
+		if err != nil {
+			return h.sendText(ctx, chatID, "❌ Canal inválido.")
+		}
+		if _, err := h.PostBuilder.BeginScheduleTime(ctx, userID, channelID); err != nil {
+			return h.postBuilderError(ctx, chatID, err)
+		}
+		return h.sendText(ctx, chatID, "🗓 Envie a <b>data e hora</b> do agendamento (ex.: <code>25/12/2026 18:30</code>):")
 	}
 
 	return nil
@@ -149,8 +166,8 @@ func (h *Handlers) sendTemplateList(ctx context.Context, chatID, userID int64) e
 	return err
 }
 
-// sendChannelPicker lista os canais do usuário para envio.
-func (h *Handlers) sendChannelPicker(ctx context.Context, chatID, userID int64) error {
+// sendChannelPicker lista os canais do usuário para envio/agendamento.
+func (h *Handlers) sendChannelPicker(ctx context.Context, chatID, userID int64, callbackPrefix string) error {
 	list, err := h.Channels.ListByOwner(ctx, userID)
 	if err != nil {
 		return err
@@ -162,7 +179,7 @@ func (h *Handlers) sendChannelPicker(ctx context.Context, chatID, userID int64) 
 	rows := make([][]gotgbot.InlineKeyboardButton, 0, len(list))
 	for _, ch := range list {
 		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			{Text: "📢 " + ch.Title, CallbackData: fmt.Sprintf("pb-send-to:%d", ch.ID)},
+			{Text: "📢 " + ch.Title, CallbackData: fmt.Sprintf("%s%d", callbackPrefix, ch.ID)},
 		})
 	}
 
@@ -224,6 +241,10 @@ func (h *Handlers) PostBuilderText(ctx context.Context, msg *gotgbot.Message) (b
 	session, err := h.PostBuilder.Get(ctx, msg.From.Id)
 	if err != nil || session == nil {
 		return false, err
+	}
+
+	if session.Step == postbuilder.StepScheduleTime {
+		return true, h.schedulePost(ctx, msg, session)
 	}
 
 	switch session.Step {
@@ -312,9 +333,10 @@ func postBuilderMenuKeyboard(session *postbuilder.Session) gotgbot.InlineKeyboar
 		{btn("🖼 Mídia", "pb-media"), btn("✏️ Título", "pb-title")},
 		{btn("📝 Corpo", "pb-body"), btn("🔻 Rodapé", "pb-footer")},
 		{btn("🎭 Reações", "pb-reactions"), btn("🔗 Adicionar Botão", "pb-add-button")},
+		{btn("📤 Enviar", "pb-send"), btn("🗓 Agendar", "pb-schedule")},
 		{btn("💾 Salvar", "pb-save-template"), btn("📂 Templates", "pb-templates")},
-		{btn("📤 Enviar", "pb-send"), btn("👀 Preview", "pb-preview")},
-		{btn("🧹 Limpar", "pb-clear"), btn("❌ Cancelar", "pb-cancel")},
+		{btn("👀 Preview", "pb-preview"), btn("🧹 Limpar", "pb-clear")},
+		{btn("❌ Cancelar", "pb-cancel")},
 	}
 
 	for i, b := range session.Post.Buttons {
@@ -348,6 +370,45 @@ func (h *Handlers) sendPostBuilderPreview(ctx context.Context, chatID int64, ses
 		b.WriteString("\n🎭 " + strings.Join(preview.Reactions, " "))
 	}
 	return h.sendText(ctx, chatID, b.String())
+}
+
+// schedulePost grava o agendamento e o adiciona à fila.
+func (h *Handlers) schedulePost(ctx context.Context, msg *gotgbot.Message, session *postbuilder.Session) error {
+	at, err := scheduling.ParseWhen(strings.TrimSpace(msg.Text), brazilLocation())
+	if err != nil {
+		return h.sendText(ctx, msg.Chat.Id, "❌ "+err.Error())
+	}
+
+	payload, err := json.Marshal(session.Post)
+	if err != nil {
+		return err
+	}
+
+	id, err := h.Scheduler.Insert(ctx, scheduling.NewPost{
+		ChannelID: session.ScheduleChannelID,
+		OwnerID:   msg.From.Id,
+		Payload:   payload,
+		At:        at,
+	})
+	if err != nil {
+		return h.sendText(ctx, msg.Chat.Id, "❌ Falha ao agendar: "+err.Error())
+	}
+	if err := h.ScheduleQueue.Add(ctx, id, at); err != nil {
+		h.Log.Error("adicionar à fila do agendamento", zap.Error(err))
+	}
+	if _, err := h.PostBuilder.ResetStep(ctx, msg.From.Id); err != nil {
+		return err
+	}
+	return h.sendText(ctx, msg.Chat.Id, fmt.Sprintf("✅ Post agendado para %s", at.Format("02/01/2006 15:04")))
+}
+
+// brazilLocation devolve o fuso de Brasília com fallback fixo UTC-3.
+func brazilLocation() *time.Location {
+	loc, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		return time.FixedZone("BRT", -3*60*60)
+	}
+	return loc
 }
 
 func (h *Handlers) postBuilderError(ctx context.Context, chatID int64, err error) error {

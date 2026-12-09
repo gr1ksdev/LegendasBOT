@@ -58,6 +58,36 @@ func (q *Queries) ClaimScheduledPost(ctx context.Context, id uuid.UUID) (ClaimSc
 	return i, err
 }
 
+const insertScheduledPost = `-- name: InsertScheduledPost :one
+INSERT INTO scheduled_posts (channel_id, owner_id, payload, schedule_type, scheduled_at,
+                             next_run_at, pin_message, auto_delete_min)
+VALUES ($1, $2, $5::jsonb, 'once', $6, $6, $3, $4)
+RETURNING id
+`
+
+type InsertScheduledPostParams struct {
+	ChannelID     int64
+	OwnerID       int64
+	PinMessage    bool
+	AutoDeleteMin int32
+	Payload       json.RawMessage
+	At            pgtype.Timestamptz
+}
+
+func (q *Queries) InsertScheduledPost(ctx context.Context, arg InsertScheduledPostParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertScheduledPost,
+		arg.ChannelID,
+		arg.OwnerID,
+		arg.PinMessage,
+		arg.AutoDeleteMin,
+		arg.Payload,
+		arg.At,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const listPendingScheduledPosts = `-- name: ListPendingScheduledPosts :many
 SELECT id, channel_id, owner_id, payload, schedule_type, next_run_at, repeat_until,
        repeat_days, interval_min, window_start, window_end, pin_message, auto_delete_min

@@ -11,6 +11,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/postbuilder"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/scheduling"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/users"
 )
 
@@ -19,15 +20,17 @@ const parseHTML = "HTML"
 // Handlers processa os updates de conversa do bot (comandos, callbacks,
 // entrada/saída de canais).
 type Handlers struct {
-	Bot         *gotgbot.Bot
-	Messages    *Messages
-	Channels    *channels.Service
-	ChannelRead channelpost.ChannelProvider
-	Users       *users.Repository
-	PostBuilder *postbuilder.Service
-	Executor    channelpost.NewPackSender
-	Sessions    *Sessions
-	Log         *zap.Logger
+	Bot           *gotgbot.Bot
+	Messages      *Messages
+	Channels      *channels.Service
+	ChannelRead   channelpost.ChannelProvider
+	Users         *users.Repository
+	PostBuilder   *postbuilder.Service
+	Executor      channelpost.NewPackSender
+	Scheduler     *scheduling.ScheduledRepository
+	ScheduleQueue scheduling.Queue
+	Sessions      *Sessions
+	Log           *zap.Logger
 
 	BotID       int64
 	BotUsername string

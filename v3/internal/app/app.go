@@ -131,12 +131,23 @@ func Run(ctx context.Context, cfg config.Config) error {
 		postbuilder.NewTemplateRepository(pool),
 	)
 
+	autoDeleteRepo := scheduling.NewAutoDeleteRepository(pool)
 	autoDeleteService := scheduling.NewService(
-		scheduling.NewAutoDeleteRepository(pool),
+		autoDeleteRepo,
 		scheduling.NewRedisQueue(rdb.Client, "sched:autodelete"),
 		scheduling.NewDeleteSender(sender),
 	)
 	autoDeleteService.SetErrorHandler(func(err error) { log.Error("autodelete", zap.Error(err)) })
+
+	scheduledRepo := scheduling.NewScheduledRepository(pool)
+	scheduledQueue := scheduling.NewRedisQueue(rdb.Client, "sched:posts")
+	scheduledService := scheduling.NewService(scheduledRepo, scheduledQueue, scheduledSender{
+		executor:   sender,
+		builder:    postBuilderService,
+		autoDelete: autoDeleteRepo,
+		log:        log,
+	})
+	scheduledService.SetErrorHandler(func(err error) { log.Error("scheduler", zap.Error(err)) })
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
@@ -146,6 +157,8 @@ func Run(ctx context.Context, cfg config.Config) error {
 		Users:                usersRepo,
 		PostBuilder:          postBuilderService,
 		Executor:             sender,
+		Scheduler:            scheduledRepo,
+		ScheduleQueue:        scheduledQueue,
 		Sessions:             sessions,
 		Log:                  log,
 		BotID:                bot.User.Id,
@@ -229,6 +242,11 @@ func Run(ctx context.Context, cfg config.Config) error {
 		log.Warn("reconstruir fila do autodelete", zap.Error(err))
 	}
 	go autoDeleteService.Run(runCtx)
+
+	if err := scheduledService.Rebuild(runCtx); err != nil {
+		log.Warn("reconstruir fila do scheduler", zap.Error(err))
+	}
+	go scheduledService.Run(runCtx)
 
 	// Retenção dos logs de canal: limpa no boot e a cada 6h.
 	go func() {
