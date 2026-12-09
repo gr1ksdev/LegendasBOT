@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,8 +13,12 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/cache"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/config"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/database"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/health"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/logger"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/telemetry"
 )
 
 func main() {
@@ -40,16 +43,38 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	db, err := database.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	rdb, err := cache.Open(ctx, cfg.RedisURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rdb.Close() }()
+
+	tel, err := telemetry.New(telemetry.Config{
+		Addr:      cfg.MetricsAddr,
+		AppEnv:    cfg.AppEnv,
+		SentryDSN: cfg.SentryDSN,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tel.Shutdown(flushCtx)
+	}()
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		// TODO(F1): checar Postgres e Redis reais quando as conexões entrarem.
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ready"))
-	})
+	mux.HandleFunc("GET /healthz", health.Live)
+	mux.HandleFunc("GET /readyz", health.Ready(
+		health.Check{Name: "postgres", Pinger: db},
+		health.Check{Name: "redis", Pinger: rdb},
+	))
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
@@ -57,17 +82,22 @@ func run() error {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	errCh := make(chan error, 1)
+	apiErr := make(chan error, 1)
 	go func() {
 		log.Info("api iniciada", zap.String("addr", cfg.Addr()), zap.String("env", cfg.AppEnv))
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			apiErr <- err
 		}
 	}()
 
+	telErr := tel.Start()
+	log.Info("telemetria iniciada", zap.String("metrics_addr", cfg.MetricsAddr))
+
 	select {
 	case <-ctx.Done():
-	case err := <-errCh:
+	case err := <-apiErr:
+		return err
+	case err := <-telErr:
 		return err
 	}
 

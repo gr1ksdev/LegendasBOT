@@ -22,6 +22,9 @@ type Config struct {
 
 	JWTSecret string
 	OwnerID   int64
+
+	MetricsAddr string
+	SentryDSN   string
 }
 
 const (
@@ -42,6 +45,8 @@ func Load() (Config, error) {
 		WebhookURL:       os.Getenv("WEBHOOK_URL"),
 		WebhookSecret:    os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
 		JWTSecret:        os.Getenv("SECRET_KEY"),
+		MetricsAddr:      env("METRICS_ADDR", "127.0.0.1:9090"),
+		SentryDSN:        os.Getenv("SENTRY_DSN"),
 	}
 
 	if cfg.DatabaseURL == "" && cfg.AppEnv != EnvProd {
