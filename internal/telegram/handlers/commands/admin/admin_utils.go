@@ -13,8 +13,6 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-
-
 func ToggleMaintenceHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()

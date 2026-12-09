@@ -308,4 +308,3 @@ func runManualMigrations(db *gorm.DB, isSQLite bool) error {
 
 	return nil
 }
-

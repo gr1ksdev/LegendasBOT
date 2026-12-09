@@ -461,4 +461,3 @@ func TestR2Storage_PresignedURLNoChecksumHeaders(t *testing.T) {
 		t.Errorf("URL presign deve assinar apenas o header host, obtido: %s", url)
 	}
 }
-
