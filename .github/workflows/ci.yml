@@ -57,6 +57,31 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+  v3:
+    name: V3 module (vet, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: v3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: v3/go.mod
+          cache-dependency-path: v3/go.sum
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: go build ./...
+
   dashboard:
     name: Dashboard build
     runs-on: ubuntu-latest
