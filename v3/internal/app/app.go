@@ -20,6 +20,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/events"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/settings"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/users"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/cache"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/config"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/database"
@@ -122,12 +123,14 @@ func Run(ctx context.Context, cfg config.Config) error {
 	}
 	sessions := tgtransport.NewSessions(rdb.Client, 10*time.Minute)
 	channelService := channels.NewService(pool)
+	usersRepo := users.New(pool)
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
 		Messages:             messages,
 		Channels:             channelService,
 		ChannelRead:          channelRepo,
+		Users:                usersRepo,
 		Sessions:             sessions,
 		Log:                  log,
 		BotID:                bot.User.Id,
@@ -272,7 +275,7 @@ func (a *app) pollUpdates(ctx context.Context) {
 		updates, err := a.bot.GetUpdates(&gotgbot.GetUpdatesOpts{
 			Offset:         offset,
 			Timeout:        10,
-			AllowedUpdates: []string{"channel_post", "message", "my_chat_member", "callback_query"},
+			AllowedUpdates: []string{"channel_post", "message", "my_chat_member", "callback_query", "inline_query"},
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -314,6 +317,10 @@ func (a *app) handleUpdate(ctx context.Context, u *gotgbot.Update) {
 	case u.CallbackQuery != nil:
 		if err := a.handlers.Callback(ctx, u.CallbackQuery); err != nil {
 			a.log.Error("callback", zap.Error(err))
+		}
+	case u.InlineQuery != nil:
+		if err := a.handlers.InlineQuery(ctx, u.InlineQuery); err != nil {
+			a.log.Error("inline_query", zap.Error(err))
 		}
 	case u.Message != nil && strings.HasPrefix(u.Message.Text, "/start"):
 		if err := a.handlers.StartCommand(ctx, u.Message); err != nil {

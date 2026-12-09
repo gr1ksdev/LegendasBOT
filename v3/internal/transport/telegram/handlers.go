@@ -10,6 +10,7 @@ import (
 
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/users"
 )
 
 const parseHTML = "HTML"
@@ -21,6 +22,7 @@ type Handlers struct {
 	Messages    *Messages
 	Channels    *channels.Service
 	ChannelRead channelpost.ChannelProvider
+	Users       *users.Repository
 	Sessions    *Sessions
 	Log         *zap.Logger
 
@@ -136,6 +138,23 @@ func (h *Handlers) Callback(ctx context.Context, cq *gotgbot.CallbackQuery) erro
 			_, _ = h.Sessions.TakePendingAdd(ctx, channelID)
 		}
 		return h.reply(ctx, cq.From.Id, "toadd-cancel-message", vars)
+	}
+
+	if key, ok := strings.CutPrefix(cq.Data, "accept-claim:"); ok {
+		session, found := h.Sessions.TakeClaim(ctx, key)
+		if !found {
+			return h.reply(ctx, cq.From.Id, "notfound-message", vars)
+		}
+		if err := h.Channels.Transfer(ctx, session.OwnerID, session.ChannelID, session.NewOwnerID, false); err != nil {
+			h.Log.Error("transferir canal no claim", zap.Error(err))
+			return h.reply(ctx, cq.From.Id, "notfound-message", vars)
+		}
+
+		vars["channelId"] = strconv.FormatInt(session.ChannelID, 10)
+		if ch, err := h.ChannelRead.GetChannel(ctx, session.ChannelID); err == nil && ch != nil {
+			vars["channelName"] = ch.Title
+		}
+		return h.reply(ctx, cq.From.Id, "success-new-paccess-message", vars)
 	}
 
 	if cq.Data == "start" {

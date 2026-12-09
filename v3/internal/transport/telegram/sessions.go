@@ -56,3 +56,36 @@ func (s *Sessions) TakePendingAdd(ctx context.Context, channelID int64) (Pending
 	}
 	return p, true
 }
+
+// ClaimSession é um pedido de posse de canal aguardando confirmação.
+type ClaimSession struct {
+	ChannelID  int64 `json:"channelId"`
+	OwnerID    int64 `json:"ownerId"`
+	NewOwnerID int64 `json:"newOwnerId"`
+}
+
+func claimKey(key string) string {
+	return "tg:claim:" + key
+}
+
+// SetClaim registra um pedido de posse.
+func (s *Sessions) SetClaim(ctx context.Context, key string, c ClaimSession) error {
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return s.client.Set(ctx, claimKey(key), raw, s.ttl).Err()
+}
+
+// TakeClaim recupera e apaga o pedido de posse (uso único).
+func (s *Sessions) TakeClaim(ctx context.Context, key string) (ClaimSession, bool) {
+	var c ClaimSession
+	raw, err := s.client.GetDel(ctx, claimKey(key)).Bytes()
+	if err != nil {
+		return c, false
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return c, false
+	}
+	return c, true
+}
