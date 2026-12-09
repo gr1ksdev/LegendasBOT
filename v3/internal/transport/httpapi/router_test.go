@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -133,5 +135,41 @@ func TestOpenAPIServed(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s status = %d", path, rec.Code)
 		}
+	}
+}
+
+func TestDashboardServedWhenBuilt(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>dashboard v3</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	issuer, err := auth.NewIssuer(routerSecret, "teste", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRouter(Deps{
+		Config: config.Config{
+			AppEnv:           config.EnvDev,
+			TelegramBotToken: routerBotToken,
+			DashboardDir:     dir,
+		},
+		Logger: zap.NewNop(),
+		Issuer: issuer,
+	})
+
+	rec := doJSON(r, http.MethodGet, "/", nil, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "dashboard v3") {
+		t.Fatalf("GET / = %d %q", rec.Code, rec.Body.String())
+	}
+
+	rec = doJSON(r, http.MethodGet, "/api/nao-existe", nil, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /api/nao-existe = %d, quer 404", rec.Code)
 	}
 }

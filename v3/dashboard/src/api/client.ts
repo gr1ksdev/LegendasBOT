@@ -26,6 +26,10 @@ export class ApiClient {
     return this.token !== null;
   }
 
+  logout(): void {
+    this.token = null;
+  }
+
   async login(initData: string, userID: number): Promise<LoginResponse> {
     const res = await fetch(`${this.baseUrl}/api/login`, {
       method: 'POST',

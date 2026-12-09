@@ -56,6 +56,7 @@ Thumbs.db
 main
 server
 dashboard/dist/
+dist/
 
 # Agent & AI generated content (SENSITIVE/TRANSIENT)
 .agent/

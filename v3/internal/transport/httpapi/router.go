@@ -4,6 +4,9 @@ package httpapi
 import (
 	_ "embed"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -60,7 +63,30 @@ func NewRouter(d Deps) *gin.Engine {
 		})
 	})
 
+	serveDashboard(r, d.Config.DashboardDir)
+
 	return r
+}
+
+// serveDashboard serve o build do React (SPA) quando presente. A API fica na
+// mesma origem do dashboard.
+func serveDashboard(r *gin.Engine, dir string) {
+	if dir == "" {
+		return
+	}
+	index := filepath.Join(dir, "index.html")
+	if _, err := os.Stat(index); err != nil {
+		return
+	}
+
+	r.Static("/assets", filepath.Join(dir, "assets"))
+	r.NoRoute(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api") || strings.HasPrefix(c.Request.URL.Path, "/webhook") {
+			c.JSON(http.StatusNotFound, gin.H{"error": "endpoint não encontrado"})
+			return
+		}
+		c.File(index)
+	})
 }
 
 func requestLogger(log *zap.Logger) gin.HandlerFunc {

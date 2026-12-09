@@ -24,8 +24,9 @@ type Config struct {
 	JWTIssuer string
 	OwnerID   int64
 
-	MetricsAddr string
-	SentryDSN   string
+	MetricsAddr  string
+	SentryDSN    string
+	DashboardDir string
 }
 
 const (
@@ -49,6 +50,7 @@ func Load() (Config, error) {
 		JWTIssuer:        env("JWT_ISSUER", "legendasbot-v3"),
 		MetricsAddr:      env("METRICS_ADDR", "127.0.0.1:9090"),
 		SentryDSN:        os.Getenv("SENTRY_DSN"),
+		DashboardDir:     env("DASHBOARD_DIR", "./dashboard/dist"),
 	}
 
 	if cfg.DatabaseURL == "" && cfg.AppEnv != EnvProd {
