@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -14,9 +15,10 @@ import (
 
 // Erros de negócio do domínio.
 var (
-	ErrNotFound  = errors.New("canal não encontrado")
-	ErrForbidden = errors.New("sem permissão para este canal")
-	ErrConflict  = errors.New("canal já cadastrado ou alterado por outra operação")
+	ErrNotFound     = errors.New("canal não encontrado")
+	ErrForbidden    = errors.New("sem permissão para este canal")
+	ErrConflict     = errors.New("canal já cadastrado ou alterado por outra operação")
+	ErrInvalidInput = errors.New("dados inválidos")
 )
 
 // Pool agrega o que o serviço precisa do banco (implementado por *pgxpool.Pool).
@@ -209,6 +211,115 @@ func (s *Service) GetForOwner(ctx context.Context, actorID, channelID int64) (*c
 		return nil, ErrForbidden
 	}
 	return ch, nil
+}
+
+// ButtonInput são os dados de um botão da legenda padrão.
+type ButtonInput struct {
+	Label string
+	URL   string
+	Style string
+	Row   int
+	Col   int
+}
+
+// ButtonPosition é a posição desejada de um botão no layout.
+type ButtonPosition struct {
+	ID  string
+	Row int
+	Col int
+}
+
+// CreateButton adiciona um botão à legenda padrão (somente dono).
+func (s *Service) CreateButton(ctx context.Context, actorID, channelID int64, in ButtonInput) error {
+	if _, err := s.GetForOwner(ctx, actorID, channelID); err != nil {
+		return err
+	}
+	btn, err := normalizeButton(in)
+	if err != nil {
+		return err
+	}
+	return New(s.pool).CreateButton(ctx, channelID, btn)
+}
+
+// UpdateButton atualiza um botão da legenda padrão (somente dono).
+func (s *Service) UpdateButton(ctx context.Context, actorID, channelID int64, buttonID string, in ButtonInput) error {
+	if _, err := s.GetForOwner(ctx, actorID, channelID); err != nil {
+		return err
+	}
+	btn, err := normalizeButton(in)
+	if err != nil {
+		return err
+	}
+	ok, err := New(s.pool).UpdateButton(ctx, channelID, buttonID, btn)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteButton remove um botão da legenda padrão (somente dono).
+func (s *Service) DeleteButton(ctx context.Context, actorID, channelID int64, buttonID string) error {
+	if _, err := s.GetForOwner(ctx, actorID, channelID); err != nil {
+		return err
+	}
+	ok, err := New(s.pool).DeleteButton(ctx, channelID, buttonID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateButtonsLayout reposiciona botões da legenda padrão (somente dono).
+func (s *Service) UpdateButtonsLayout(ctx context.Context, actorID, channelID int64, positions []ButtonPosition) error {
+	if _, err := s.GetForOwner(ctx, actorID, channelID); err != nil {
+		return err
+	}
+	repo := New(s.pool)
+	for _, pos := range positions {
+		ok, err := repo.UpdateButtonPosition(ctx, channelID, pos.ID, pos.Row, pos.Col)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotFound
+		}
+	}
+	return nil
+}
+
+// UpdateMessagePermissions grava as permissões de mensagem (somente dono).
+func (s *Service) UpdateMessagePermissions(ctx context.Context, actorID, channelID int64, perm channelpost.MessagePermissions) error {
+	if _, err := s.GetForOwner(ctx, actorID, channelID); err != nil {
+		return err
+	}
+	return New(s.pool).UpsertMessagePermissions(ctx, channelID, perm)
+}
+
+// UpdateButtonPermissions grava as permissões de botões (somente dono).
+func (s *Service) UpdateButtonPermissions(ctx context.Context, actorID, channelID int64, perm channelpost.ButtonPermissions) error {
+	if _, err := s.GetForOwner(ctx, actorID, channelID); err != nil {
+		return err
+	}
+	return New(s.pool).UpsertButtonPermissions(ctx, channelID, perm)
+}
+
+func normalizeButton(in ButtonInput) (ButtonInput, error) {
+	in.Label = strings.TrimSpace(in.Label)
+	url := channelpost.NormalizeTelegramURL(strings.TrimSpace(in.URL))
+	if in.Label == "" || !channelpost.IsValidButtonURL(url) {
+		return ButtonInput{}, fmt.Errorf("%w: label e url válida são obrigatórios", ErrInvalidInput)
+	}
+	if in.Row < 0 || in.Col < 0 {
+		return ButtonInput{}, fmt.Errorf("%w: row/col não podem ser negativos", ErrInvalidInput)
+	}
+	in.URL = url
+	return in, nil
 }
 
 // UpdateCaption atualiza a legenda padrão somente para o dono.

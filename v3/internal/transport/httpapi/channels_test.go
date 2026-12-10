@@ -17,7 +17,11 @@ import (
 )
 
 type fakeChannelManager struct {
-	updated bool
+	updated      bool
+	buttonCalls  int
+	layoutCalls  int
+	permCalls    int
+	lastButtonID string
 }
 
 func (f *fakeChannelManager) ListSummaries(context.Context, int64) ([]channels.Summary, error) {
@@ -40,6 +44,38 @@ func (f *fakeChannelManager) GetForOwner(_ context.Context, actorID, channelID i
 
 func (f *fakeChannelManager) UpdateCaption(context.Context, int64, int64, string, bool) error {
 	f.updated = true
+	return nil
+}
+
+func (f *fakeChannelManager) CreateButton(context.Context, int64, int64, channels.ButtonInput) error {
+	f.buttonCalls++
+	return nil
+}
+
+func (f *fakeChannelManager) UpdateButton(_ context.Context, _, _ int64, buttonID string, _ channels.ButtonInput) error {
+	f.buttonCalls++
+	f.lastButtonID = buttonID
+	return nil
+}
+
+func (f *fakeChannelManager) DeleteButton(_ context.Context, _, _ int64, buttonID string) error {
+	f.buttonCalls++
+	f.lastButtonID = buttonID
+	return nil
+}
+
+func (f *fakeChannelManager) UpdateButtonsLayout(context.Context, int64, int64, []channels.ButtonPosition) error {
+	f.layoutCalls++
+	return nil
+}
+
+func (f *fakeChannelManager) UpdateMessagePermissions(context.Context, int64, int64, channelpost.MessagePermissions) error {
+	f.permCalls++
+	return nil
+}
+
+func (f *fakeChannelManager) UpdateButtonPermissions(context.Context, int64, int64, channelpost.ButtonPermissions) error {
+	f.permCalls++
 	return nil
 }
 
@@ -97,6 +133,31 @@ func TestChannelRoutes(t *testing.T) {
 	rec = doJSON(r, http.MethodPut, "/api/channel/-1001/caption", map[string]any{"text": "nova", "linkPreview": false}, owner)
 	if rec.Code != http.StatusOK || !manager.updated {
 		t.Fatalf("update caption = %d %s updated=%v", rec.Code, rec.Body.String(), manager.updated)
+	}
+
+	rec = doJSON(r, http.MethodPost, "/api/channel/-1001/buttons", map[string]any{"label": "Abrir", "url": "https://t.me/x", "row": 0, "col": 0}, owner)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create button = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(r, http.MethodPut, "/api/channel/-1001/buttons/btn-1", map[string]any{"label": "Novo", "url": "https://t.me/y"}, owner)
+	if rec.Code != http.StatusOK || manager.lastButtonID != "btn-1" {
+		t.Fatalf("update button = %d id=%s", rec.Code, manager.lastButtonID)
+	}
+	rec = doJSON(r, http.MethodPut, "/api/channel/-1001/buttons/layout", map[string]any{"positions": []map[string]any{{"id": "btn-1", "row": 1, "col": 0}}}, owner)
+	if rec.Code != http.StatusOK || manager.layoutCalls != 1 {
+		t.Fatalf("layout = %d calls=%d", rec.Code, manager.layoutCalls)
+	}
+	rec = doJSON(r, http.MethodPut, "/api/channel/-1001/message-permissions", map[string]any{"message": true, "photo": false}, owner)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("message perms = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(r, http.MethodPut, "/api/channel/-1001/button-permissions", map[string]any{"photo": true}, owner)
+	if rec.Code != http.StatusOK || manager.permCalls != 2 {
+		t.Fatalf("button perms = %d calls=%d", rec.Code, manager.permCalls)
+	}
+	rec = doJSON(r, http.MethodDelete, "/api/channel/-1001/buttons/btn-1", nil, owner)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete button = %d", rec.Code)
 	}
 
 	rec = doJSON(r, http.MethodGet, "/api/me/channels", nil, nil)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/database"
 )
 
@@ -159,5 +160,111 @@ func TestServiceUpdateCaption(t *testing.T) {
 	summaries, err := svc.ListSummaries(ctx, 123)
 	if err != nil || len(summaries) != 1 || summaries[0].Title != "Canal" {
 		t.Fatalf("summaries = %+v, %v", summaries, err)
+	}
+}
+
+// TestServiceButtonsAndPermissions roda contra Postgres real (DATABASE_TEST_DSN).
+func TestServiceButtonsAndPermissions(t *testing.T) {
+	dsn := os.Getenv("DATABASE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("DATABASE_TEST_DSN não definido")
+	}
+
+	ctx := context.Background()
+	if err := database.Migrate(dsn); err != nil {
+		t.Fatalf("migrar: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	if _, err := pool.Exec(ctx, "TRUNCATE users, channels CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{
+		`INSERT INTO users (user_id, first_name) VALUES (123, 'Ana')`,
+		`INSERT INTO users (user_id, first_name) VALUES (456, 'João')`,
+	} {
+		if _, err := pool.Exec(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc := NewService(pool)
+	if err := svc.Create(ctx, ChannelInfo{ID: -100777, Title: "Canal", InviteURL: "https://t.me/canal", DefaultCaption: "legenda"}, 123); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	// cria um botão extra
+	if err := svc.CreateButton(ctx, 123, -100777, ButtonInput{Label: "Extra", URL: "@canal", Row: 1, Col: 0}); err != nil {
+		t.Fatalf("CreateButton: %v", err)
+	}
+	if err := svc.CreateButton(ctx, 123, -100777, ButtonInput{Label: "", URL: "https://x.com"}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("esperava ErrInvalidInput, obteve %v", err)
+	}
+	if err := svc.CreateButton(ctx, 456, -100777, ButtonInput{Label: "X", URL: "https://x.com"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("esperava ErrForbidden, obteve %v", err)
+	}
+
+	ch, err := svc.GetForOwner(ctx, 123, -100777)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.Buttons) != 2 {
+		t.Fatalf("buttons = %+v", ch.Buttons)
+	}
+	var extraID string
+	for _, b := range ch.Buttons {
+		if b.Label == "Extra" {
+			extraID = b.ID
+		}
+	}
+	if extraID == "" {
+		t.Fatalf("botão Extra não encontrado: %+v", ch.Buttons)
+	}
+
+	// atualiza rótulo/URL e reposiciona
+	if err := svc.UpdateButton(ctx, 123, -100777, extraID, ButtonInput{Label: "Extra2", URL: "https://t.me/outro", Row: 2, Col: 1}); err != nil {
+		t.Fatalf("UpdateButton: %v", err)
+	}
+	if err := svc.UpdateButtonsLayout(ctx, 123, -100777, []ButtonPosition{{ID: extraID, Row: 3, Col: 0}}); err != nil {
+		t.Fatalf("UpdateButtonsLayout: %v", err)
+	}
+
+	ch, _ = svc.GetForOwner(ctx, 123, -100777)
+	found := false
+	for _, b := range ch.Buttons {
+		if b.ID == extraID && b.Label == "Extra2" && b.Row == 3 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("botão atualizado não encontrado: %+v", ch.Buttons)
+	}
+
+	// permissões
+	if err := svc.UpdateMessagePermissions(ctx, 123, -100777, channelpost.MessagePermissions{Message: true, Photo: false, GIF: true}); err != nil {
+		t.Fatalf("UpdateMessagePermissions: %v", err)
+	}
+	if err := svc.UpdateButtonPermissions(ctx, 123, -100777, channelpost.ButtonPermissions{Message: true, Video: false}); err != nil {
+		t.Fatalf("UpdateButtonPermissions: %v", err)
+	}
+	ch, _ = svc.GetForOwner(ctx, 123, -100777)
+	if ch.MessagePermissions == nil || !ch.MessagePermissions.Message || ch.MessagePermissions.Photo || !ch.MessagePermissions.GIF {
+		t.Fatalf("message perms = %+v", ch.MessagePermissions)
+	}
+	if ch.ButtonPermissions == nil || !ch.ButtonPermissions.Message || ch.ButtonPermissions.Video {
+		t.Fatalf("button perms = %+v", ch.ButtonPermissions)
+	}
+
+	// remove o botão
+	if err := svc.DeleteButton(ctx, 123, -100777, extraID); err != nil {
+		t.Fatalf("DeleteButton: %v", err)
+	}
+	ch, _ = svc.GetForOwner(ctx, 123, -100777)
+	if len(ch.Buttons) != 1 {
+		t.Fatalf("buttons após delete = %+v", ch.Buttons)
 	}
 }

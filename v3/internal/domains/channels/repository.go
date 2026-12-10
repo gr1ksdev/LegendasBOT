@@ -257,6 +257,128 @@ func (r *Repository) UpdateDefaultCaption(ctx context.Context, channelID int64, 
 	return err
 }
 
+// defaultCaptionID devolve o ID da legenda padrão (false se não existir).
+func (r *Repository) defaultCaptionID(ctx context.Context, channelID int64) (uuid.UUID, bool, error) {
+	caption, err := r.q.GetDefaultCaption(ctx, channelID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return uuid.Nil, false, nil
+		}
+		return uuid.Nil, false, err
+	}
+	return caption.ID, true, nil
+}
+
+// ensureDefaultCaption devolve o ID da legenda padrão, criando-a se faltar.
+func (r *Repository) ensureDefaultCaption(ctx context.Context, channelID int64) (uuid.UUID, error) {
+	id, found, err := r.defaultCaptionID(ctx, channelID)
+	if err != nil || found {
+		return id, err
+	}
+	return r.q.InsertDefaultCaption(ctx, channelsdb.InsertDefaultCaptionParams{
+		ChannelID: channelID,
+		Text:      "",
+	})
+}
+
+// CreateButton adiciona um botão à legenda padrão.
+func (r *Repository) CreateButton(ctx context.Context, channelID int64, btn ButtonInput) error {
+	captionID, err := r.ensureDefaultCaption(ctx, channelID)
+	if err != nil {
+		return err
+	}
+	style := btn.Style
+	return r.q.InsertCaptionButton(ctx, channelsdb.InsertCaptionButtonParams{
+		CaptionID: captionID,
+		Label:     btn.Label,
+		Url:       btn.URL,
+		Style:     nullableText(style),
+		Row:       int32(btn.Row),
+		Col:       int32(btn.Col),
+	})
+}
+
+// UpdateButton atualiza um botão da legenda padrão.
+func (r *Repository) UpdateButton(ctx context.Context, channelID int64, buttonID string, btn ButtonInput) (bool, error) {
+	uid, err := uuid.Parse(buttonID)
+	if err != nil {
+		return false, nil
+	}
+	n, err := r.q.UpdateCaptionButton(ctx, channelsdb.UpdateCaptionButtonParams{
+		Label:     btn.Label,
+		Url:       btn.URL,
+		Style:     nullableText(btn.Style),
+		Row:       int32(btn.Row),
+		Col:       int32(btn.Col),
+		ID:        uid,
+		ChannelID: channelID,
+	})
+	return n > 0, err
+}
+
+// DeleteButton remove um botão da legenda padrão.
+func (r *Repository) DeleteButton(ctx context.Context, channelID int64, buttonID string) (bool, error) {
+	uid, err := uuid.Parse(buttonID)
+	if err != nil {
+		return false, nil
+	}
+	n, err := r.q.DeleteCaptionButton(ctx, channelsdb.DeleteCaptionButtonParams{ID: uid, ChannelID: channelID})
+	return n > 0, err
+}
+
+// UpdateButtonPosition muda linha/coluna de um botão.
+func (r *Repository) UpdateButtonPosition(ctx context.Context, channelID int64, buttonID string, row, col int) (bool, error) {
+	uid, err := uuid.Parse(buttonID)
+	if err != nil {
+		return false, nil
+	}
+	n, err := r.q.UpdateCaptionButtonPosition(ctx, channelsdb.UpdateCaptionButtonPositionParams{
+		Row:       int32(row),
+		Col:       int32(col),
+		ID:        uid,
+		ChannelID: channelID,
+	})
+	return n > 0, err
+}
+
+// UpsertMessagePermissions grava as permissões de mensagem da legenda padrão.
+func (r *Repository) UpsertMessagePermissions(ctx context.Context, channelID int64, perm channelpost.MessagePermissions) error {
+	captionID, err := r.ensureDefaultCaption(ctx, channelID)
+	if err != nil {
+		return err
+	}
+	return r.q.UpsertMessagePermissions(ctx, channelsdb.UpsertMessagePermissionsParams{
+		CaptionID:   captionID,
+		LinkPreview: perm.LinkPreview,
+		Message:     perm.Message,
+		Audio:       perm.Audio,
+		Video:       perm.Video,
+		Photo:       perm.Photo,
+		Document:    perm.Document,
+		Sticker:     perm.Sticker,
+		Gif:         perm.GIF,
+		Reactions:   perm.Reactions,
+	})
+}
+
+// UpsertButtonPermissions grava as permissões de botões da legenda padrão.
+func (r *Repository) UpsertButtonPermissions(ctx context.Context, channelID int64, perm channelpost.ButtonPermissions) error {
+	captionID, err := r.ensureDefaultCaption(ctx, channelID)
+	if err != nil {
+		return err
+	}
+	return r.q.UpsertButtonPermissions(ctx, channelsdb.UpsertButtonPermissionsParams{
+		CaptionID: captionID,
+		Message:   perm.Message,
+		Audio:     perm.Audio,
+		Video:     perm.Video,
+		Photo:     perm.Photo,
+		Document:  perm.Document,
+		Sticker:   perm.Sticker,
+		Gif:       perm.GIF,
+	})
+}
+
 // parseStringList converte um JSONB de []string.
 func parseStringList(raw json.RawMessage) []string {
 	if len(raw) == 0 {

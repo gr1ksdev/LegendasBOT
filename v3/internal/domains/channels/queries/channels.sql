@@ -90,8 +90,41 @@ INSERT INTO button_permissions (caption_id) VALUES ($1)
 ON CONFLICT (caption_id) DO NOTHING;
 
 -- name: InsertCaptionButton :exec
-INSERT INTO caption_buttons (caption_id, label, url, row, col)
-VALUES ($1, $2, $3, $4, $5);
+INSERT INTO caption_buttons (caption_id, label, url, style, row, col)
+VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: UpdateCaptionButton :execrows
+UPDATE caption_buttons
+SET label = sqlc.arg(label), url = sqlc.arg(url), style = sqlc.arg(style),
+    row = sqlc.arg(row), col = sqlc.arg(col), updated_at = now()
+WHERE caption_buttons.id = sqlc.arg(id)
+  AND caption_buttons.caption_id IN (SELECT captions.id FROM captions WHERE captions.channel_id = sqlc.arg(channel_id) AND captions.kind = 'default');
+
+-- name: DeleteCaptionButton :execrows
+DELETE FROM caption_buttons
+WHERE caption_buttons.id = sqlc.arg(id)
+  AND caption_buttons.caption_id IN (SELECT captions.id FROM captions WHERE captions.channel_id = sqlc.arg(channel_id) AND captions.kind = 'default');
+
+-- name: UpdateCaptionButtonPosition :execrows
+UPDATE caption_buttons
+SET row = sqlc.arg(row), col = sqlc.arg(col), updated_at = now()
+WHERE caption_buttons.id = sqlc.arg(id)
+  AND caption_buttons.caption_id IN (SELECT captions.id FROM captions WHERE captions.channel_id = sqlc.arg(channel_id) AND captions.kind = 'default');
+
+-- name: UpsertMessagePermissions :exec
+INSERT INTO message_permissions (caption_id, link_preview, message, audio, video, photo, document, sticker, gif, reactions)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (caption_id) DO UPDATE SET
+    link_preview = EXCLUDED.link_preview, message = EXCLUDED.message, audio = EXCLUDED.audio,
+    video = EXCLUDED.video, photo = EXCLUDED.photo, document = EXCLUDED.document,
+    sticker = EXCLUDED.sticker, gif = EXCLUDED.gif, reactions = EXCLUDED.reactions;
+
+-- name: UpsertButtonPermissions :exec
+INSERT INTO button_permissions (caption_id, message, audio, video, photo, document, sticker, gif)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (caption_id) DO UPDATE SET
+    message = EXCLUDED.message, audio = EXCLUDED.audio, video = EXCLUDED.video,
+    photo = EXCLUDED.photo, document = EXCLUDED.document, sticker = EXCLUDED.sticker, gif = EXCLUDED.gif;
 
 -- name: UpdateChannelOwner :execrows
 UPDATE channels SET owner_id = sqlc.arg(new_owner_id), updated_at = now()

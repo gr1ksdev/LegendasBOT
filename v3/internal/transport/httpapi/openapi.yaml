@@ -186,6 +186,181 @@ paths:
           description: Sem permissão para este canal
         '404':
           description: Canal não encontrado
+  /api/channel/{channelId}/buttons:
+    post:
+      tags: [account]
+      summary: Adiciona um botão à legenda padrão
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: channelId
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelButton'
+      responses:
+        '201':
+          description: Botão criado
+        '400':
+          description: Botão inválido
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Sem permissão para este canal
+        '404':
+          description: Canal não encontrado
+  /api/channel/{channelId}/buttons/{buttonId}:
+    put:
+      tags: [account]
+      summary: Atualiza um botão da legenda padrão
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: channelId
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - in: path
+          name: buttonId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelButton'
+      responses:
+        '200':
+          description: Botão atualizado
+        '400':
+          description: Botão inválido
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Sem permissão para este canal
+        '404':
+          description: Canal ou botão não encontrado
+    delete:
+      tags: [account]
+      summary: Remove um botão da legenda padrão
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: channelId
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - in: path
+          name: buttonId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Botão removido
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Sem permissão para este canal
+        '404':
+          description: Canal ou botão não encontrado
+  /api/channel/{channelId}/buttons/layout:
+    put:
+      tags: [account]
+      summary: Reposiciona botões da legenda padrão
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: channelId
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ButtonsLayoutRequest'
+      responses:
+        '200':
+          description: Layout atualizado
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Sem permissão para este canal
+        '404':
+          description: Canal ou botão não encontrado
+  /api/channel/{channelId}/message-permissions:
+    put:
+      tags: [account]
+      summary: Atualiza permissões de mensagem do canal
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: channelId
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessagePermissions'
+      responses:
+        '200':
+          description: Permissões atualizadas
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Sem permissão para este canal
+        '404':
+          description: Canal não encontrado
+  /api/channel/{channelId}/button-permissions:
+    put:
+      tags: [account]
+      summary: Atualiza permissões de botões do canal
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: channelId
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ButtonPermissions'
+      responses:
+        '200':
+          description: Permissões atualizadas
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Sem permissão para este canal
+        '404':
+          description: Canal não encontrado
   /api/account:
     get:
       tags: [account]
@@ -654,14 +829,71 @@ components:
     ChannelButton:
       type: object
       properties:
+        id:
+          type: string
         label:
           type: string
         url:
+          type: string
+        style:
           type: string
         row:
           type: integer
         col:
           type: integer
+    ButtonsLayoutRequest:
+      type: object
+      properties:
+        positions:
+          type: array
+          items:
+            type: object
+            required: [id]
+            properties:
+              id:
+                type: string
+              row:
+                type: integer
+              col:
+                type: integer
+    MessagePermissions:
+      type: object
+      properties:
+        linkPreview:
+          type: boolean
+        message:
+          type: boolean
+        audio:
+          type: boolean
+        video:
+          type: boolean
+        photo:
+          type: boolean
+        document:
+          type: boolean
+        sticker:
+          type: boolean
+        gif:
+          type: boolean
+        reactions:
+          type: boolean
+    ButtonPermissions:
+      type: object
+      properties:
+        message:
+          type: boolean
+        audio:
+          type: boolean
+        video:
+          type: boolean
+        photo:
+          type: boolean
+        document:
+          type: boolean
+        sticker:
+          type: boolean
+        gif:
+          type: boolean
     ChannelCaption:
       type: object
       properties:
@@ -713,6 +945,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CustomCaption'
+        messagePermissions:
+          allOf:
+            - $ref: '#/components/schemas/MessagePermissions'
+        buttonPermissions:
+          allOf:
+            - $ref: '#/components/schemas/ButtonPermissions'
     UpdateCaptionRequest:
       type: object
       required: [text]

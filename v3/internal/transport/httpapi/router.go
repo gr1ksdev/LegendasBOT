@@ -78,6 +78,12 @@ func NewRouter(d Deps) *gin.Engine {
 		ch := protected.Group("/channel/:channelId")
 		ch.GET("", getChannel(d))
 		ch.PUT("/caption", updateChannelCaption(d))
+		ch.POST("/buttons", createChannelButton(d))
+		ch.PUT("/buttons/layout", updateButtonsLayout(d))
+		ch.PUT("/buttons/:buttonId", updateChannelButton(d))
+		ch.DELETE("/buttons/:buttonId", deleteChannelButton(d))
+		ch.PUT("/message-permissions", updateMessagePermissions(d))
+		ch.PUT("/button-permissions", updateButtonPermissions(d))
 	}
 
 	if d.AccountStore != nil && d.MTProtoAuth != nil {

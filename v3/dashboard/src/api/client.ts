@@ -11,6 +11,9 @@ export type MTProtoStatus = components['schemas']['MTProtoStatus'];
 export type AuthConfig = components['schemas']['AuthConfig'];
 export type ChannelSummary = components['schemas']['ChannelSummary'];
 export type ChannelDetail = components['schemas']['ChannelDetail'];
+export type ChannelButton = components['schemas']['ChannelButton'];
+export type MessagePermissions = components['schemas']['MessagePermissions'];
+export type ButtonPermissions = components['schemas']['ButtonPermissions'];
 export type BroadcastJob = components['schemas']['BroadcastJob'];
 export type BroadcastInput = components['schemas']['BroadcastRequest'];
 
@@ -143,6 +146,45 @@ export class ApiClient {
     return this.request(`/api/channel/${channelId}/caption`, {
       method: 'PUT',
       body: JSON.stringify({ text, linkPreview }),
+    });
+  }
+
+  createChannelButton(channelId: number, button: ChannelButton): Promise<void> {
+    return this.request(`/api/channel/${channelId}/buttons`, {
+      method: 'POST',
+      body: JSON.stringify(button),
+    });
+  }
+
+  updateChannelButton(channelId: number, buttonId: string, button: ChannelButton): Promise<void> {
+    return this.request(`/api/channel/${channelId}/buttons/${buttonId}`, {
+      method: 'PUT',
+      body: JSON.stringify(button),
+    });
+  }
+
+  deleteChannelButton(channelId: number, buttonId: string): Promise<void> {
+    return this.request(`/api/channel/${channelId}/buttons/${buttonId}`, { method: 'DELETE' });
+  }
+
+  updateButtonsLayout(channelId: number, positions: { id: string; row: number; col: number }[]): Promise<void> {
+    return this.request(`/api/channel/${channelId}/buttons/layout`, {
+      method: 'PUT',
+      body: JSON.stringify({ positions }),
+    });
+  }
+
+  updateMessagePermissions(channelId: number, perm: MessagePermissions): Promise<void> {
+    return this.request(`/api/channel/${channelId}/message-permissions`, {
+      method: 'PUT',
+      body: JSON.stringify(perm),
+    });
+  }
+
+  updateButtonPermissions(channelId: number, perm: ButtonPermissions): Promise<void> {
+    return this.request(`/api/channel/${channelId}/button-permissions`, {
+      method: 'PUT',
+      body: JSON.stringify(perm),
     });
   }
 

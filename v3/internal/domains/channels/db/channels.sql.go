@@ -24,6 +24,25 @@ func (q *Queries) CountChannelsByOwner(ctx context.Context, ownerID int64) (int6
 	return count, err
 }
 
+const deleteCaptionButton = `-- name: DeleteCaptionButton :execrows
+DELETE FROM caption_buttons
+WHERE caption_buttons.id = $1
+  AND caption_buttons.caption_id IN (SELECT captions.id FROM captions WHERE captions.channel_id = $2 AND captions.kind = 'default')
+`
+
+type DeleteCaptionButtonParams struct {
+	ID        uuid.UUID
+	ChannelID int64
+}
+
+func (q *Queries) DeleteCaptionButton(ctx context.Context, arg DeleteCaptionButtonParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteCaptionButton, arg.ID, arg.ChannelID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteChannel = `-- name: DeleteChannel :execrows
 DELETE FROM channels
 WHERE id = $1 AND owner_id = $2
@@ -252,14 +271,15 @@ func (q *Queries) InsertButtonPermissions(ctx context.Context, captionID uuid.UU
 }
 
 const insertCaptionButton = `-- name: InsertCaptionButton :exec
-INSERT INTO caption_buttons (caption_id, label, url, row, col)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO caption_buttons (caption_id, label, url, style, row, col)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertCaptionButtonParams struct {
 	CaptionID uuid.UUID
 	Label     string
 	Url       string
+	Style     pgtype.Text
 	Row       int32
 	Col       int32
 }
@@ -269,6 +289,7 @@ func (q *Queries) InsertCaptionButton(ctx context.Context, arg InsertCaptionButt
 		arg.CaptionID,
 		arg.Label,
 		arg.Url,
+		arg.Style,
 		arg.Row,
 		arg.Col,
 	)
@@ -518,6 +539,67 @@ func (q *Queries) ListCustomCaptions(ctx context.Context, channelID int64) ([]Li
 	return items, nil
 }
 
+const updateCaptionButton = `-- name: UpdateCaptionButton :execrows
+UPDATE caption_buttons
+SET label = $1, url = $2, style = $3,
+    row = $4, col = $5, updated_at = now()
+WHERE caption_buttons.id = $6
+  AND caption_buttons.caption_id IN (SELECT captions.id FROM captions WHERE captions.channel_id = $7 AND captions.kind = 'default')
+`
+
+type UpdateCaptionButtonParams struct {
+	Label     string
+	Url       string
+	Style     pgtype.Text
+	Row       int32
+	Col       int32
+	ID        uuid.UUID
+	ChannelID int64
+}
+
+func (q *Queries) UpdateCaptionButton(ctx context.Context, arg UpdateCaptionButtonParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateCaptionButton,
+		arg.Label,
+		arg.Url,
+		arg.Style,
+		arg.Row,
+		arg.Col,
+		arg.ID,
+		arg.ChannelID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateCaptionButtonPosition = `-- name: UpdateCaptionButtonPosition :execrows
+UPDATE caption_buttons
+SET row = $1, col = $2, updated_at = now()
+WHERE caption_buttons.id = $3
+  AND caption_buttons.caption_id IN (SELECT captions.id FROM captions WHERE captions.channel_id = $4 AND captions.kind = 'default')
+`
+
+type UpdateCaptionButtonPositionParams struct {
+	Row       int32
+	Col       int32
+	ID        uuid.UUID
+	ChannelID int64
+}
+
+func (q *Queries) UpdateCaptionButtonPosition(ctx context.Context, arg UpdateCaptionButtonPositionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateCaptionButtonPosition,
+		arg.Row,
+		arg.Col,
+		arg.ID,
+		arg.ChannelID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateChannelOwner = `-- name: UpdateChannelOwner :execrows
 UPDATE channels SET owner_id = $1, updated_at = now()
 WHERE id = $2 AND owner_id = $3
@@ -555,4 +637,75 @@ func (q *Queries) UpdateDefaultCaption(ctx context.Context, arg UpdateDefaultCap
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertButtonPermissions = `-- name: UpsertButtonPermissions :exec
+INSERT INTO button_permissions (caption_id, message, audio, video, photo, document, sticker, gif)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (caption_id) DO UPDATE SET
+    message = EXCLUDED.message, audio = EXCLUDED.audio, video = EXCLUDED.video,
+    photo = EXCLUDED.photo, document = EXCLUDED.document, sticker = EXCLUDED.sticker, gif = EXCLUDED.gif
+`
+
+type UpsertButtonPermissionsParams struct {
+	CaptionID uuid.UUID
+	Message   bool
+	Audio     bool
+	Video     bool
+	Photo     bool
+	Document  bool
+	Sticker   bool
+	Gif       bool
+}
+
+func (q *Queries) UpsertButtonPermissions(ctx context.Context, arg UpsertButtonPermissionsParams) error {
+	_, err := q.db.Exec(ctx, upsertButtonPermissions,
+		arg.CaptionID,
+		arg.Message,
+		arg.Audio,
+		arg.Video,
+		arg.Photo,
+		arg.Document,
+		arg.Sticker,
+		arg.Gif,
+	)
+	return err
+}
+
+const upsertMessagePermissions = `-- name: UpsertMessagePermissions :exec
+INSERT INTO message_permissions (caption_id, link_preview, message, audio, video, photo, document, sticker, gif, reactions)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (caption_id) DO UPDATE SET
+    link_preview = EXCLUDED.link_preview, message = EXCLUDED.message, audio = EXCLUDED.audio,
+    video = EXCLUDED.video, photo = EXCLUDED.photo, document = EXCLUDED.document,
+    sticker = EXCLUDED.sticker, gif = EXCLUDED.gif, reactions = EXCLUDED.reactions
+`
+
+type UpsertMessagePermissionsParams struct {
+	CaptionID   uuid.UUID
+	LinkPreview bool
+	Message     bool
+	Audio       bool
+	Video       bool
+	Photo       bool
+	Document    bool
+	Sticker     bool
+	Gif         bool
+	Reactions   bool
+}
+
+func (q *Queries) UpsertMessagePermissions(ctx context.Context, arg UpsertMessagePermissionsParams) error {
+	_, err := q.db.Exec(ctx, upsertMessagePermissions,
+		arg.CaptionID,
+		arg.LinkPreview,
+		arg.Message,
+		arg.Audio,
+		arg.Video,
+		arg.Photo,
+		arg.Document,
+		arg.Sticker,
+		arg.Gif,
+		arg.Reactions,
+	)
+	return err
 }
