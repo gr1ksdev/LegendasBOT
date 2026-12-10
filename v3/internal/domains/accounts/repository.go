@@ -112,6 +112,16 @@ func (r *Repository) LoadSession(ctx context.Context, userID int64) ([]byte, *Co
 	}, nil
 }
 
+// SessionAndID devolve a sessão descriptografada e o ID da conta (porta do
+// executor MTProto). Retorna (nil, "", nil) quando não há conta.
+func (r *Repository) SessionAndID(ctx context.Context, userID int64) ([]byte, string, error) {
+	session, acc, err := r.LoadSession(ctx, userID)
+	if acc == nil {
+		return nil, "", err
+	}
+	return session, acc.ID, err
+}
+
 // Delete remove a conta do usuário.
 func (r *Repository) Delete(ctx context.Context, userID int64) (bool, error) {
 	n, err := r.q.DeleteConnectedAccount(ctx, userID)
