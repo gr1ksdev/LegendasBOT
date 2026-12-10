@@ -248,6 +248,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		Admin:        adminService,
 		AccountStore: accountsRepo,
 		MTProtoAuth:  mtprotoService,
+		Users:        usersRepo,
 	})
 	a.httpServer = &http.Server{
 		Addr:              cfg.Addr(),

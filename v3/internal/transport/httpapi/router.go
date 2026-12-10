@@ -32,6 +32,7 @@ type Deps struct {
 
 	AccountStore AccountStore
 	MTProtoAuth  MTProtoAuth
+	Users        UserRoleProvider
 }
 
 // NewRouter monta o engine do Gin com as rotas base.
@@ -58,7 +59,9 @@ func NewRouter(d Deps) *gin.Engine {
 		}
 		c.JSON(http.StatusOK, doc)
 	})
+	api.GET("/auth/config", authConfigHandler(d))
 	api.POST("/login", loginHandler(d))
+	api.POST("/dev/login", devLoginHandler(d))
 
 	protected := api.Group("", d.Issuer.Middleware())
 	protected.GET("/me", func(c *gin.Context) {

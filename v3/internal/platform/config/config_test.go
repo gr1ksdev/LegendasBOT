@@ -66,6 +66,60 @@ func TestLoadWebhookRequiresSecret(t *testing.T) {
 	}
 }
 
+func TestLoadDevAuth(t *testing.T) {
+	setEnv(t, map[string]string{
+		"TELEGRAM_BOT_TOKEN": "123:abc",
+		"SECRET_KEY":         "1345678901234567890123456789012",
+		"DEV_AUTH_ENABLED":   "true",
+		"DEV_USER_ID":        "42",
+		"DEV_ROLE":           "admin",
+	})
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.DevLoginEnabled() || cfg.DevUserID != 42 || cfg.DevRole != "admin" {
+		t.Errorf("cfg dev = %+v", cfg)
+	}
+}
+
+func TestLoadDevAuthRejectedInProd(t *testing.T) {
+	setEnv(t, map[string]string{
+		"APP_ENV":            EnvProd,
+		"DATABASE_URL":       "postgres://x",
+		"TELEGRAM_BOT_TOKEN": "123:abc",
+		"SECRET_KEY":         "1345678901234567890123456789012",
+		"DEV_AUTH_ENABLED":   "true",
+		"DEV_USER_ID":        "42",
+	})
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DEV_AUTH_ENABLED") {
+		t.Fatalf("esperava erro de DEV_AUTH_ENABLED em prod, obteve %v", err)
+	}
+}
+
+func TestLoadDevAuthRequiresUserID(t *testing.T) {
+	setEnv(t, map[string]string{
+		"TELEGRAM_BOT_TOKEN": "123:abc",
+		"SECRET_KEY":         "curta",
+		"DEV_AUTH_ENABLED":   "true",
+		"DEV_USER_ID":        "",
+	})
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DEV_USER_ID") {
+		t.Fatalf("esperava erro de DEV_USER_ID, obteve %v", err)
+	}
+}
+
+func TestLoadInvalidDevRole(t *testing.T) {
+	setEnv(t, map[string]string{
+		"TELEGRAM_BOT_TOKEN": "123:abc",
+		"SECRET_KEY":         "curta",
+		"DEV_ROLE":           "root",
+	})
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DEV_ROLE") {
+		t.Fatalf("esperava erro de DEV_ROLE, obteve %v", err)
+	}
+}
+
 func TestLoadInvalidOwnerID(t *testing.T) {
 	setEnv(t, map[string]string{
 		"TELEGRAM_BOT_TOKEN": "123:abc",

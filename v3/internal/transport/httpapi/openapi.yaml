@@ -66,6 +66,38 @@ paths:
           description: initData ausente, inválido ou expirado
         '403':
           description: userID não corresponde ao initData
+  /api/auth/config:
+    get:
+      tags: [auth]
+      summary: Recursos opcionais de autenticação (login dev)
+      responses:
+        '200':
+          description: Configuração pública de auth
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthConfig'
+  /api/dev/login:
+    post:
+      tags: [auth]
+      summary: Login de desenvolvimento (somente APP_ENV=dev com DEV_AUTH_ENABLED=true)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DevLoginRequest'
+      responses:
+        '200':
+          description: Token emitido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          description: Role inválida
+        '404':
+          description: Desabilitado neste ambiente
   /api/me:
     get:
       tags: [auth]
@@ -355,6 +387,21 @@ components:
         expiresAt:
           type: string
           format: date-time
+    AuthConfig:
+      type: object
+      required: [devLoginEnabled]
+      properties:
+        devLoginEnabled:
+          type: boolean
+    DevLoginRequest:
+      type: object
+      properties:
+        userID:
+          type: integer
+          format: int64
+        role:
+          type: string
+          enum: [user, admin, owner]
     Me:
       type: object
       required: [userId, role]

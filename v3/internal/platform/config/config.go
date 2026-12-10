@@ -32,6 +32,11 @@ type Config struct {
 
 	MTProtoAppID   int
 	MTProtoAppHash string
+
+	// Login de desenvolvimento (somente APP_ENV=dev).
+	DevAuthEnabled bool
+	DevUserID      int64
+	DevRole        string
 }
 
 const (
@@ -62,6 +67,22 @@ func Load() (Config, error) {
 
 	if cfg.DatabaseURL == "" && cfg.AppEnv != EnvProd {
 		cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/legendasbot?sslmode=disable"
+	}
+
+	cfg.DevRole = env("DEV_ROLE", "user")
+	if raw := os.Getenv("DEV_AUTH_ENABLED"); raw != "" {
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("DEV_AUTH_ENABLED inválido: %w", err)
+		}
+		cfg.DevAuthEnabled = enabled
+	}
+	if raw := os.Getenv("DEV_USER_ID"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("DEV_USER_ID inválido: %w", err)
+		}
+		cfg.DevUserID = id
 	}
 
 	cfg.MTProtoAppHash = os.Getenv("MTPROTO_APP_HASH")
@@ -116,11 +137,30 @@ func (c Config) Validate() error {
 	if c.AppEnv == EnvProd && len(c.JWTSecret) < 32 {
 		problems = append(problems, "SECRET_KEY deve ter ao menos 32 caracteres em produção")
 	}
+	switch c.DevRole {
+	case "user", "admin", "owner":
+	default:
+		problems = append(problems, "DEV_ROLE deve ser user, admin ou owner")
+	}
+	if c.DevAuthEnabled {
+		if c.AppEnv != EnvDev {
+			problems = append(problems, "DEV_AUTH_ENABLED só é permitido com APP_ENV=dev")
+		}
+		if c.DevUserID <= 0 {
+			problems = append(problems, "DEV_USER_ID é obrigatório quando DEV_AUTH_ENABLED=true")
+		}
+	}
 
 	if len(problems) > 0 {
 		return fmt.Errorf("configuração inválida:\n- %s", strings.Join(problems, "\n- "))
 	}
 	return nil
+}
+
+// DevLoginEnabled indica se o endpoint de login de desenvolvimento está ativo.
+// Dupla checagem defensiva: mesmo construída à mão em testes, prod nunca libera.
+func (c Config) DevLoginEnabled() bool {
+	return c.AppEnv == EnvDev && c.DevAuthEnabled && c.DevUserID > 0
 }
 
 // Addr é o endereço de escuta do servidor HTTP.

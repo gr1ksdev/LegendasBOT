@@ -65,6 +65,7 @@ export function AdminPanel({ client }: { client: ApiClient }) {
       <nav className="flex flex-wrap gap-2">
         {sections.map((s) => (
           <button
+            type="button"
             key={s.id}
             onClick={() => setSection(s.id)}
             className={`rounded-lg px-3 py-1.5 text-sm ${
@@ -181,7 +182,7 @@ function SettingRow({ setting, client, onChanged }: { setting: AdminSetting; cli
       <div className="flex items-center justify-between gap-2">
         <code className="text-sm text-emerald-400">{setting.key}</code>
         <div className="flex gap-2">
-          <button onClick={save} className="rounded-lg bg-emerald-600 px-3 py-1 text-xs hover:bg-emerald-500">
+          <button type="button" onClick={save} className="rounded-lg bg-emerald-600 px-3 py-1 text-xs hover:bg-emerald-500">
             Salvar
           </button>
           <button onClick={remove} className="rounded-lg border border-slate-700 px-3 py-1 text-xs hover:bg-slate-800">

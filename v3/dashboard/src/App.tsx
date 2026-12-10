@@ -17,6 +17,7 @@ export default function App() {
     telegram?.initDataUnsafe?.user?.id ? String(telegram.initDataUnsafe.user.id) : '',
   );
   const [me, setMe] = useState<Me | null>(null);
+  const [devLoginEnabled, setDevLoginEnabled] = useState(false);
   const [tab, setTab] = useState<Tab>('home');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -34,12 +35,43 @@ export default function App() {
     }
   };
 
+  const devLogin = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await client.devLogin();
+      setMe(await client.me());
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'falha no login dev');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     telegram?.ready();
     telegram?.expand();
-    if (telegram?.initData && telegram.initDataUnsafe?.user?.id) {
-      void login();
-    }
+    void (async () => {
+      try {
+        const cfg = await client.authConfig();
+        setDevLoginEnabled(cfg.devLoginEnabled);
+      } catch {
+        setDevLoginEnabled(false);
+      }
+
+      if (telegram?.initData && telegram.initDataUnsafe?.user?.id) {
+        await login();
+        return;
+      }
+
+      if (client.isAuthenticated) {
+        try {
+          setMe(await client.me());
+        } catch {
+          client.logout();
+        }
+      }
+    })();
     // roda apenas no mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -95,6 +127,17 @@ export default function App() {
               >
                 {loading ? 'Entrando…' : 'Entrar'}
               </button>
+
+              {devLoginEnabled && (
+                <button
+                  type="button"
+                  onClick={() => void devLogin()}
+                  disabled={loading}
+                  className="w-full rounded-lg border border-amber-600 px-3 py-2 text-sm text-amber-400 hover:bg-amber-950/40 disabled:opacity-40"
+                >
+                  Entrar em modo dev
+                </button>
+              )}
             </form>
           </div>
         ) : (
@@ -107,12 +150,14 @@ export default function App() {
               </div>
               <div className="flex gap-2">
                 <button
+                  type="button"
                   onClick={() => setTab('home')}
                   className={`rounded-lg px-3 py-1.5 text-sm ${tab === 'home' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
                 >
                   Início
                 </button>
                 <button
+                  type="button"
                   onClick={() => setTab('account')}
                   className={`rounded-lg px-3 py-1.5 text-sm ${tab === 'account' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
                 >
@@ -120,6 +165,7 @@ export default function App() {
                 </button>
                 {me.role !== 'user' && (
                   <button
+                    type="button"
                     onClick={() => setTab('admin')}
                     className={`rounded-lg px-3 py-1.5 text-sm ${tab === 'admin' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
                   >
@@ -127,6 +173,7 @@ export default function App() {
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={logout}
                   className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800"
                 >

@@ -8,6 +8,9 @@ export type AdminChannel = components['schemas']['AdminChannel'];
 export type AdminSetting = components['schemas']['AdminSetting'];
 export type AccountInfo = components['schemas']['AccountInfo'];
 export type MTProtoStatus = components['schemas']['MTProtoStatus'];
+export type AuthConfig = components['schemas']['AuthConfig'];
+
+const TOKEN_KEY = 'legendasbot-v3-token';
 
 export class ApiError extends Error {
   constructor(
@@ -26,14 +29,47 @@ export class ApiError extends Error {
 export class ApiClient {
   private token: string | null = null;
 
-  constructor(private readonly baseUrl = '') {}
+  constructor(private readonly baseUrl = '') {
+    try {
+      this.token = localStorage.getItem(TOKEN_KEY);
+    } catch {
+      this.token = null;
+    }
+  }
 
   get isAuthenticated(): boolean {
     return this.token !== null;
   }
 
+  private setToken(token: string): void {
+    this.token = token;
+    try {
+      localStorage.setItem(TOKEN_KEY, token);
+    } catch {
+      // armazenamento indisponível: sessão só em memória
+    }
+  }
+
   logout(): void {
     this.token = null;
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // ignora
+    }
+  }
+
+  private async throwError(res: Response, fallback: string): Promise<never> {
+    let message = fallback;
+    try {
+      const data = JSON.parse(await res.text()) as { error?: unknown };
+      if (typeof data.error === 'string' && data.error) {
+        message = data.error;
+      }
+    } catch {
+      // corpo não é JSON: mantém o fallback
+    }
+    throw new ApiError(res.status, message);
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -46,7 +82,7 @@ export class ApiClient {
     }
     const res = await fetch(`${this.baseUrl}${path}`, { ...init, headers: { ...headers, ...(init.headers ?? {}) } });
     if (!res.ok) {
-      throw new ApiError(res.status, `falha (${res.status})`);
+      await this.throwError(res, `falha (${res.status})`);
     }
     return (await res.json()) as T;
   }
@@ -58,10 +94,32 @@ export class ApiClient {
       body: JSON.stringify({ userID }),
     });
     if (!res.ok) {
-      throw new ApiError(res.status, `login falhou (${res.status})`);
+      await this.throwError(res, `login falhou (${res.status})`);
     }
     const data = (await res.json()) as LoginResponse;
-    this.token = data.token;
+    this.setToken(data.token);
+    return data;
+  }
+
+  async authConfig(): Promise<AuthConfig> {
+    const res = await fetch(`${this.baseUrl}/api/auth/config`);
+    if (!res.ok) {
+      return { devLoginEnabled: false };
+    }
+    return (await res.json()) as AuthConfig;
+  }
+
+  async devLogin(role?: string): Promise<LoginResponse> {
+    const res = await fetch(`${this.baseUrl}/api/dev/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(role ? { role } : {}),
+    });
+    if (!res.ok) {
+      await this.throwError(res, `login dev falhou (${res.status})`);
+    }
+    const data = (await res.json()) as LoginResponse;
+    this.setToken(data.token);
     return data;
   }
 
