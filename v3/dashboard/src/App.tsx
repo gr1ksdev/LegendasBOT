@@ -4,10 +4,11 @@ import { ApiClient, ApiError } from './api/client';
 import type { Me } from './api/client';
 import { AccountPanel } from './components/AccountPanel';
 import { AdminPanel } from './components/AdminPanel';
+import { ChannelsPanel } from './components/ChannelsPanel';
 
 const telegram = window.Telegram?.WebApp;
 
-type Tab = 'home' | 'account' | 'admin';
+type Tab = 'home' | 'channels' | 'account' | 'admin';
 
 export default function App() {
   const client = useMemo(() => new ApiClient(), []);
@@ -158,6 +159,13 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setTab('channels')}
+                  className={`rounded-lg px-3 py-1.5 text-sm ${tab === 'channels' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+                >
+                  Canais
+                </button>
+                <button
+                  type="button"
                   onClick={() => setTab('account')}
                   className={`rounded-lg px-3 py-1.5 text-sm ${tab === 'account' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
                 >
@@ -191,6 +199,7 @@ export default function App() {
                 </p>
               </section>
             )}
+            {tab === 'channels' && <ChannelsPanel client={client} />}
             {tab === 'account' && <AccountPanel client={client} />}
             {tab === 'admin' && <AdminPanel client={client} />}
           </div>

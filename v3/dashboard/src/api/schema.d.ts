@@ -279,6 +279,183 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Canais do usuário autenticado */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Lista de canais */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChannelListResponse"];
+                    };
+                };
+                /** @description Token ausente ou inválido */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/channel/{channelId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detalhes do canal (somente o dono) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    channelId: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Detalhes do canal */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChannelDetail"];
+                    };
+                };
+                /** @description channelId inválido */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Token ausente ou inválido */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sem permissão para este canal */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Canal não encontrado */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/channel/{channelId}/caption": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Atualiza a legenda padrão do canal */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    channelId: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["UpdateCaptionRequest"];
+                };
+            };
+            responses: {
+                /** @description Legenda atualizada */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Dados inválidos */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Token ausente ou inválido */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sem permissão para este canal */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Canal não encontrado */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account": {
         parameters: {
             query?: never;
@@ -898,6 +1075,55 @@ export interface components {
             /** Format: int64 */
             userId: number;
             role: string;
+        };
+        ChannelSummary: {
+            /** Format: int64 */
+            channelId: number;
+            title: string;
+            username?: string;
+            inviteUrl?: string;
+            /** Format: int64 */
+            ownerId: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        ChannelListResponse: {
+            items?: components["schemas"]["ChannelSummary"][];
+        };
+        ChannelButton: {
+            label?: string;
+            url?: string;
+            row?: number;
+            col?: number;
+        };
+        ChannelCaption: {
+            text?: string;
+            linkPreview?: boolean;
+            buttons?: components["schemas"]["ChannelButton"][];
+        };
+        CustomCaption: {
+            code?: string;
+            text?: string;
+            linkPreview?: boolean;
+            buttons?: components["schemas"]["ChannelButton"][];
+        };
+        ChannelDetail: {
+            /** Format: int64 */
+            channelId: number;
+            title: string;
+            /** Format: int64 */
+            ownerId: number;
+            dynamicLinks?: boolean;
+            nativeReactionsEnabled?: boolean;
+            defaultCaption?: components["schemas"]["ChannelCaption"];
+            buttons?: components["schemas"]["ChannelButton"][];
+            customCaptions?: components["schemas"]["CustomCaption"][];
+        };
+        UpdateCaptionRequest: {
+            text: string;
+            linkPreview?: boolean;
         };
         AccountInfo: {
             connected: boolean;

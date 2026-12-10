@@ -113,6 +113,79 @@ paths:
                 $ref: '#/components/schemas/Me'
         '401':
           description: Token ausente ou inválido
+  /api/me/channels:
+    get:
+      tags: [account]
+      summary: Canais do usuário autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de canais
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelListResponse'
+        '401':
+          description: Token ausente ou inválido
+  /api/channel/{channelId}:
+    get:
+      tags: [account]
+      summary: Detalhes do canal (somente o dono)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: channelId
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Detalhes do canal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelDetail'
+        '400':
+          description: channelId inválido
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Sem permissão para este canal
+        '404':
+          description: Canal não encontrado
+  /api/channel/{channelId}/caption:
+    put:
+      tags: [account]
+      summary: Atualiza a legenda padrão do canal
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: channelId
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCaptionRequest'
+      responses:
+        '200':
+          description: Legenda atualizada
+        '400':
+          description: Dados inválidos
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Sem permissão para este canal
+        '404':
+          description: Canal não encontrado
   /api/account:
     get:
       tags: [account]
@@ -411,6 +484,105 @@ components:
           format: int64
         role:
           type: string
+    ChannelSummary:
+      type: object
+      required: [channelId, title, ownerId]
+      properties:
+        channelId:
+          type: integer
+          format: int64
+        title:
+          type: string
+        username:
+          type: string
+        inviteUrl:
+          type: string
+        ownerId:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ChannelListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelSummary'
+    ChannelButton:
+      type: object
+      properties:
+        label:
+          type: string
+        url:
+          type: string
+        row:
+          type: integer
+        col:
+          type: integer
+    ChannelCaption:
+      type: object
+      properties:
+        text:
+          type: string
+        linkPreview:
+          type: boolean
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelButton'
+    CustomCaption:
+      type: object
+      properties:
+        code:
+          type: string
+        text:
+          type: string
+        linkPreview:
+          type: boolean
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelButton'
+    ChannelDetail:
+      type: object
+      required: [channelId, title, ownerId]
+      properties:
+        channelId:
+          type: integer
+          format: int64
+        title:
+          type: string
+        ownerId:
+          type: integer
+          format: int64
+        dynamicLinks:
+          type: boolean
+        nativeReactionsEnabled:
+          type: boolean
+        defaultCaption:
+          allOf:
+            - $ref: '#/components/schemas/ChannelCaption'
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelButton'
+        customCaptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomCaption'
+    UpdateCaptionRequest:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+        linkPreview:
+          type: boolean
     AccountInfo:
       type: object
       required: [connected]

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	channelsdb "github.com/leirbagxis/FreddyBot/v3/internal/domains/channels/db"
 )
 
@@ -188,6 +189,34 @@ func (s *Service) CountByOwner(ctx context.Context, ownerID int64) (int64, error
 // ListByOwner lista os canais do usuário.
 func (s *Service) ListByOwner(ctx context.Context, ownerID int64) ([]ChannelSummary, error) {
 	return New(s.pool).ListByOwner(ctx, ownerID)
+}
+
+// ListSummaries lista os canais do usuário com dados para o dashboard.
+func (s *Service) ListSummaries(ctx context.Context, ownerID int64) ([]Summary, error) {
+	return New(s.pool).ListSummariesByOwner(ctx, ownerID)
+}
+
+// GetForOwner devolve o agregado somente se o ator for o dono.
+func (s *Service) GetForOwner(ctx context.Context, actorID, channelID int64) (*channelpost.Channel, error) {
+	ch, err := New(s.pool).GetChannel(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	if ch == nil {
+		return nil, ErrNotFound
+	}
+	if ch.OwnerID != actorID {
+		return nil, ErrForbidden
+	}
+	return ch, nil
+}
+
+// UpdateCaption atualiza a legenda padrão somente para o dono.
+func (s *Service) UpdateCaption(ctx context.Context, actorID, channelID int64, text string, linkPreview bool) error {
+	if _, err := s.GetForOwner(ctx, actorID, channelID); err != nil {
+		return err
+	}
+	return New(s.pool).UpdateDefaultCaption(ctx, channelID, text, linkPreview)
 }
 
 func nullableText(s string) pgtype.Text {

@@ -399,6 +399,51 @@ func (q *Queries) ListCaptionButtons(ctx context.Context, captionIds []uuid.UUID
 	return items, nil
 }
 
+const listChannelSummariesByOwner = `-- name: ListChannelSummariesByOwner :many
+SELECT id, title, username, invite_url, owner_id, created_at, updated_at
+FROM channels
+WHERE owner_id = $1
+ORDER BY title
+`
+
+type ListChannelSummariesByOwnerRow struct {
+	ID        int64
+	Title     string
+	Username  pgtype.Text
+	InviteUrl pgtype.Text
+	OwnerID   int64
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListChannelSummariesByOwner(ctx context.Context, ownerID int64) ([]ListChannelSummariesByOwnerRow, error) {
+	rows, err := q.db.Query(ctx, listChannelSummariesByOwner, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChannelSummariesByOwnerRow
+	for rows.Next() {
+		var i ListChannelSummariesByOwnerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Username,
+			&i.InviteUrl,
+			&i.OwnerID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannelsByOwner = `-- name: ListChannelsByOwner :many
 SELECT id, title FROM channels WHERE owner_id = $1 ORDER BY title
 `
@@ -486,6 +531,26 @@ type UpdateChannelOwnerParams struct {
 
 func (q *Queries) UpdateChannelOwner(ctx context.Context, arg UpdateChannelOwnerParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateChannelOwner, arg.NewOwnerID, arg.ChannelID, arg.ExpectedOwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateDefaultCaption = `-- name: UpdateDefaultCaption :execrows
+UPDATE captions
+SET text = $2, link_preview = $3, use_entities = FALSE, entities = NULL, updated_at = now()
+WHERE channel_id = $1 AND kind = 'default'
+`
+
+type UpdateDefaultCaptionParams struct {
+	ChannelID   int64
+	Text        string
+	LinkPreview bool
+}
+
+func (q *Queries) UpdateDefaultCaption(ctx context.Context, arg UpdateDefaultCaptionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateDefaultCaption, arg.ChannelID, arg.Text, arg.LinkPreview)
 	if err != nil {
 		return 0, err
 	}

@@ -9,6 +9,8 @@ export type AdminSetting = components['schemas']['AdminSetting'];
 export type AccountInfo = components['schemas']['AccountInfo'];
 export type MTProtoStatus = components['schemas']['MTProtoStatus'];
 export type AuthConfig = components['schemas']['AuthConfig'];
+export type ChannelSummary = components['schemas']['ChannelSummary'];
+export type ChannelDetail = components['schemas']['ChannelDetail'];
 
 const TOKEN_KEY = 'legendasbot-v3-token';
 
@@ -125,6 +127,21 @@ export class ApiClient {
 
   me(): Promise<Me> {
     return this.request<Me>('/api/me');
+  }
+
+  myChannels(): Promise<{ items: ChannelSummary[] }> {
+    return this.request('/api/me/channels');
+  }
+
+  channel(channelId: number): Promise<ChannelDetail> {
+    return this.request<ChannelDetail>(`/api/channel/${channelId}`);
+  }
+
+  updateChannelCaption(channelId: number, text: string, linkPreview: boolean): Promise<void> {
+    return this.request(`/api/channel/${channelId}/caption`, {
+      method: 'PUT',
+      body: JSON.stringify({ text, linkPreview }),
+    });
   }
 
   adminOverview(): Promise<AdminOverview> {

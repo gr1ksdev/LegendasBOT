@@ -103,3 +103,61 @@ func TestServiceLifecycle(t *testing.T) {
 		t.Fatalf("delete privilegiado: %v", err)
 	}
 }
+
+// TestServiceUpdateCaption roda contra Postgres real (DATABASE_TEST_DSN).
+func TestServiceUpdateCaption(t *testing.T) {
+	dsn := os.Getenv("DATABASE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("DATABASE_TEST_DSN não definido")
+	}
+
+	ctx := context.Background()
+	if err := database.Migrate(dsn); err != nil {
+		t.Fatalf("migrar: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	if _, err := pool.Exec(ctx, "TRUNCATE users, channels CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{
+		`INSERT INTO users (user_id, first_name) VALUES (123, 'Ana')`,
+		`INSERT INTO users (user_id, first_name) VALUES (456, 'João')`,
+	} {
+		if _, err := pool.Exec(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc := NewService(pool)
+	if err := svc.Create(ctx, ChannelInfo{ID: -100777, Title: "Canal", DefaultCaption: "antiga"}, 123); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if err := svc.UpdateCaption(ctx, 456, -100777, "hack", false); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("esperava ErrForbidden, obteve %v", err)
+	}
+	if err := svc.UpdateCaption(ctx, 123, -100404, "x", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("esperava ErrNotFound, obteve %v", err)
+	}
+	if err := svc.UpdateCaption(ctx, 123, -100777, "nova legenda", false); err != nil {
+		t.Fatalf("UpdateCaption: %v", err)
+	}
+
+	ch, err := svc.GetForOwner(ctx, 123, -100777)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch.DefaultCaption == nil || ch.DefaultCaption.Text != "nova legenda" || ch.DefaultCaption.LinkPreview {
+		t.Fatalf("caption = %+v", ch.DefaultCaption)
+	}
+
+	summaries, err := svc.ListSummaries(ctx, 123)
+	if err != nil || len(summaries) != 1 || summaries[0].Title != "Canal" {
+		t.Fatalf("summaries = %+v, %v", summaries, err)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -179,6 +180,69 @@ func (r *Repository) ListByOwner(ctx context.Context, ownerID int64) ([]ChannelS
 		out = append(out, ChannelSummary{ID: row.ID, Title: row.Title})
 	}
 	return out, nil
+}
+
+// Summary é a visão rica de um canal para o dashboard.
+type Summary struct {
+	ID        int64     `json:"channelId"`
+	Title     string    `json:"title"`
+	Username  string    `json:"username"`
+	InviteURL string    `json:"inviteUrl"`
+	OwnerID   int64     `json:"ownerId"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// ListSummariesByOwner lista os canais do usuário com dados para o dashboard.
+func (r *Repository) ListSummariesByOwner(ctx context.Context, ownerID int64) ([]Summary, error) {
+	rows, err := r.q.ListChannelSummariesByOwner(ctx, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Summary, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, Summary{
+			ID:        row.ID,
+			Title:     row.Title,
+			Username:  row.Username.String,
+			InviteURL: row.InviteUrl.String,
+			OwnerID:   row.OwnerID,
+			CreatedAt: row.CreatedAt.Time,
+			UpdatedAt: row.UpdatedAt.Time,
+		})
+	}
+	return out, nil
+}
+
+// UpdateDefaultCaption atualiza texto/link preview da legenda padrão.
+// Se não existir, cria uma.
+func (r *Repository) UpdateDefaultCaption(ctx context.Context, channelID int64, text string, linkPreview bool) error {
+	n, err := r.q.UpdateDefaultCaption(ctx, channelsdb.UpdateDefaultCaptionParams{
+		ChannelID:   channelID,
+		Text:        text,
+		LinkPreview: linkPreview,
+	})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+
+	if _, err := r.q.InsertDefaultCaption(ctx, channelsdb.InsertDefaultCaptionParams{
+		ChannelID: channelID,
+		Text:      text,
+	}); err != nil {
+		return err
+	}
+	if !linkPreview {
+		_, err = r.q.UpdateDefaultCaption(ctx, channelsdb.UpdateDefaultCaptionParams{
+			ChannelID:   channelID,
+			Text:        text,
+			LinkPreview: linkPreview,
+		})
+	}
+	return err
 }
 
 // parseStringList converte um JSONB de []string.

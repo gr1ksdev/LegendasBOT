@@ -56,6 +56,17 @@ SELECT count(*) FROM channels WHERE owner_id = $1;
 -- name: ListChannelsByOwner :many
 SELECT id, title FROM channels WHERE owner_id = $1 ORDER BY title;
 
+-- name: ListChannelSummariesByOwner :many
+SELECT id, title, username, invite_url, owner_id, created_at, updated_at
+FROM channels
+WHERE owner_id = $1
+ORDER BY title;
+
+-- name: UpdateDefaultCaption :execrows
+UPDATE captions
+SET text = $2, link_preview = $3, use_entities = FALSE, entities = NULL, updated_at = now()
+WHERE channel_id = $1 AND kind = 'default';
+
 -- name: InsertChannel :exec
 INSERT INTO channels (id, title, username, invite_url, owner_id)
 VALUES ($1, $2, $3, $4, $5);

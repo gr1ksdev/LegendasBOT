@@ -33,6 +33,7 @@ type Deps struct {
 	AccountStore AccountStore
 	MTProtoAuth  MTProtoAuth
 	Users        UserRoleProvider
+	Channels     ChannelManager
 }
 
 // NewRouter monta o engine do Gin com as rotas base.
@@ -70,6 +71,13 @@ func NewRouter(d Deps) *gin.Engine {
 			"role":   c.GetString(auth.ContextRole),
 		})
 	})
+
+	if d.Channels != nil {
+		protected.GET("/me/channels", myChannels(d))
+		ch := protected.Group("/channel/:channelId")
+		ch.GET("", getChannel(d))
+		ch.PUT("/caption", updateChannelCaption(d))
+	}
 
 	if d.AccountStore != nil && d.MTProtoAuth != nil {
 		acc := protected.Group("/account")
