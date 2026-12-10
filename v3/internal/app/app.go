@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/accounts"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/accounts/mtproto"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/admin"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
@@ -27,6 +29,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/users"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/cache"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/config"
+	"github.com/leirbagxis/FreddyBot/v3/internal/platform/crypto"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/database"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/health"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/logger"
@@ -153,6 +156,17 @@ func Run(ctx context.Context, cfg config.Config) error {
 
 	subscriptionsService := subscriptions.NewService(subscriptions.NewRepository(pool))
 	adminService := admin.NewService(admin.NewRepository(pool), cfg.OwnerID)
+
+	cipherSvc, err := crypto.New(cfg.JWTSecret)
+	if err != nil {
+		return err
+	}
+	accountsRepo, err := accounts.NewRepository(pool, cipherSvc)
+	if err != nil {
+		return err
+	}
+	mtprotoState := mtproto.NewRedisStateStore(rdb.Client, 5*time.Minute)
+	mtprotoService := mtproto.NewService(mtprotoState, cfg.MTProtoAppID, cfg.MTProtoAppHash, accountsRepo, log)
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
@@ -231,7 +245,9 @@ func Run(ctx context.Context, cfg config.Config) error {
 			{Name: "postgres", Pinger: pool},
 			{Name: "redis", Pinger: rdb},
 		},
-		Admin: adminService,
+		Admin:        adminService,
+		AccountStore: accountsRepo,
+		MTProtoAuth:  mtprotoService,
 	})
 	a.httpServer = &http.Server{
 		Addr:              cfg.Addr(),

@@ -29,6 +29,9 @@ type Deps struct {
 	Issuer *auth.Issuer
 	Ready  []health.Check
 	Admin  *admin.Service
+
+	AccountStore AccountStore
+	MTProtoAuth  MTProtoAuth
 }
 
 // NewRouter monta o engine do Gin com as rotas base.
@@ -64,6 +67,16 @@ func NewRouter(d Deps) *gin.Engine {
 			"role":   c.GetString(auth.ContextRole),
 		})
 	})
+
+	if d.AccountStore != nil && d.MTProtoAuth != nil {
+		acc := protected.Group("/account")
+		acc.GET("", accountInfo(d))
+		acc.GET("/status", accountStatus(d))
+		acc.POST("/connect", accountConnect(d))
+		acc.POST("/verify", accountVerify(d))
+		acc.POST("/password", accountPassword(d))
+		acc.DELETE("", accountDisconnect(d))
+	}
 
 	if d.Admin != nil {
 		adm := protected.Group("/admin", requireAdmin(d.Admin))

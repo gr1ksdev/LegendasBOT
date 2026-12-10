@@ -8,6 +8,8 @@ servers:
 tags:
   - name: health
   - name: auth
+  - name: account
+  - name: admin
 paths:
   /healthz:
     get:
@@ -77,6 +79,117 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Me'
+        '401':
+          description: Token ausente ou inválido
+  /api/account:
+    get:
+      tags: [account]
+      summary: Conta Telegram conectada
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Informação da conta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountInfo'
+        '401':
+          description: Token ausente ou inválido
+    delete:
+      tags: [account]
+      summary: Desconecta a conta Telegram
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Conta removida
+        '401':
+          description: Token ausente ou inválido
+        '404':
+          description: Nenhuma conta conectada
+  /api/account/status:
+    get:
+      tags: [account]
+      summary: Etapa atual do fluxo de conexão
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Status do fluxo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MTProtoStatus'
+        '401':
+          description: Token ausente ou inválido
+  /api/account/connect:
+    post:
+      tags: [account]
+      summary: Envia o código para o telefone
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneRequest'
+      responses:
+        '200':
+          description: Código enviado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MTProtoStatus'
+        '400':
+          description: Telefone inválido ou erro do fluxo
+        '401':
+          description: Token ausente ou inválido
+  /api/account/verify:
+    post:
+      tags: [account]
+      summary: Verifica o código recebido
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodeRequest'
+      responses:
+        '200':
+          description: Código aceito (ou senha 2FA necessária)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MTProtoStatus'
+        '400':
+          description: Código inválido ou erro do fluxo
+        '401':
+          description: Token ausente ou inválido
+  /api/account/password:
+    post:
+      tags: [account]
+      summary: Verifica a senha 2FA
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordRequest'
+      responses:
+        '200':
+          description: Autenticação concluída
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MTProtoStatus'
+        '400':
+          description: Senha inválida ou erro do fluxo
         '401':
           description: Token ausente ou inválido
   /api/admin/overview:
@@ -250,6 +363,48 @@ components:
           type: integer
           format: int64
         role:
+          type: string
+    AccountInfo:
+      type: object
+      required: [connected]
+      properties:
+        connected:
+          type: boolean
+        telegramUserId:
+          type: integer
+          format: int64
+        username:
+          type: string
+        firstName:
+          type: string
+    MTProtoStatus:
+      type: object
+      properties:
+        step:
+          type: string
+          enum: [phone, code, password, done, error]
+        error:
+          type: string
+        hasPassword:
+          type: boolean
+    PhoneRequest:
+      type: object
+      required: [phone]
+      properties:
+        phone:
+          type: string
+          example: '+5511999999999'
+    CodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+    PasswordRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
           type: string
     AdminOverview:
       type: object
