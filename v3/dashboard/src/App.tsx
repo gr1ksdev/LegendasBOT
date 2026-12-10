@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { ApiClient, ApiError } from './api/client';
 import type { Me } from './api/client';
+import { AccountPanel } from './components/AccountPanel';
 import { AdminPanel } from './components/AdminPanel';
 
 const telegram = window.Telegram?.WebApp;
 
-type Tab = 'home' | 'admin';
+type Tab = 'home' | 'account' | 'admin';
 
 export default function App() {
   const client = useMemo(() => new ApiClient(), []);
@@ -111,6 +112,12 @@ export default function App() {
                 >
                   Início
                 </button>
+                <button
+                  onClick={() => setTab('account')}
+                  className={`rounded-lg px-3 py-1.5 text-sm ${tab === 'account' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+                >
+                  Conta
+                </button>
                 {me.role !== 'user' && (
                   <button
                     onClick={() => setTab('admin')}
@@ -128,17 +135,17 @@ export default function App() {
               </div>
             </header>
 
-            {tab === 'home' ? (
+            {tab === 'home' && (
               <section className="rounded-xl border border-slate-800 bg-slate-900 p-5 text-sm text-slate-300">
                 <p>Bem-vindo ao painel da v3.</p>
                 <p className="mt-2 text-slate-400">
-                  Use <code className="text-emerald-400">/pb</code> no bot para montar posts, ou a aba Admin para
-                  gerenciar o servidor.
+                  Use <code className="text-emerald-400">/pb</code> no bot para montar posts, a aba Conta para
+                  conectar seu Telegram ou a aba Admin para gerenciar o servidor.
                 </p>
               </section>
-            ) : (
-              <AdminPanel client={client} />
             )}
+            {tab === 'account' && <AccountPanel client={client} />}
+            {tab === 'admin' && <AdminPanel client={client} />}
           </div>
         )}
       </div>

@@ -6,6 +6,8 @@ export type AdminOverview = components['schemas']['AdminOverview'];
 export type AdminUser = components['schemas']['AdminUser'];
 export type AdminChannel = components['schemas']['AdminChannel'];
 export type AdminSetting = components['schemas']['AdminSetting'];
+export type AccountInfo = components['schemas']['AccountInfo'];
+export type MTProtoStatus = components['schemas']['MTProtoStatus'];
 
 export class ApiError extends Error {
   constructor(
@@ -92,5 +94,29 @@ export class ApiClient {
 
   async deleteSetting(key: string): Promise<void> {
     await this.request(`/api/admin/settings/${encodeURIComponent(key)}`, { method: 'DELETE' });
+  }
+
+  accountInfo(): Promise<AccountInfo> {
+    return this.request<AccountInfo>('/api/account');
+  }
+
+  accountStatus(): Promise<MTProtoStatus> {
+    return this.request<MTProtoStatus>('/api/account/status');
+  }
+
+  accountConnect(phone: string): Promise<MTProtoStatus> {
+    return this.request<MTProtoStatus>('/api/account/connect', { method: 'POST', body: JSON.stringify({ phone }) });
+  }
+
+  accountVerify(code: string): Promise<MTProtoStatus> {
+    return this.request<MTProtoStatus>('/api/account/verify', { method: 'POST', body: JSON.stringify({ code }) });
+  }
+
+  accountPassword(password: string): Promise<MTProtoStatus> {
+    return this.request<MTProtoStatus>('/api/account/password', { method: 'POST', body: JSON.stringify({ password }) });
+  }
+
+  async accountDisconnect(): Promise<void> {
+    await this.request('/api/account', { method: 'DELETE' });
   }
 }
