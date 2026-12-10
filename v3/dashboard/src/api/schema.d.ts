@@ -829,30 +829,30 @@ export interface components {
         };
         AdminUser: {
             /** Format: int64 */
-            userId?: number;
-            firstName?: string;
+            userId: number;
+            firstName: string;
             username?: string;
-            isAdmin?: boolean;
-            isBlacklisted?: boolean;
+            isAdmin: boolean;
+            isBlacklisted: boolean;
             isContributor?: boolean;
             /** Format: date-time */
             createdAt?: string;
         };
         AdminChannel: {
             /** Format: int64 */
-            channelId?: number;
-            title?: string;
+            channelId: number;
+            title: string;
             /** Format: int64 */
-            ownerId?: number;
+            ownerId: number;
             ownerName?: string;
             /** Format: date-time */
             createdAt?: string;
         };
         AdminSetting: {
-            key?: string;
-            value?: unknown;
+            key: string;
+            value: unknown;
             /** Format: date-time */
-            updatedAt?: string;
+            updatedAt: string;
         };
         AdminUsersPage: {
             items?: components["schemas"]["AdminUser"][];

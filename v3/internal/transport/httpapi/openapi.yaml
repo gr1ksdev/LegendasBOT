@@ -415,6 +415,7 @@ components:
           type: integer
     AdminUser:
       type: object
+      required: [userId, firstName, isAdmin, isBlacklisted]
       properties:
         userId:
           type: integer
@@ -434,6 +435,7 @@ components:
           format: date-time
     AdminChannel:
       type: object
+      required: [channelId, title, ownerId]
       properties:
         channelId:
           type: integer
@@ -450,6 +452,7 @@ components:
           format: date-time
     AdminSetting:
       type: object
+      required: [key, value, updatedAt]
       properties:
         key:
           type: string
