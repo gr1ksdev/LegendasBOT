@@ -44,6 +44,23 @@ sql:
       - "internal/platform/database/migrations/000001_init.up.sql"
       - "internal/platform/database/migrations/000002_channel_bot_reactions.up.sql"
       - "internal/platform/database/migrations/000004_connected_account_unique.up.sql"
+    queries: "internal/domains/admin/queries"
+    gen:
+      go:
+        package: "admindb"
+        out: "internal/domains/admin/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: false
+        overrides:
+          - db_type: "uuid"
+            go_type: "github.com/google/uuid.UUID"
+          - db_type: "jsonb"
+            go_type: "encoding/json.RawMessage"
+  - engine: "postgresql"
+    schema:
+      - "internal/platform/database/migrations/000001_init.up.sql"
+      - "internal/platform/database/migrations/000002_channel_bot_reactions.up.sql"
+      - "internal/platform/database/migrations/000004_connected_account_unique.up.sql"
     queries: "internal/domains/accounts/queries"
     gen:
       go:
