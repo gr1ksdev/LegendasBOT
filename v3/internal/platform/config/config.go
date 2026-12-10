@@ -29,6 +29,9 @@ type Config struct {
 	MetricsAddr  string
 	SentryDSN    string
 	DashboardDir string
+
+	MTProtoAppID   int
+	MTProtoAppHash string
 }
 
 const (
@@ -59,6 +62,13 @@ func Load() (Config, error) {
 
 	if cfg.DatabaseURL == "" && cfg.AppEnv != EnvProd {
 		cfg.DatabaseURL = "postgres://postgres:postgres@localhost:5432/legendasbot?sslmode=disable"
+	}
+
+	cfg.MTProtoAppHash = os.Getenv("MTPROTO_APP_HASH")
+	if raw := os.Getenv("MTPROTO_APP_ID"); raw != "" {
+		if id, err := strconv.Atoi(raw); err == nil {
+			cfg.MTProtoAppID = id
+		}
 	}
 
 	if raw := os.Getenv("OWNER_ID"); raw != "" {
