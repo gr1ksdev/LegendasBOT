@@ -19,6 +19,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/accounts"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/accounts/mtproto"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/admin"
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/broadcast"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/events"
@@ -178,6 +179,17 @@ func Run(ctx context.Context, cfg config.Config) error {
 		log:        log,
 	})
 	scheduledService.SetErrorHandler(func(err error) { log.Error("scheduler", zap.Error(err)) })
+
+	broadcastService := broadcast.NewService(broadcast.NewRepository(pool), tgtransport.NewBroadcastSender(bot))
+	broadcastService.SetOnDone(func(job broadcast.Job) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		text := fmt.Sprintf("📨 Broadcast concluído\nJob: <code>%s</code>\nEnviados: %d · Falhas: %d · Ignorados: %d (total %d)",
+			job.ID, job.Sent, job.Failed, job.Skipped, job.Total)
+		if _, err := bot.SendMessageWithContext(ctx, job.ActorID, text, &gotgbot.SendMessageOpts{ParseMode: "HTML"}); err != nil {
+			log.Warn("avisar conclusão do broadcast", zap.Error(err))
+		}
+	})
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
@@ -191,6 +203,8 @@ func Run(ctx context.Context, cfg config.Config) error {
 		ScheduleQueue:        scheduledQueue,
 		Subscriptions:        subscriptionsService,
 		BasePrice:            settingsRepo.BasePrice,
+		Broadcast:            broadcastService,
+		AdminGate:            adminService,
 		Sessions:             sessions,
 		Log:                  log,
 		BotID:                bot.User.Id,
@@ -261,6 +275,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		MTProtoAuth:  mtprotoService,
 		Users:        usersRepo,
 		Channels:     channelService,
+		Broadcast:    broadcastService,
 	})
 	a.httpServer = &http.Server{
 		Addr:              cfg.Addr(),
@@ -284,6 +299,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		log.Warn("reconstruir fila do scheduler", zap.Error(err))
 	}
 	go scheduledService.Run(runCtx)
+	go broadcastService.Run(runCtx)
 
 	// Expira assinaturas vencidas a cada hora.
 	go func() {
@@ -426,6 +442,26 @@ func (a *app) handleUpdate(ctx context.Context, u *gotgbot.Update) {
 		case strings.HasPrefix(u.Message.Text, "/premium"):
 			if err := a.handlers.PremiumCommand(ctx, u.Message); err != nil {
 				a.log.Error("premium", zap.Error(err))
+			}
+		case strings.HasPrefix(u.Message.Text, "/notice"):
+			if err := a.handlers.NoticeUsers(ctx, u.Message); err != nil {
+				a.log.Error("notice", zap.Error(err))
+			}
+		case strings.HasPrefix(u.Message.Text, "/publi"):
+			if err := a.handlers.NoticeChannels(ctx, u.Message); err != nil {
+				a.log.Error("publi", zap.Error(err))
+			}
+		case strings.HasPrefix(u.Message.Text, "/allusers"):
+			if err := a.handlers.ReplyBroadcast(ctx, u.Message, broadcast.AudienceUsers); err != nil {
+				a.log.Error("allusers", zap.Error(err))
+			}
+		case strings.HasPrefix(u.Message.Text, "/allchannels"):
+			if err := a.handlers.ReplyBroadcast(ctx, u.Message, broadcast.AudienceChannels); err != nil {
+				a.log.Error("allchannels", zap.Error(err))
+			}
+		case strings.HasPrefix(u.Message.Text, "/send"):
+			if err := a.handlers.SendToID(ctx, u.Message); err != nil {
+				a.log.Error("send", zap.Error(err))
 			}
 		case strings.HasPrefix(u.Message.Text, "/start"):
 			if err := a.handlers.StartCommand(ctx, u.Message); err != nil {

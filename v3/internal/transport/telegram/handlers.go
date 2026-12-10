@@ -8,6 +8,7 @@ import (
 	"github.com/PaulSonOfLars/gotgbot/v2"
 	"go.uber.org/zap"
 
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/broadcast"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/postbuilder"
@@ -32,6 +33,8 @@ type Handlers struct {
 	ScheduleQueue scheduling.Queue
 	Subscriptions *subscriptions.Service
 	BasePrice     func(ctx context.Context) int
+	Broadcast     *broadcast.Service
+	AdminGate     AdminGate
 	Sessions      *Sessions
 	Log           *zap.Logger
 

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import type { AdminChannel, AdminOverview, AdminSetting, AdminUser, ApiClient } from '../api/client';
+import { BroadcastPanel } from './BroadcastPanel';
 
-type Section = 'overview' | 'users' | 'channels' | 'settings';
+type Section = 'overview' | 'users' | 'channels' | 'settings' | 'broadcast';
 
 const sections: { id: Section; label: string }[] = [
   { id: 'overview', label: 'Visão geral' },
   { id: 'users', label: 'Usuários' },
   { id: 'channels', label: 'Canais' },
   { id: 'settings', label: 'Configurações' },
+  { id: 'broadcast', label: 'Broadcast' },
 ];
 
 function Card({ label, value }: { label: string; value: number | string }) {
@@ -140,6 +142,8 @@ export function AdminPanel({ client }: { client: ApiClient }) {
           <p className="border-t border-slate-800 bg-slate-900 p-2 text-xs text-slate-500">{channels.total} canal(is)</p>
         </div>
       )}
+
+      {section === 'broadcast' && <BroadcastPanel client={client} />}
 
       {section === 'settings' && settings && (
         <div className="space-y-3">

@@ -34,6 +34,7 @@ type Deps struct {
 	MTProtoAuth  MTProtoAuth
 	Users        UserRoleProvider
 	Channels     ChannelManager
+	Broadcast    BroadcastManager
 }
 
 // NewRouter monta o engine do Gin com as rotas base.
@@ -97,6 +98,15 @@ func NewRouter(d Deps) *gin.Engine {
 		adm.GET("/settings", adminSettings(d))
 		adm.PUT("/settings/:key", adminUpdateSetting(d))
 		adm.DELETE("/settings/:key", adminDeleteSetting(d))
+
+		if d.Broadcast != nil {
+			adm.POST("/broadcast", createBroadcast(d))
+			adm.POST("/broadcast/preview-count", previewBroadcastCount(d))
+			adm.GET("/broadcasts", listBroadcasts(d))
+			adm.GET("/broadcasts/:id", getBroadcast(d))
+			adm.POST("/broadcasts/:id/cancel", cancelBroadcast(d))
+			adm.POST("/broadcasts/:id/retry", retryBroadcast(d))
+		}
 	}
 
 	serveDashboard(r, d.Config.DashboardDir)

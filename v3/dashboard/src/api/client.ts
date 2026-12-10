@@ -11,6 +11,8 @@ export type MTProtoStatus = components['schemas']['MTProtoStatus'];
 export type AuthConfig = components['schemas']['AuthConfig'];
 export type ChannelSummary = components['schemas']['ChannelSummary'];
 export type ChannelDetail = components['schemas']['ChannelDetail'];
+export type BroadcastJob = components['schemas']['BroadcastJob'];
+export type BroadcastInput = components['schemas']['BroadcastRequest'];
 
 const TOKEN_KEY = 'legendasbot-v3-token';
 
@@ -169,6 +171,32 @@ export class ApiClient {
 
   async deleteSetting(key: string): Promise<void> {
     await this.request(`/api/admin/settings/${encodeURIComponent(key)}`, { method: 'DELETE' });
+  }
+
+  broadcastPreviewCount(audience: string, targetId = 0): Promise<{ count: number }> {
+    return this.request('/api/admin/broadcast/preview-count', {
+      method: 'POST',
+      body: JSON.stringify({ audience, targetId }),
+    });
+  }
+
+  createBroadcast(input: BroadcastInput): Promise<BroadcastJob> {
+    return this.request<BroadcastJob>('/api/admin/broadcast', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  broadcasts(): Promise<{ items: BroadcastJob[]; total: number }> {
+    return this.request('/api/admin/broadcasts');
+  }
+
+  async cancelBroadcast(id: string): Promise<void> {
+    await this.request(`/api/admin/broadcasts/${id}/cancel`, { method: 'POST' });
+  }
+
+  async retryBroadcast(id: string): Promise<void> {
+    await this.request(`/api/admin/broadcasts/${id}/retry`, { method: 'POST' });
   }
 
   accountInfo(): Promise<AccountInfo> {

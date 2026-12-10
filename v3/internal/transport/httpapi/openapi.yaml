@@ -297,6 +297,144 @@ paths:
           description: Senha inválida ou erro do fluxo
         '401':
           description: Token ausente ou inválido
+  /api/admin/broadcast:
+    post:
+      tags: [admin]
+      summary: Enfileira um broadcast para usuários, canais ou um alvo único
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BroadcastRequest'
+      responses:
+        '202':
+          description: Job criado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BroadcastJob'
+        '400':
+          description: Dados inválidos ou nenhum destinatário
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+  /api/admin/broadcast/preview-count:
+    post:
+      tags: [admin]
+      summary: Conta destinatários sem enviar
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewCountRequest'
+      responses:
+        '200':
+          description: Contagem da audiência
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewCountResponse'
+        '400':
+          description: Audiência inválida
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+  /api/admin/broadcasts:
+    get:
+      tags: [admin]
+      summary: Lista broadcasts recentes
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Página de broadcasts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BroadcastListResponse'
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+  /api/admin/broadcasts/{id}:
+    get:
+      tags: [admin]
+      summary: Obtém um broadcast
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Broadcast
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BroadcastJob'
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+        '404':
+          description: Broadcast não encontrado
+  /api/admin/broadcasts/{id}/cancel:
+    post:
+      tags: [admin]
+      summary: Cancela um broadcast em andamento
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Cancelado
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+        '404':
+          description: Broadcast não encontrado
+        '409':
+          description: Operação inválida neste estado
+  /api/admin/broadcasts/{id}/retry:
+    post:
+      tags: [admin]
+      summary: Retenta apenas as entregas falhas
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Retentativa enfileirada
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+        '404':
+          description: Broadcast não encontrado
+        '409':
+          description: Operação inválida neste estado
   /api/admin/overview:
     get:
       tags: [admin]
@@ -625,6 +763,130 @@ components:
       properties:
         password:
           type: string
+    BroadcastButton:
+      type: object
+      required: [label]
+      properties:
+        label:
+          type: string
+        url:
+          type: string
+        callbackData:
+          type: string
+        style:
+          type: string
+    BroadcastMessage:
+      type: object
+      properties:
+        text:
+          type: string
+        entitiesJson:
+          type: string
+        mediaType:
+          type: string
+        mediaFileId:
+          type: string
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/BroadcastButton'
+        disableLinkPreview:
+          type: boolean
+    BroadcastRequest:
+      type: object
+      required: [audience]
+      properties:
+        audience:
+          type: string
+          enum: [users, channels, single]
+        targetId:
+          type: integer
+          format: int64
+        text:
+          type: string
+        entitiesJson:
+          type: string
+        mediaType:
+          type: string
+        mediaFileId:
+          type: string
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/BroadcastButton'
+        disableLinkPreview:
+          type: boolean
+        sendAt:
+          type: string
+          format: date-time
+    PreviewCountRequest:
+      type: object
+      required: [audience]
+      properties:
+        audience:
+          type: string
+          enum: [users, channels, single]
+        targetId:
+          type: integer
+          format: int64
+    PreviewCountResponse:
+      type: object
+      properties:
+        count:
+          type: integer
+    BroadcastJob:
+      type: object
+      required: [id, audience, status, total, sent, failed, skipped]
+      properties:
+        id:
+          type: string
+        actorId:
+          type: integer
+          format: int64
+        audience:
+          type: string
+        targetId:
+          type: integer
+          format: int64
+        payload:
+          $ref: '#/components/schemas/BroadcastMessage'
+        sendAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [queued, sending, done, canceled]
+        total:
+          type: integer
+        sent:
+          type: integer
+        failed:
+          type: integer
+        skipped:
+          type: integer
+        lastError:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    BroadcastListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BroadcastJob'
+        total:
+          type: integer
     AdminOverview:
       type: object
       properties:
