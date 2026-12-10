@@ -146,13 +146,6 @@ func Run(ctx context.Context, cfg config.Config) error {
 
 	scheduledRepo := scheduling.NewScheduledRepository(pool)
 	scheduledQueue := scheduling.NewRedisQueue(rdb.Client, "sched:posts")
-	scheduledService := scheduling.NewService(scheduledRepo, scheduledQueue, scheduledSender{
-		executor:   sender,
-		builder:    postBuilderService,
-		autoDelete: autoDeleteRepo,
-		log:        log,
-	})
-	scheduledService.SetErrorHandler(func(err error) { log.Error("scheduler", zap.Error(err)) })
 
 	subscriptionsService := subscriptions.NewService(subscriptions.NewRepository(pool))
 	adminService := admin.NewService(admin.NewRepository(pool), cfg.OwnerID)
@@ -167,6 +160,24 @@ func Run(ctx context.Context, cfg config.Config) error {
 	}
 	mtprotoState := mtproto.NewRedisStateStore(rdb.Client, 5*time.Minute)
 	mtprotoService := mtproto.NewService(mtprotoState, cfg.MTProtoAppID, cfg.MTProtoAppHash, accountsRepo, log)
+
+	var mtExecutor *mtproto.Executor
+	if cfg.MTProtoAppID > 0 && cfg.MTProtoAppHash != "" {
+		mtExecutor = mtproto.NewExecutor(cfg.MTProtoAppID, cfg.MTProtoAppHash, accountsRepo, nil, log)
+	}
+	routedSender := tgtransport.NewRoutedSender(sender, mtExecutor, channelRepo, accountsRepo, accountsRepo,
+		func(ctx context.Context, userID int64) bool {
+			st, err := subscriptionsService.GetStatus(ctx, userID)
+			return err == nil && st != nil && st.HasSubscription
+		})
+
+	scheduledService := scheduling.NewService(scheduledRepo, scheduledQueue, scheduledSender{
+		executor:   routedSender,
+		builder:    postBuilderService,
+		autoDelete: autoDeleteRepo,
+		log:        log,
+	})
+	scheduledService.SetErrorHandler(func(err error) { log.Error("scheduler", zap.Error(err)) })
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
@@ -175,7 +186,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 		ChannelRead:          channelRepo,
 		Users:                usersRepo,
 		PostBuilder:          postBuilderService,
-		Executor:             sender,
+		Executor:             routedSender,
 		Scheduler:            scheduledRepo,
 		ScheduleQueue:        scheduledQueue,
 		Subscriptions:        subscriptionsService,
@@ -195,14 +206,14 @@ func Run(ctx context.Context, cfg config.Config) error {
 			BotID:      bot.User.Id,
 			Channels:   channelRepo,
 			Settings:   settingsRepo,
-			Separators: sender,
+			Separators: routedSender,
 		}),
-		channelpost.SpecialFlowsStage(sender, newPackState),
-		channelpost.TransformStage(channelpost.TransformDeps{}),
+		channelpost.SpecialFlowsStage(routedSender, newPackState),
+		channelpost.TransformStage(channelpost.TransformDeps{Accounts: accountsRepo}),
 		channelpost.DecorateStage(),
-		channelpost.SendStage(sender),
-		channelpost.NativeReactionStage(sender, nil),
-		channelpost.SeparatorStage(sender),
+		channelpost.SendStage(routedSender),
+		channelpost.NativeReactionStage(routedSender, nil),
+		channelpost.SeparatorStage(routedSender),
 	)
 
 	consumer := consumerName()

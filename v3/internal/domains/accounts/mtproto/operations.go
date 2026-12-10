@@ -34,6 +34,37 @@ func (e *Executor) EditMessageWithSession(ctx context.Context, sessionData []byt
 	return e.WithSession(ctx, sessionData, accountID, e.editMessageCallback(req))
 }
 
+// EditCaptionWithSession edita legenda usando uma sessão arbitrária.
+func (e *Executor) EditCaptionWithSession(ctx context.Context, sessionData []byte, accountID string, req EditRequest) error {
+	return e.EditMessageWithSession(ctx, sessionData, accountID, req)
+}
+
+// SetReaction reage a uma mensagem usando a conta do usuário.
+func (e *Executor) SetReaction(ctx context.Context, userID, chatID int64, messageID int, emoji string) error {
+	return e.withClient(ctx, userID, e.setReactionCallback(chatID, messageID, emoji))
+}
+
+// SetReactionWithSession reage usando uma sessão arbitrária.
+func (e *Executor) SetReactionWithSession(ctx context.Context, sessionData []byte, accountID string, chatID int64, messageID int, emoji string) error {
+	return e.WithSession(ctx, sessionData, accountID, e.setReactionCallback(chatID, messageID, emoji))
+}
+
+func (e *Executor) setReactionCallback(chatID int64, messageID int, emoji string) func(ctx context.Context, api *tg.Client, accountID string) error {
+	return func(ctx context.Context, api *tg.Client, accountID string) error {
+		peer, err := e.resolvePeer(ctx, api, accountID, chatID)
+		if err != nil {
+			return fmt.Errorf("resolver peer: %w", err)
+		}
+
+		_, err = api.MessagesSendReaction(ctx, &tg.MessagesSendReactionRequest{
+			Peer:     peer,
+			MsgID:    messageID,
+			Reaction: []tg.ReactionClass{&tg.ReactionEmoji{Emoticon: emoji}},
+		})
+		return err
+	}
+}
+
 // SendMessageWithSession envia usando uma sessão arbitrária.
 func (e *Executor) SendMessageWithSession(ctx context.Context, sessionData []byte, accountID string, req SendRequest) error {
 	return e.WithSession(ctx, sessionData, accountID, e.sendMessageCallback(req))

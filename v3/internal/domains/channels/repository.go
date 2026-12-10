@@ -163,6 +163,18 @@ func (r *Repository) GetChannel(ctx context.Context, id int64) (*channelpost.Cha
 	return ch, nil
 }
 
+// GetOwnerID devolve o dono do canal (false quando não existe).
+func (r *Repository) GetOwnerID(ctx context.Context, channelID int64) (int64, bool, error) {
+	owner, err := r.q.GetChannelOwner(ctx, channelID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	return owner, true, nil
+}
+
 // ChannelSummary é a visão curta de um canal.
 type ChannelSummary struct {
 	ID    int64

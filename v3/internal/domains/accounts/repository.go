@@ -122,6 +122,13 @@ func (r *Repository) SessionAndID(ctx context.Context, userID int64) ([]byte, st
 	return session, acc.ID, err
 }
 
+// HasActiveAccount informa se o usuário tem conta conectada ativa (sem
+// descriptografar a sessão).
+func (r *Repository) HasActiveAccount(ctx context.Context, userID int64) bool {
+	_, err := r.q.GetConnectedAccount(ctx, userID)
+	return err == nil
+}
+
 // Delete remove a conta do usuário.
 func (r *Repository) Delete(ctx context.Context, userID int64) (bool, error) {
 	n, err := r.q.DeleteConnectedAccount(ctx, userID)
