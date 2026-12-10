@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 	"gopkg.in/yaml.v3"
 
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/admin"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/config"
 	"github.com/leirbagxis/FreddyBot/v3/internal/platform/health"
 	"github.com/leirbagxis/FreddyBot/v3/internal/transport/httpapi/auth"
@@ -27,6 +28,7 @@ type Deps struct {
 	Logger *zap.Logger
 	Issuer *auth.Issuer
 	Ready  []health.Check
+	Admin  *admin.Service
 }
 
 // NewRouter monta o engine do Gin com as rotas base.
@@ -62,6 +64,16 @@ func NewRouter(d Deps) *gin.Engine {
 			"role":   c.GetString(auth.ContextRole),
 		})
 	})
+
+	if d.Admin != nil {
+		adm := protected.Group("/admin", requireAdmin(d.Admin))
+		adm.GET("/overview", adminOverview(d))
+		adm.GET("/users", adminUsers(d))
+		adm.GET("/channels", adminChannels(d))
+		adm.GET("/settings", adminSettings(d))
+		adm.PUT("/settings/:key", adminUpdateSetting(d))
+		adm.DELETE("/settings/:key", adminDeleteSetting(d))
+	}
 
 	serveDashboard(r, d.Config.DashboardDir)
 

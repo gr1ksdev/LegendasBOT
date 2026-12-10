@@ -8,29 +8,29 @@ import (
 
 // UserSummary é a visão de usuário do painel admin.
 type UserSummary struct {
-	ID            int64
-	FirstName     string
-	Username      string
-	IsAdmin       bool
-	IsBlacklisted bool
-	IsContributor bool
-	CreatedAt     time.Time
+	ID            int64     `json:"userId"`
+	FirstName     string    `json:"firstName"`
+	Username      string    `json:"username"`
+	IsAdmin       bool      `json:"isAdmin"`
+	IsBlacklisted bool      `json:"isBlacklisted"`
+	IsContributor bool      `json:"isContributor"`
+	CreatedAt     time.Time `json:"createdAt"`
 }
 
 // ChannelSummary é a visão de canal do painel admin.
 type ChannelSummary struct {
-	ID        int64
-	Title     string
-	OwnerID   int64
-	OwnerName string
-	CreatedAt time.Time
+	ID        int64     `json:"channelId"`
+	Title     string    `json:"title"`
+	OwnerID   int64     `json:"ownerId"`
+	OwnerName string    `json:"ownerName"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // Setting é uma configuração global do servidor.
 type Setting struct {
-	Key       string
-	Value     json.RawMessage
-	UpdatedAt time.Time
+	Key       string          `json:"key"`
+	Value     json.RawMessage `json:"value"`
+	UpdatedAt time.Time       `json:"updatedAt"`
 }
 
 // Page é a paginação das listagens.

@@ -79,6 +79,142 @@ paths:
                 $ref: '#/components/schemas/Me'
         '401':
           description: Token ausente ou inválido
+  /api/admin/overview:
+    get:
+      tags: [admin]
+      summary: Contadores do painel administrativo
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Totais
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOverview'
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+  /api/admin/users:
+    get:
+      tags: [admin]
+      summary: Lista usuários paginados
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            maximum: 200
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Página de usuários
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUsersPage'
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+  /api/admin/channels:
+    get:
+      tags: [admin]
+      summary: Lista canais paginados
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            maximum: 200
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          description: Página de canais
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminChannelsPage'
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+  /api/admin/settings:
+    get:
+      tags: [admin]
+      summary: Lista configurações globais
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Configurações
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSettingsPage'
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+  /api/admin/settings/{key}:
+    put:
+      tags: [admin]
+      summary: Grava uma configuração (valor JSON no corpo)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: key
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {}
+      responses:
+        '200':
+          description: Salvo
+        '400':
+          description: Valor inválido
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
+    delete:
+      tags: [admin]
+      summary: Remove uma configuração
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: key
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Removido
+        '404':
+          description: Configuração não encontrada
+        '401':
+          description: Token ausente ou inválido
+        '403':
+          description: Acesso restrito a administradores
 components:
   securitySchemes:
     bearerAuth:
@@ -115,3 +251,79 @@ components:
           format: int64
         role:
           type: string
+    AdminOverview:
+      type: object
+      properties:
+        users:
+          type: integer
+        channels:
+          type: integer
+    AdminUser:
+      type: object
+      properties:
+        userId:
+          type: integer
+          format: int64
+        firstName:
+          type: string
+        username:
+          type: string
+        isAdmin:
+          type: boolean
+        isBlacklisted:
+          type: boolean
+        isContributor:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    AdminChannel:
+      type: object
+      properties:
+        channelId:
+          type: integer
+          format: int64
+        title:
+          type: string
+        ownerId:
+          type: integer
+          format: int64
+        ownerName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    AdminSetting:
+      type: object
+      properties:
+        key:
+          type: string
+        value: {}
+        updatedAt:
+          type: string
+          format: date-time
+    AdminUsersPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUser'
+        total:
+          type: integer
+    AdminChannelsPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminChannel'
+        total:
+          type: integer
+    AdminSettingsPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSetting'

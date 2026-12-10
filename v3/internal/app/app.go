@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
+	"github.com/leirbagxis/FreddyBot/v3/internal/domains/admin"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channelpost"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/channels"
 	"github.com/leirbagxis/FreddyBot/v3/internal/domains/events"
@@ -151,6 +152,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 	scheduledService.SetErrorHandler(func(err error) { log.Error("scheduler", zap.Error(err)) })
 
 	subscriptionsService := subscriptions.NewService(subscriptions.NewRepository(pool))
+	adminService := admin.NewService(admin.NewRepository(pool), cfg.OwnerID)
 	globalDefault, globalNewPack := settingsRepo.GlobalCaptions(ctx)
 	handlers := &tgtransport.Handlers{
 		Bot:                  bot,
@@ -229,6 +231,7 @@ func Run(ctx context.Context, cfg config.Config) error {
 			{Name: "postgres", Pinger: pool},
 			{Name: "redis", Pinger: rdb},
 		},
+		Admin: adminService,
 	})
 	a.httpServer = &http.Server{
 		Addr:              cfg.Addr(),
