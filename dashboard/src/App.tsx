@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Captions, Home, LayoutGrid, Moon, Plus, Settings, Sun } from "lucide-react";
 import { login } from "./api/auth";
+import { disconnectChannel, fetchChannel, fetchMyChannels, fetchMySchedules } from "./api/channels";
+import { ChannelOverview, ChannelsList } from "./components/Channels";
+import type { ChannelDTO, ScheduledPost } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
 import { useTheme, type ThemePref } from "./useTheme";
@@ -8,8 +11,8 @@ import "./types";
 
 /* Nova dashboard do LegendasBOT — casca visual do app de nutrição
  * aprovado (design system, proporções, temas e footer de abas).
- * Passo atual: só nome e foto de perfil do Telegram funcionando.
- * Canais, legendas, botões e admin entram nos próximos passos;
+ * Passo atual: lista de canais + overview do canal ligados na API.
+ * Legendas, botões, config e admin entram nos próximos passos;
  * a dashboard anterior está em dashboard-legacy/. */
 
 type Tab = "inicio" | "legendas" | "botoes" | "config";
@@ -43,6 +46,15 @@ export default function App() {
   const [auth, setAuth] = useState<AuthState>("loading");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [authError, setAuthError] = useState("");
+  const [channels, setChannels] = useState<ChannelDTO[]>([]);
+  const [channelsLoading, setChannelsLoading] = useState(false);
+  const [channelsError, setChannelsError] = useState("");
+  const [selected, setSelected] = useState<ChannelDTO | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [schedules, setSchedules] = useState<ScheduledPost[]>([]);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const initialChannelId = useRef(routeChannelId());
   const { pref: themePref, setPref: setThemePref, isDark } = useTheme();
 
   useEffect(() => {
@@ -92,6 +104,96 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  const loadChannels = useCallback(async () => {
+    setChannelsLoading(true);
+    setChannelsError("");
+    try {
+      const list = await fetchMyChannels();
+      setChannels(list);
+      return list;
+    } catch (err) {
+      setChannelsError(err instanceof Error ? err.message : "Erro ao carregar canais");
+      return [];
+    } finally {
+      setChannelsLoading(false);
+    }
+  }, []);
+
+  const openChannel = useCallback(async (channel: ChannelDTO, push = true) => {
+    setSelected(channel);
+    setTab("inicio");
+    setActionError("");
+    if (push) window.history.pushState(null, "", `/dashboard/${channel.id}`);
+    setDetailLoading(true);
+    try {
+      const [detail, mySchedules] = await Promise.all([
+        fetchChannel(channel.id),
+        fetchMySchedules().catch(() => [] as ScheduledPost[]),
+      ]);
+      setSelected(detail.channel);
+      setChannels((prev) => prev.map((c) => (c.id === detail.channel.id ? detail.channel : c)));
+      setSchedules(mySchedules);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Erro ao carregar o canal");
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  const backToChannels = useCallback((push = true) => {
+    setSelected(null);
+    setTab("inicio");
+    setActionError("");
+    if (push) window.history.pushState(null, "", "/me/channels");
+  }, []);
+
+  // Logado: carrega a lista; se a URL já traz um canal
+  // (/dashboard/:channelId), entra direto no overview dele.
+  useEffect(() => {
+    if (auth !== "authenticated") return;
+    (async () => {
+      const list = await loadChannels();
+      const wanted = initialChannelId.current;
+      if (wanted) {
+        const found = list.find((c) => c.id === wanted);
+        if (found) void openChannel(found, false);
+      }
+    })();
+  }, [auth, loadChannels, openChannel]);
+
+  // Botão voltar do celular/navegador sincroniza lista <-> canal.
+  useEffect(() => {
+    const onPop = () => {
+      const id = routeChannelId();
+      if (!id) {
+        backToChannels(false);
+        return;
+      }
+      setChannels((prev) => {
+        const found = prev.find((c) => c.id === id);
+        if (found) void openChannel(found, false);
+        return prev;
+      });
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [backToChannels, openChannel]);
+
+  const handleDisconnect = async () => {
+    if (!selected) return;
+    setDisconnecting(true);
+    setActionError("");
+    try {
+      await disconnectChannel(selected.id);
+      setChannels((prev) => prev.filter((c) => c.id !== selected.id));
+      backToChannels();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Erro ao desconectar o canal");
+    } finally {
+      setDisconnecting(false);
+    }
+  };
 
   const displayName = profile?.name ?? "Convidado";
 
@@ -147,21 +249,45 @@ export default function App() {
               </p>
             )}
 
-            {tab === "inicio" && (
+            {actionError && (
+              <p role="alert" className="rounded-2xl bg-[var(--error-bg)] px-4 py-3 text-sm font-bold text-[var(--error-text)]">
+                {actionError}
+              </p>
+            )}
+
+            {tab === "inicio" && auth === "authenticated" && !selected && (
+              <ChannelsList
+                channels={channels}
+                loading={channelsLoading}
+                error={channelsError}
+                onRetry={() => void loadChannels()}
+                onSelect={(channel) => void openChannel(channel)}
+              />
+            )}
+
+            {tab === "inicio" && auth === "authenticated" && selected && (
+              <ChannelOverview
+                channel={selected}
+                channels={channels}
+                schedules={schedules}
+                loading={detailLoading}
+                onBack={() => backToChannels()}
+                onSwitch={(channel) => void openChannel(channel)}
+                onShortcut={setTab}
+                onDisconnect={() => void handleDisconnect()}
+                disconnecting={disconnecting}
+              />
+            )}
+
+            {tab === "inicio" && auth !== "authenticated" && (
               <section aria-label="Início" className="flex flex-col gap-2.5">
                 <h2 className="text-lg font-black text-[var(--text)]">Meus canais</h2>
                 <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
-                  <p className="font-extrabold text-[var(--text)]">Nova dashboard em construção</p>
-                  <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
-                    Esta é a nova base visual. A lista de canais entra no próximo passo — por enquanto,
-                    seu nome e foto do Telegram já estão ligados.
+                  <p className="text-sm font-semibold text-[var(--dim)]">
+                    {auth === "loading"
+                      ? "Entrando com sua conta do Telegram…"
+                      : "Seus canais aparecem aqui depois que você abrir a dashboard pelo Telegram."}
                   </p>
-                  {profile?.username && (
-                    <p className="mt-3 text-sm font-bold text-[var(--dim)]">
-                      {profile.username}
-                      {profile.role && profile.role !== "user" ? ` · ${profile.role}` : ""}
-                    </p>
-                  )}
                 </div>
               </section>
             )}
@@ -169,13 +295,13 @@ export default function App() {
             {tab === "legendas" && (
               <Placeholder
                 title="Legendas"
-                text="A edição da legenda padrão e do New Pack entra aqui, num próximo passo."
+                text={selected ? `A edição da legenda padrão e do New Pack de ${selected.title} entra aqui, num próximo passo.` : "Selecione um canal na aba Início para editar as legendas dele."}
               />
             )}
             {tab === "botoes" && (
               <Placeholder
                 title="Botões"
-                text="A adição e personalização dos botões do canal entra aqui, num próximo passo."
+                text={selected ? `A adição e personalização dos botões de ${selected.title} entra aqui, num próximo passo.` : "Selecione um canal na aba Início para personalizar os botões dele."}
               />
             )}
             {tab === "config" && (
@@ -212,7 +338,7 @@ export default function App() {
                 </div>
                 <Placeholder
                   title="Canal"
-                  text="As configurações do canal selecionado entram aqui, num próximo passo."
+                  text={selected ? `As configurações de ${selected.title} entram aqui, num próximo passo.` : "Selecione um canal na aba Início para ver as configurações dele."}
                 />
               </section>
             )}
@@ -286,4 +412,10 @@ function Placeholder({ title, text }: { title: string; text: string }) {
       </div>
     </section>
   );
+}
+
+/** Canal da rota /dashboard/:channelId, se houver. */
+function routeChannelId(): number | null {
+  const match = window.location.pathname.match(/\/dashboard\/(-?\d+)/);
+  return match ? Number(match[1]) : null;
 }
