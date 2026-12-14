@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Captions, Home, LayoutGrid, Moon, Settings, Sun } from "lucide-react";
+import { Captions, Home, LayoutGrid, Moon, Plus, Settings, Sun } from "lucide-react";
 import { login } from "./api/auth";
 import { UserAvatar, fullName } from "./components/UserAvatar";
+import { PostComposerSheet } from "./components/PostComposerSheet";
 import { useTheme, type ThemePref } from "./useTheme";
 import "./types";
 
@@ -29,6 +30,13 @@ interface Profile {
 
 type AuthState = "loading" | "authenticated" | "guest" | "error" | "blacklisted";
 
+/** Canal da rota /dashboard/:channelId, quando a dashboard é aberta
+ * direto num canal. */
+function routeChannelId(): number | null {
+  const match = window.location.pathname.match(/\/dashboard\/(-?\d+)/);
+  return match ? Number(match[1]) : null;
+}
+
 function greeting(): string {
   const hour = new Date().getHours();
   if (hour < 12) return "Bom dia";
@@ -38,6 +46,7 @@ function greeting(): string {
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("inicio");
+  const [composerOpen, setComposerOpen] = useState(false);
   const [auth, setAuth] = useState<AuthState>("loading");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [authError, setAuthError] = useState("");
@@ -224,28 +233,61 @@ export default function App() {
               className="flex items-center justify-between rounded-full bg-[var(--dock)] p-1.5 shadow-xl ring-1 ring-[var(--dock-ring)]"
               aria-label="Navegação principal"
             >
-              {TABS.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-label={item.label}
-                    aria-current={active ? "page" : undefined}
-                    onClick={() => setTab(item.id)}
-                    className={`flex h-14 w-14 items-center justify-center rounded-full ${
-                      active ? "bg-white text-[#17181c]" : "text-white/75"
-                    }`}
-                  >
-                    <item.icon size={26} />
-                  </button>
-                );
-              })}
+              {TABS.slice(0, 2).map((item) => (
+                <TabButton key={item.id} item={item} active={tab === item.id} onSelect={() => setTab(item.id)} />
+              ))}
+              {/* Ação principal: botão "+" azul no centro do footer,
+                  abre a janela de novo post de baixo pra cima. */}
+              <button
+                type="button"
+                aria-label="Novo post"
+                aria-haspopup="dialog"
+                aria-expanded={composerOpen}
+                onClick={() => setComposerOpen(true)}
+                className="-my-2.5 flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xl ring-4 ring-[var(--bg)]"
+              >
+                <Plus size={30} />
+              </button>
+              {TABS.slice(2).map((item) => (
+                <TabButton key={item.id} item={item} active={tab === item.id} onSelect={() => setTab(item.id)} />
+              ))}
             </nav>
           </div>
         </div>
+
+        {composerOpen && (
+          <PostComposerSheet
+            authenticated={auth === "authenticated"}
+            routeChannelId={routeChannelId()}
+            onClose={() => setComposerOpen(false)}
+          />
+        )}
       </div>
     </div>
+  );
+}
+
+function TabButton({
+  item,
+  active,
+  onSelect,
+}: {
+  item: (typeof TABS)[number];
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={item.label}
+      aria-current={active ? "page" : undefined}
+      onClick={onSelect}
+      className={`flex h-14 w-14 items-center justify-center rounded-full ${
+        active ? "bg-white text-[#17181c]" : "text-white/75"
+      }`}
+    >
+      <item.icon size={26} />
+    </button>
   );
 }
 
