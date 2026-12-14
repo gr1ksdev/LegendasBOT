@@ -3021,6 +3021,14 @@ components:
           - owner
         isBlacklisted: &id015
           type: boolean
+        first_name:
+          type: string
+        last_name:
+          type: string
+        username:
+          type: string
+        photo_url:
+          type: string
     TransferChannelRequest:
       type: object
       required:

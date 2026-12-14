@@ -298,10 +298,16 @@ type UserBlacklistFlagDTO struct {
 	IsBlacklisted bool `json:"isBlacklisted"`
 }
 
-// LoginDataDTO é o data de POST /api/login (antes gin.H).
+// LoginDataDTO é o data de POST /api/login (antes gin.H). Nome/foto
+// vêm do InitData validado e sincronizado neste login (aditivos,
+// omitempty: JSON antigo intacto quando vazios).
 type LoginDataDTO struct {
 	IsBlacklisted bool   `json:"isBlacklisted"`
 	Role          string `json:"role"`
+	FirstName     string `json:"first_name,omitempty"`
+	LastName      string `json:"last_name,omitempty"`
+	Username      string `json:"username,omitempty"`
+	PhotoURL      string `json:"photo_url,omitempty"`
 }
 
 type RowsAffectedDTO struct {

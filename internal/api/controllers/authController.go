@@ -179,6 +179,10 @@ func (ac *AuthController) Login(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.LoginDataDTO{
 		IsBlacklisted: isBlacklisted,
 		Role:          string(role),
+		FirstName:     profile.FirstName,
+		LastName:      profile.LastName,
+		Username:      profile.Username,
+		PhotoURL:      profile.PhotoURL,
 	}, "Login realizado com sucesso"))
 }
 

@@ -1,19 +1,15 @@
 import { apiFetch } from './client';
+import type { LoginData } from '../types.generated';
 
-export interface AuthRequestBody {
-    channelID: number;
-    user: {
-        id: number;
-        first_name: string;
-        last_name: string;
-        username: string;
-        photo_url: string;
-        auth_date: string;
-        hash: string;
-    };
+export interface LoginResponse {
+    success: boolean;
+    message?: string;
+    data?: LoginData;
 }
 
-export const login = async (initData: string, userID: number) => {
+/** Login pelo InitData do Telegram WebApp (validado no backend).
+ * A resposta traz nome/foto sincronizados do Telegram. */
+export const login = async (initData: string, userID: number): Promise<LoginResponse> => {
     return apiFetch('/api/login', {
         method: 'POST',
         headers: {

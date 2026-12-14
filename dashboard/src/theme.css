@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --font-sans: "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/* Design system portado do app de nutrição aprovado pelo Gabriel.
+   O tema efetivo vive em <html data-resolved-theme>, definido antes do
+   primeiro paint pelo script inline do index.html e mantido por useTheme
+   (preferência: claro / escuro / sistema). */
+:root {
+  color-scheme: light;
+  --bg: #e9edf3;
+  --backdrop: #c2cedf;
+  --surface: #ffffff;
+  --surface-soft: #f4f6fa;
+  --text: #17181c;
+  --dim: #6d727d;
+  --border: #e3e7ee;
+  --accent: #1e6bff;
+  --on-accent: #ffffff;
+  --dock: #101114;
+  --dock-ring: transparent;
+  --error-bg: #fef2f2;
+  --error-text: #b91c1c;
+  --radius: 24px;
+}
+
+:root[data-resolved-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12151d;
+  --backdrop: #07090d;
+  --surface: #1d212b;
+  --surface-soft: #272c38;
+  --text: #f2f4f7;
+  --dim: #a6aebc;
+  --border: #303645;
+  --dock: #000000;
+  --dock-ring: rgba(255, 255, 255, 0.16);
+  --error-bg: #402024;
+  --error-text: #ffb4ab;
+}
+
+html, body {
+  background: var(--backdrop);
+  font-family: var(--font-sans);
+}
+
+/* Safe areas do celular (equivalente ao tailwindcss-safe-area do app
+   de nutrição, sem dependência nova). */
+.pt-safe { padding-top: env(safe-area-inset-top); }
+.pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}

@@ -3,10 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,100..900;1,100..900&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
     <script src="https://telegram.org/js/telegram-web-app.js?59"></script>
+    <script>
+      // Tema antes do primeiro paint (sem flash): preferência salva ou sistema.
+      try {
+        var pref = localStorage.getItem("legendasbot-theme");
+        if (pref !== "light" && pref !== "dark" && pref !== "system") pref = "system";
+        var dark = pref === "dark" || (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = pref;
+        document.documentElement.dataset.resolvedTheme = dark ? "dark" : "light";
+      } catch (e) { /* storage indisponível: useTheme resolve na montagem */ }
+    </script>
     <title>FreddyCaptionBot</title>
   </head>
   <body>

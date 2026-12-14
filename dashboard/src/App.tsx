@@ -1,414 +1,261 @@
-import { useState, useEffect, useCallback, memo, Suspense, lazy } from 'react';
-import { DashboardData, TelegramUser, AdminDashboardData, AuditResult } from './types';
-import { NoticeButton, NoticeTarget, disconnectChannel } from './api';
-import { ButtonGrid } from './components/ButtonGrid';
-import { DashboardInicioTab } from './components/DashboardInicioTab';
-import { ErrorBoundary } from './components/ErrorBoundary';
-import { TabBar, Tab } from './components/TabBar';
-import { AdminLayout } from './components/admin/AdminLayout';
-import { ToastProvider, useToast } from './components/Toast';
-import { useTheme } from './hooks/useTheme';
-import { SideMenu } from './components/SideMenu';
-import { AuthErrorScreen } from './components/AuthErrorScreen';
-import { LoadingScreen } from './components/LoadingScreen';
-import { TemplatesPage } from './components/TemplatesPage';
-import { SchedulesPage } from './components/SchedulesPage';
-import { AdminDashboardPanel } from './components/AdminDashboardPanel';
-import { DashboardTopBar } from './components/DashboardTopBar';
-import { ChannelsHome } from './components/ChannelsHome';
-import { fullName } from './components/UserAvatar';
-import { LegendasTab } from './components/LegendasTab';
-import { PermissionsTab } from './components/PermissionsTab';
-import { useDashboardBootstrap, AuthState } from './hooks/useDashboardBootstrap';
-import { useChannelActions } from './hooks/useChannelActions';
-import { useAdminActions } from './hooks/useAdminActions';
-import {
-  getChannelIdFromUrl, isChannelsRoute, isRootRoute, isAdminDashRoute,
-  getInitialAdminTabFromUrl, getInitialLogsChannelIdFromUrl, AdminTabId,
-} from './lib/routes';
-import {
-  Sun, LayoutDashboard, Type, Grid3X3, Shield, CloudMoon, Sunrise,
-} from 'lucide-react';
+import { useEffect, useState } from "react";
+import { Captions, Home, LayoutGrid, Moon, Settings, Sun } from "lucide-react";
+import { login } from "./api/auth";
+import { UserAvatar, fullName } from "./components/UserAvatar";
+import { useTheme, type ThemePref } from "./useTheme";
+import "./types";
 
-export type { AdminTabId } from './lib/routes';
+/* Nova dashboard do LegendasBOT — casca visual do app de nutrição
+ * aprovado (design system, proporções, temas e footer de abas).
+ * Passo atual: só nome e foto de perfil do Telegram funcionando.
+ * Canais, legendas, botões e admin entram nos próximos passos;
+ * a dashboard anterior está em dashboard-legacy/. */
 
-const ScheduleTab = lazy(() => import('./components/ScheduleTab').then(m => ({ default: m.ScheduleTab })));
+type Tab = "inicio" | "legendas" | "botoes" | "config";
 
-const BASE_TABS: Tab[] = [
-  { id: 'geral', label: 'Início', icon: <LayoutDashboard size={22} /> },
-  { id: 'legendas', label: 'Legendas', icon: <Type size={22} /> },
-  { id: 'botoes', label: 'Botões', icon: <Grid3X3 size={22} /> },
-  { id: 'permissoes', label: 'Permissões', icon: <Shield size={22} /> },
+const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
+  { id: "inicio", label: "Início", icon: Home },
+  { id: "legendas", label: "Legendas", icon: Captions },
+  { id: "botoes", label: "Botões", icon: LayoutGrid },
+  { id: "config", label: "Configurações", icon: Settings },
 ];
 
-const DashboardContent = memo(function DashboardContent() {
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('geral');
-  const [adminActiveTab, setAdminActiveTab] = useState<AdminTabId>(() => getInitialAdminTabFromUrl());
-  const [adminSelectedUserId, setAdminSelectedUserId] = useState<number | null>(null);
-  const [tgUser, setTgUser] = useState<TelegramUser | null>(null);
-  const [authState, setAuthState] = useState<AuthState>('idle');
-  const [authError, setAuthError] = useState<string>('');
-  const toast = useToast();
-  const { theme, toggleTheme } = useTheme();
+interface Profile {
+  name: string;
+  username: string;
+  photoUrl?: string;
+  role?: string;
+}
 
-  const [adminData, setAdminData] = useState<AdminDashboardData | null>(null);
-  const [noticeMessage, setNoticeMessage] = useState('');
-  const [noticeImageUrl, setNoticeImageUrl] = useState('');
-  const [noticeMediaType, setNoticeMediaType] = useState<'photo' | 'video' | 'animation'>('photo');
-  const [noticeTarget, setNoticeTarget] = useState<NoticeTarget>('all');
-  const [noticeTargetId, setNoticeTargetId] = useState<string>('');
-  const [noticeButtons, setNoticeButtons] = useState<NoticeButton[]>([]);
-  const [isSendingNotice, setIsSendingNotice] = useState(false);
-  const [auditResults, setAuditResults] = useState<AuditResult[] | null>(null);
-  const [auditLoading, setAuditLoading] = useState(false);
-  const [initialLogsChannelId] = useState(() => getInitialLogsChannelIdFromUrl());
-  const [showTemplatesModal, setShowTemplatesModal] = useState(false);
-  const [showSchedulesModal, setShowSchedulesModal] = useState(false);
-  const [showSideMenu, setShowSideMenu] = useState(false);
+type AuthState = "loading" | "authenticated" | "guest" | "error" | "blacklisted";
 
-  useEffect(() => {
-    const savedUid = sessionStorage.getItem('lastAdminUserId');
-    if (savedUid) {
-      setAdminSelectedUserId(parseInt(savedUid, 10));
-    }
-  }, []);
-
-  const channelId = getChannelIdFromUrl();
-  const isAdmin = isAdminDashRoute();
-  const isRoot = isRootRoute();
-  const isChannels = isChannelsRoute() || isRoot;
-  const isSpecificChannel = !isAdmin && !isChannels && !!channelId;
-
-  const handleBack = useCallback(() => {
-    const source = sessionStorage.getItem('navSource');
-    if (source === 'admin') {
-      window.location.href = '/admin/dash';
-    } else {
-      window.location.href = '/me/channels';
-    }
-  }, []);
-
-  useEffect(() => {
-    const tg = window.Telegram?.WebApp;
-    if (tg) {
-      tg.ready();
-      tg.expand();
-      if (tg.initDataUnsafe?.user) setTgUser(tg.initDataUnsafe.user);
-
-      if (isSpecificChannel) {
-        tg.BackButton.show();
-        tg.BackButton.onClick(handleBack);
-      } else {
-        tg.BackButton.hide();
-      }
-    }
-    return () => {
-      window.Telegram?.WebApp.BackButton.offClick(handleBack);
-    };
-  }, [isSpecificChannel, handleBack]);
-
-  const handleBlacklist = useCallback(() => {
-    const tg = window.Telegram?.WebApp;
-    if (tg) {
-      tg.showConfirm("Você está na blacklist e seu acesso ao painel foi bloqueado. Em caso de dúvidas, acione a /ouvidoria no bot.", () => {
-        tg.close();
-      });
-    } else {
-      alert("Você está na blacklist e seu acesso ao painel foi bloqueado.");
-    }
-  }, []);
-
-  useDashboardBootstrap({ channelId, handleBlacklist, setLoading, setAuthState, setAuthError, setData, setAdminData });
-
-  const {
-    handleMsgPerm, handleBtnPerm, handleDynamicLinks,
-    handleAddButton, handleDeleteButton, handleEditButton, handleMoveButton, handleMoveReactions,
-    handleUpdateCaption, handleUpdateNewPack, handleUpdateReactions,
-  } = useChannelActions({ data, setData, toast, channelId });
-
-  const getGreeting = useCallback(() => {
-    const h = new Date().getHours();
-    if (h < 12) return 'Bom dia';
-    if (h < 18) return 'Boa tarde';
-    return 'Boa noite';
-  }, []);
-
-  const getGreetingIcon = useCallback(() => {
-    const h = new Date().getHours();
-    if (h < 12) return <Sunrise size={24} />;
-    if (h < 18) return <Sun size={24} />;
-    return <CloudMoon size={24} />;
-  }, []);
-
-  const [showDisconnect, setShowDisconnect] = useState(false);
-  const [showDisconnectSuccess, setShowDisconnectSuccess] = useState(false);
-
-  const handleDisconnect = useCallback(() => {
-    setShowDisconnect(true);
-  }, []);
-
-  const [isDisconnecting, setIsDisconnecting] = useState(false);
-
-  const confirmDisconnect = useCallback(async () => {
-    setIsDisconnecting(true);
-    try {
-      if (!channelId) throw new Error("ID do canal não encontrado");
-
-      const cid = parseInt(String(channelId), 10);
-      const res = await disconnectChannel(cid);
-
-      if (res.status === 204) {
-        setShowDisconnectSuccess(true);
-      } else {
-        const errText = await res.text().catch(() => '');
-        throw new Error(errText || `Erro na API (${res.status})`);
-      }
-    } catch (err: any) {
-      toast(err.message || 'Erro ao desconectar o bot', 'error');
-    } finally {
-      setIsDisconnecting(false);
-      setShowDisconnect(false);
-    }
-  }, [channelId, toast]);
-
-  const {
-    handleSendNotice, handleRunAudit,
-    handleAddNoticeButton, updateNoticeButton, removeNoticeButton,
-    navigateToChannel, onSelectAdminUser, openAdminUserDetail, openSupportNoticeForUser,
-  } = useAdminActions({
-    noticeMessage, noticeImageUrl, noticeMediaType, noticeTarget, noticeTargetId, noticeButtons,
-    setNoticeMessage, setNoticeImageUrl, setNoticeMediaType, setNoticeTarget, setNoticeTargetId, setNoticeButtons,
-    setIsSendingNotice, setAuditResults, setAuditLoading,
-    setAdminSelectedUserId, setAdminActiveTab, toast,
-  });
-
-  useEffect(() => {
-    // Tab switch effect handled via CSS entrance animations
-  }, [activeTab, adminActiveTab, loading]);
-
-  const channel = data?.channel;
-
-  const userTabs: Tab[] = BASE_TABS;
-
-  if (authState === 'error') {
-    return <AuthErrorScreen authError={authError} />;
-  }
-
-  if (loading || (!data && !adminData)) {
-    return <LoadingScreen authState={authState} />;
-  }
-
-  const user = data?.user;
-  const displayName = fullName(tgUser?.first_name, tgUser?.last_name)
-    || fullName(user?.first_name, user?.last_name) || 'Administrador';
-  const avatarUrl = tgUser?.photo_url || user?.photo_url;
-  const initials = displayName[0]?.toUpperCase() || '?';
-
-  if (!isAdmin && showTemplatesModal) {
-    return <TemplatesPage setShowTemplatesModal={setShowTemplatesModal} toast={toast} />;
-  }
-
-  if (!isAdmin && showSchedulesModal) {
-    return (
-      <SchedulesPage setShowSchedulesModal={setShowSchedulesModal}>
-        <ScheduleTab />
-      </SchedulesPage>
-    );
-  }
-
-  // ── Admin: use new CRM layout ──
-  if (isAdmin && adminData) {
-    return (
-      <AdminLayout
-        activeTab={adminActiveTab}
-        onTabChange={(id) => setAdminActiveTab(id)}
-        adminName={displayName}
-        adminAvatar={avatarUrl}
-        users={adminData.users || []}
-        channels={adminData.channels || []}
-      >
-        <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground animate-pulse">Carregando painel administrativo...</div>}>
-          <AdminDashboardPanel
-            adminData={adminData}
-            activeTab={adminActiveTab}
-            navigateToChannel={navigateToChannel}
-            selectedUserId={adminSelectedUserId}
-            onSelectUser={onSelectAdminUser}
-            onOpenUserDetail={openAdminUserDetail}
-            onMessageUser={openSupportNoticeForUser}
-            noticeMessage={noticeMessage}
-            setNoticeMessage={setNoticeMessage}
-            noticeImageUrl={noticeImageUrl}
-            setNoticeImageUrl={setNoticeImageUrl}
-            noticeMediaType={noticeMediaType}
-            setNoticeMediaType={setNoticeMediaType}
-            noticeTarget={noticeTarget}
-            setNoticeTarget={setNoticeTarget}
-            noticeTargetId={noticeTargetId}
-            setNoticeTargetId={setNoticeTargetId}
-            noticeButtons={noticeButtons}
-            handleAddNoticeButton={handleAddNoticeButton}
-            updateNoticeButton={updateNoticeButton}
-            removeNoticeButton={removeNoticeButton}
-            handleSendNotice={handleSendNotice}
-            isSendingNotice={isSendingNotice}
-            auditResults={auditResults}
-            setAuditResults={setAuditResults}
-            auditLoading={auditLoading}
-            handleRunAudit={handleRunAudit}
-            initialLogsChannelId={initialLogsChannelId}
-            toast={toast}
-          />
-        </Suspense>
-      </AdminLayout>
-    );
-  }
-
-  return (
-    <div className={`app-layout ${isAdmin ? 'admin-layout' : ''} ${!isChannels && !isAdmin ? 'channel-dashboard' : ''}`}>
-      <div className={isAdmin ? 'app-main' : 'w-full flex flex-col min-h-screen'}>
-        <DashboardTopBar setShowSideMenu={setShowSideMenu} data={data} />
-
-        <div className="main-content">
-          {isAdmin && adminData && (
-            <div className="tab-content-wrapper">
-              <AdminDashboardPanel
-                adminData={adminData}
-                activeTab={adminActiveTab}
-                navigateToChannel={navigateToChannel}
-                selectedUserId={adminSelectedUserId}
-                onSelectUser={onSelectAdminUser}
-                onOpenUserDetail={openAdminUserDetail}
-                onMessageUser={openSupportNoticeForUser}
-                noticeMessage={noticeMessage}
-                setNoticeMessage={setNoticeMessage}
-                noticeImageUrl={noticeImageUrl}
-                setNoticeImageUrl={setNoticeImageUrl}
-                noticeMediaType={noticeMediaType}
-                setNoticeMediaType={setNoticeMediaType}
-                noticeTarget={noticeTarget}
-                setNoticeTarget={setNoticeTarget}
-                noticeTargetId={noticeTargetId}
-                setNoticeTargetId={setNoticeTargetId}
-                noticeButtons={noticeButtons}
-                handleAddNoticeButton={handleAddNoticeButton}
-                updateNoticeButton={updateNoticeButton}
-                removeNoticeButton={removeNoticeButton}
-                handleSendNotice={handleSendNotice}
-                isSendingNotice={isSendingNotice}
-                auditResults={auditResults}
-                setAuditResults={setAuditResults}
-                auditLoading={auditLoading}
-                handleRunAudit={handleRunAudit}
-                initialLogsChannelId={initialLogsChannelId}
-                toast={toast}
-              />
-            </div>
-          )}
-
-          {(!isAdmin && (!channel || isChannelsRoute())) && (
-            <ChannelsHome
-              isChannels={isChannels}
-              channel={channel}
-              user={user}
-              displayName={displayName}
-              avatarUrl={avatarUrl}
-              getGreeting={getGreeting}
-              getGreetingIcon={getGreetingIcon}
-              setShowTemplatesModal={setShowTemplatesModal}
-              setShowSchedulesModal={setShowSchedulesModal}
-              navigateToChannel={navigateToChannel}
-            />
-          )}
-
-          {!isChannels && !isAdmin && activeTab === 'geral' && channel && (
-            <div className="tab-content-wrapper">
-              <DashboardInicioTab
-                channel={channel}
-                getGreeting={getGreeting}
-                getGreetingIcon={getGreetingIcon}
-                handleDisconnect={handleDisconnect}
-                showDisconnect={showDisconnect}
-                setShowDisconnect={setShowDisconnect}
-                isDisconnecting={isDisconnecting}
-                confirmDisconnect={confirmDisconnect}
-                showDisconnectSuccess={showDisconnectSuccess}
-              />
-            </div>
-          )}
-
-          {!isChannels && !isAdmin && activeTab === 'legendas' && channel && (
-            <LegendasTab
-              channel={channel}
-              handleUpdateCaption={handleUpdateCaption}
-              handleUpdateNewPack={handleUpdateNewPack}
-              handleUpdateReactions={handleUpdateReactions}
-              toast={toast}
-            />
-          )}
-
-          {!isChannels && !isAdmin && activeTab === 'botoes' && channel && (
-            <ButtonGrid
-              buttons={channel.buttons}
-              reactions={channel.reactions}
-              reactionPosition={channel.reactionPosition}
-              channelId={channel.id}
-              onAdd={handleAddButton}
-              onDelete={handleDeleteButton}
-              onEdit={handleEditButton}
-              onMove={handleMoveButton}
-              onMoveReactions={handleMoveReactions}
-            />
-          )}
-
-          {!isChannels && !isAdmin && activeTab === 'agendamentos' && channel && (
-            <div className="tab-content-wrapper">
-              <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground animate-pulse">Carregando agendamentos...</div>}>
-                <ScheduleTab channelId={channel.id} />
-              </Suspense>
-            </div>
-          )}
-
-          {!isChannels && !isAdmin && activeTab === 'permissoes' && channel && (
-            <PermissionsTab
-              channel={channel}
-              handleMsgPerm={handleMsgPerm}
-              handleBtnPerm={handleBtnPerm}
-              handleDynamicLinks={handleDynamicLinks}
-            />
-          )}
-        </div>
-      </div>
-      
-      {!isChannels && !isAdmin && (
-        <TabBar tabs={userTabs} activeTab={activeTab} onTabChange={setActiveTab} />
-      )}
-
-      <SideMenu
-        isOpen={showSideMenu}
-        onClose={() => setShowSideMenu(false)}
-        avatarUrl={avatarUrl}
-        displayName={displayName}
-        userId={tgUser?.id || user?.id || 0}
-        channelsCount={user?.channels?.length || 0}
-        onOpenTemplates={() => setShowTemplatesModal(true)}
-        onOpenSchedules={() => setShowSchedulesModal(true)}
-        onNavigateChannels={() => { window.location.href = '/me/channels'; }}
-        theme={theme}
-        toggleTheme={toggleTheme}
-      />
-    </div>
-  );
-});
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Bom dia";
+  if (hour < 18) return "Boa tarde";
+  return "Boa noite";
+}
 
 export default function App() {
+  const [tab, setTab] = useState<Tab>("inicio");
+  const [auth, setAuth] = useState<AuthState>("loading");
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [authError, setAuthError] = useState("");
+  const { pref: themePref, setPref: setThemePref, isDark } = useTheme();
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const tg = window.Telegram?.WebApp;
+      tg?.ready();
+      tg?.expand();
+      const initData = tg?.initData || "";
+      const tgUser = tg?.initDataUnsafe?.user;
+
+      // Fora do Telegram: mesma postura de antes na raiz — casca em
+      // modo convidado, sem sessão (login exige InitData válido).
+      if (!initData || !tgUser) {
+        if (!cancelled) setAuth("guest");
+        return;
+      }
+
+      try {
+        const res = await login(initData, tgUser.id);
+        if (!res.success) throw new Error(res.message || "Falha no login");
+        if (cancelled) return;
+        if (res.data?.isBlacklisted) {
+          setAuth("blacklisted");
+          return;
+        }
+        // Nome/foto: preferir o que o backend validou e sincronizou
+        // neste login; InitData ao vivo como reserva.
+        setProfile({
+          name:
+            fullName(res.data?.first_name, res.data?.last_name) ||
+            fullName(tgUser.first_name, tgUser.last_name) ||
+            "Usuário",
+          username: res.data?.username || (tgUser.username ? `@${tgUser.username}` : ""),
+          photoUrl: res.data?.photo_url || tgUser.photo_url,
+          role: res.data?.role,
+        });
+        setAuth("authenticated");
+        tg?.CloudStorage?.setItem("initData", initData);
+      } catch (err) {
+        if (cancelled) return;
+        setAuthError(err instanceof Error ? err.message : "Erro na autenticação");
+        setAuth("error");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const displayName = profile?.name ?? "Convidado";
+
   return (
-    <ToastProvider>
-      <ErrorBoundary>
-        <DashboardContent />
-      </ErrorBoundary>
-    </ToastProvider>
+    <div className="bg-[var(--backdrop)] sm:flex sm:min-h-dvh sm:items-center sm:justify-center sm:py-6">
+      <div className="relative mx-auto flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-[var(--bg)] sm:h-[min(900px,calc(100dvh-3rem))] sm:rounded-[2.6rem] sm:shadow-2xl sm:ring-1 sm:ring-black/15">
+        <main className="flex-1 overflow-y-auto pb-28 pt-safe">
+          <div className="flex flex-col gap-5 px-5 pt-3">
+            <header className="flex items-center gap-3">
+              <div
+                aria-label="Sua foto de perfil"
+                className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--surface)] text-base font-black text-[var(--text)] shadow-sm"
+              >
+                <UserAvatar photoUrl={profile?.photoUrl} name={displayName} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-[var(--dim)]">{greeting()} 👋</p>
+                <h1 className="truncate text-xl font-black text-[var(--text)]">
+                  {auth === "loading" ? "Carregando…" : displayName}
+                </h1>
+              </div>
+              <button
+                type="button"
+                onClick={() => setThemePref(isDark ? "light" : "dark")}
+                aria-label={isDark ? "Ativar modo claro" : "Ativar modo escuro"}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-sm"
+              >
+                {isDark ? <Sun size={21} /> : <Moon size={21} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("config")}
+                aria-label="Configurações"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-sm"
+              >
+                <Settings size={21} />
+              </button>
+            </header>
+
+            {auth === "error" && (
+              <p role="alert" className="rounded-2xl bg-[var(--error-bg)] px-4 py-3 text-sm font-bold text-[var(--error-text)]">
+                Não foi possível autenticar pelo Telegram. {authError} Feche e abra a dashboard de novo pelo bot.
+              </p>
+            )}
+            {auth === "blacklisted" && (
+              <p role="alert" className="rounded-2xl bg-[var(--error-bg)] px-4 py-3 text-sm font-bold text-[var(--error-text)]">
+                Sua conta está bloqueada no bot. Fale com o suporte para mais informações.
+              </p>
+            )}
+            {auth === "guest" && (
+              <p className="rounded-2xl bg-[var(--surface)] px-4 py-3 text-sm font-bold text-[var(--dim)] shadow-sm">
+                Abra a dashboard pelo Telegram para entrar com sua conta e ver seu nome e foto de perfil.
+              </p>
+            )}
+
+            {tab === "inicio" && (
+              <section aria-label="Início" className="flex flex-col gap-2.5">
+                <h2 className="text-lg font-black text-[var(--text)]">Meus canais</h2>
+                <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+                  <p className="font-extrabold text-[var(--text)]">Nova dashboard em construção</p>
+                  <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+                    Esta é a nova base visual. A lista de canais entra no próximo passo — por enquanto,
+                    seu nome e foto do Telegram já estão ligados.
+                  </p>
+                  {profile?.username && (
+                    <p className="mt-3 text-sm font-bold text-[var(--dim)]">
+                      {profile.username}
+                      {profile.role && profile.role !== "user" ? ` · ${profile.role}` : ""}
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {tab === "legendas" && (
+              <Placeholder
+                title="Legendas"
+                text="A edição da legenda padrão e do New Pack entra aqui, num próximo passo."
+              />
+            )}
+            {tab === "botoes" && (
+              <Placeholder
+                title="Botões"
+                text="A adição e personalização dos botões do canal entra aqui, num próximo passo."
+              />
+            )}
+            {tab === "config" && (
+              <section aria-label="Configurações" className="flex flex-col gap-2.5">
+                <h2 className="text-lg font-black text-[var(--text)]">Configurações</h2>
+                <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+                  <p className="font-extrabold text-[var(--text)]">Tema</p>
+                  <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
+                    Claro, escuro ou seguindo o aparelho.
+                  </p>
+                  <div className="mt-4 grid grid-cols-3 gap-2" role="group" aria-label="Tema">
+                    {(
+                      [
+                        { id: "light", label: "Claro" },
+                        { id: "dark", label: "Escuro" },
+                        { id: "system", label: "Sistema" },
+                      ] as { id: ThemePref; label: string }[]
+                    ).map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={themePref === option.id}
+                        onClick={() => setThemePref(option.id)}
+                        className={`min-h-[48px] rounded-full font-extrabold ${
+                          themePref === option.id
+                            ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                            : "bg-[var(--surface-soft)] text-[var(--text)]"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <Placeholder
+                  title="Canal"
+                  text="As configurações do canal selecionado entram aqui, num próximo passo."
+                />
+              </section>
+            )}
+          </div>
+        </main>
+
+        {/* Footer de abas do app de nutrição: pílula preta fixa. */}
+        <div className="absolute inset-x-0 bottom-0 z-40 pb-safe">
+          <div className="mb-3 px-4">
+            <nav
+              className="flex items-center justify-between rounded-full bg-[var(--dock)] p-1.5 shadow-xl ring-1 ring-[var(--dock-ring)]"
+              aria-label="Navegação principal"
+            >
+              {TABS.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-label={item.label}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setTab(item.id)}
+                    className={`flex h-14 w-14 items-center justify-center rounded-full ${
+                      active ? "bg-white text-[#17181c]" : "text-white/75"
+                    }`}
+                  >
+                    <item.icon size={26} />
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Placeholder({ title, text }: { title: string; text: string }) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-2.5">
+      <h2 className="text-lg font-black text-[var(--text)]">{title}</h2>
+      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+        <p className="text-sm font-semibold text-[var(--dim)]">{text}</p>
+      </div>
+    </section>
   );
 }

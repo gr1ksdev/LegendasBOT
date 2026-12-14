@@ -51,6 +51,10 @@ export interface LoginRequest {
 export interface LoginData {
   role: 'user' | 'admin' | 'owner';
   isBlacklisted: boolean;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+  photo_url?: string;
 }
 
 export interface TransferChannelRequest {
