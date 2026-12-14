@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
@@ -13,7 +12,7 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func ConfigHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func ConfigHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -88,7 +87,7 @@ func ConfigHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 	}
 }
 
-func GroupChannelHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func GroupChannelHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil

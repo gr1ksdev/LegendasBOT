@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
 
@@ -14,10 +13,10 @@ import (
 var validEmojiID = regexp.MustCompile(`^\d+$`)
 
 type EmojiController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewEmojiController(container *container.AppContainer) *EmojiController {
+func NewEmojiController(container Deps) *EmojiController {
 	return &EmojiController{container: container}
 }
 

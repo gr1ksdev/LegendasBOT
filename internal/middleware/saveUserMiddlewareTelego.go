@@ -3,7 +3,6 @@ package middleware
 import (
 	"fmt"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -11,7 +10,7 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func SaveUserMiddlewareTelego(c *container.AppContainer) telegohandler.Handler {
+func SaveUserMiddlewareTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		var userId int64
 		var firstName string

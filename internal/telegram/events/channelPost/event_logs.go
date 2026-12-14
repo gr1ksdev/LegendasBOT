@@ -1,12 +1,11 @@
 package channelpost
 
 import (
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 )
 
-func recordChannelPostEvent(c *container.AppContainer, pCtx *ProcessingContextTelego, eventType, status string, metadata map[string]any, err error) {
-	if c == nil || c.ChannelEventService == nil || pCtx == nil {
+func recordChannelPostEvent(c Deps, pCtx *ProcessingContextTelego, eventType, status string, metadata map[string]any, err error) {
+	if c.ChannelEventService == nil || pCtx == nil {
 		return
 	}
 	post := pCtx.Update.ChannelPost

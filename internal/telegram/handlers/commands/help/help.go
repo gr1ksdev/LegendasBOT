@@ -1,13 +1,12 @@
 package help
 
 import (
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func HandlerTelego() telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.Message == nil {
 			return nil
@@ -36,7 +35,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 	}
 }
 
-func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func CallbackHandlerTelego() telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil

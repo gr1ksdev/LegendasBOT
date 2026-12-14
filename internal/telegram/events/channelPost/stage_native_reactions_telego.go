@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
@@ -20,7 +19,7 @@ var AllowedTelegramReactionEmojis = []string{
 	"💘", "🙉", "🦄", "😘", "💊", "🙊", "😎", "👾", "😡",
 }
 
-func StageNativeReactionsTelego(c *container.AppContainer) StageTelego {
+func StageNativeReactionsTelego(c Deps) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
 		// 1. Verificar se native reactions está habilitado no canal
 		if pCtx.Channel == nil || !pCtx.Channel.NativeReactionsEnabled {

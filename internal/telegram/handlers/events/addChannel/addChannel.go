@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/telegram/logs"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -44,7 +43,7 @@ func SendAddChannelPromptTelego(ctx context.Context, bot *telego.Bot, fromID, ch
 	return err
 }
 
-func AskAddChannelHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func AskAddChannelHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.MyChatMember == nil {
 			return nil
@@ -70,7 +69,7 @@ func AskAddChannelHandlerTelego(c *container.AppContainer) telegohandler.Handler
 	}
 }
 
-func UpdateChannelInfoHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func UpdateChannelInfoHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.MyChatMember == nil {
 			return nil
@@ -98,7 +97,7 @@ func UpdateChannelInfoHandlerTelego(c *container.AppContainer) telegohandler.Han
 	}
 }
 
-func AddYesHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func AddYesHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil {
 			return nil
@@ -215,7 +214,7 @@ func AddYesHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 	}
 }
 
-func AddNotHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func AddNotHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil {
 			return nil

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	postbuilder "github.com/leirbagxis/FreddyBot/internal/telegram/handlers/events/postBuilder"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -16,13 +15,13 @@ import (
 )
 
 // HandlerTelego exibe a lista principal de rascunhos salvos do usuário.
-func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func HandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		return renderDraftsList(ctx, c, ctx.Bot(), update)
 	}
 }
 
-func renderDraftsList(ctx context.Context, c *container.AppContainer, bot *telego.Bot, update telego.Update) error {
+func renderDraftsList(ctx context.Context, c Deps, bot *telego.Bot, update telego.Update) error {
 	if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 		return nil
 	}
@@ -98,7 +97,7 @@ func renderDraftsList(ctx context.Context, c *container.AppContainer, bot *teleg
 }
 
 // DetailHandlerTelego exibe detalhes e opções de um rascunho específico.
-func DetailHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func DetailHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -174,7 +173,7 @@ func DetailHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 }
 
 // LoadHandlerTelego carrega o rascunho na sessão ativa do PostBuilder.
-func LoadHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func LoadHandlerTelego(c Deps, pb postbuilder.Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil {
 			return nil
@@ -232,17 +231,17 @@ func LoadHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		})
 
 		// 2. Envia a prévia da postagem no chat privado
-		_ = postbuilder.SendPreviewTelego(ctx, chatID.ID, userID, c, &state)
+		_ = postbuilder.SendPreviewTelego(ctx, chatID.ID, userID, pb, &state)
 
 		// 3. Abre o menu do PostBuilder logo abaixo para edição ou envio
-		postbuilder.ShowMenuTelego(ctx, chatID.ID, userID, c, &state)
+		postbuilder.ShowMenuTelego(ctx, chatID.ID, userID, pb, &state)
 
 		return nil
 	}
 }
 
 // DeleteHandlerTelego exclui um rascunho salvo.
-func DeleteHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func DeleteHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil {
 			return nil
@@ -272,7 +271,7 @@ func DeleteHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 }
 
 // RenameHandlerTelego solicita um novo nome para o rascunho.
-func RenameHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func RenameHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil

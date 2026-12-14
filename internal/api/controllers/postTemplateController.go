@@ -7,15 +7,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
 
 type PostTemplateController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewPostTemplateController(c *container.AppContainer) *PostTemplateController {
+func NewPostTemplateController(c Deps) *PostTemplateController {
 	return &PostTemplateController{container: c}
 }
 

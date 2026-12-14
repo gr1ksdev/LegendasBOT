@@ -1,10 +1,8 @@
 package channelpost
 
-import (
-	"github.com/leirbagxis/FreddyBot/internal/container"
-)
+import ()
 
-func StageSpecialFlowsTelego(c *container.AppContainer) StageTelego {
+func StageSpecialFlowsTelego(c Deps) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
 		post := pCtx.Update.ChannelPost
 		if post == nil {

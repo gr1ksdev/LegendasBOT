@@ -8,7 +8,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
@@ -24,7 +23,7 @@ func newUserInfoTestController(t *testing.T) (*UserController, *gorm.DB) {
 	if err := db.AutoMigrate(&models.User{}); err != nil {
 		t.Fatalf("migrate users: %v", err)
 	}
-	return NewUserController(&container.AppContainer{
+	return NewUserController(Deps{
 		UserService: services.NewUserService(repositories.NewUserRepository(db)),
 	}), db
 }

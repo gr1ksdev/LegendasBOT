@@ -15,7 +15,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 	"github.com/mymmrac/telego"
 )
@@ -23,10 +22,10 @@ import (
 const maxChannelPhotoBytes = 10 << 20
 
 type CaptionController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewCaptionController(container *container.AppContainer) *CaptionController {
+func NewCaptionController(container Deps) *CaptionController {
 	return &CaptionController{
 		container: container,
 	}

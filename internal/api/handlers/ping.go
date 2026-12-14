@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 )
 
 const (
@@ -52,7 +51,7 @@ func allowClientError(clientIP string, now time.Time) bool {
 	return true
 }
 
-func PingHandler(c *container.AppContainer) gin.HandlerFunc {
+func PingHandler() gin.HandlerFunc {
 	return func(g *gin.Context) {
 		res := map[string]any{
 			"ping": "pong",
@@ -64,7 +63,7 @@ func PingHandler(c *container.AppContainer) gin.HandlerFunc {
 // ClientErrorHandler logs JavaScript errors sent from the frontend.
 // This is a best-effort, fire-and-forget endpoint - no auth required
 // since it's meant to capture errors even before login completes.
-func ClientErrorHandler(c *container.AppContainer) gin.HandlerFunc {
+func ClientErrorHandler() gin.HandlerFunc {
 	return func(g *gin.Context) {
 		if !allowClientError(g.ClientIP(), time.Now()) {
 			g.Status(http.StatusTooManyRequests)

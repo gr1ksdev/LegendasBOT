@@ -3,13 +3,12 @@ package middleware
 import (
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func CheckBlacklistMiddlewareTelego(c *container.AppContainer) telegohandler.Handler {
+func CheckBlacklistMiddlewareTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, upt telego.Update) error {
 		// Ignorar postagens de canal aqui, pois elas são tratadas no handler de channelPost
 		if upt.ChannelPost != nil || upt.EditedChannelPost != nil {

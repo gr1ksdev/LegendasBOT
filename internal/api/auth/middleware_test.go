@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 )
 
 func TestAuthorizeChannel_AdminOwner(t *testing.T) {
@@ -50,7 +49,7 @@ func TestAuthorizeChannel_AdminOwner(t *testing.T) {
 			c.Set("userID", tt.userID)
 
 			// Mock container - for Admin/Owner it doesn't reach Repo anymore before c.Set
-			v := &container.AppContainer{}
+			v := Deps{}
 
 			handler := AuthorizeChannel(v)
 			handler(c)

@@ -11,7 +11,6 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
@@ -20,10 +19,10 @@ import (
 )
 
 type UserController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewUserController(container *container.AppContainer) *UserController {
+func NewUserController(container Deps) *UserController {
 	return &UserController{
 		container: container,
 	}

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	separatorModels "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
@@ -17,7 +16,7 @@ import (
 
 // --- Sticker Separator ---
 
-func AskStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func AskStickerSeparatorHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -69,7 +68,7 @@ func AskStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandler.H
 	}
 }
 
-func RequireStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func RequireStickerSeparatorHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -128,7 +127,7 @@ func RequireStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandl
 	}
 }
 
-func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func SetSeparatorHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.Message == nil || update.Message.From == nil {
 			return nil
@@ -226,7 +225,7 @@ func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 	}
 }
 
-func DeleteSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func DeleteSeparatorHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -305,7 +304,7 @@ func DeleteSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handl
 
 // --- Transfer Access ---
 
-func AskTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func AskTransferAccessHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -363,7 +362,7 @@ func AskTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 	}
 }
 
-func TransferAcessHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func TransferAcessHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -423,7 +422,7 @@ func TransferAcessHandlerTelego(c *container.AppContainer) telegohandler.Handler
 	}
 }
 
-func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func SetTransferAccessHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.Message == nil || update.Message.From == nil {
 			return nil

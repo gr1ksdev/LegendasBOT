@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
@@ -26,7 +25,7 @@ func getBotUser(ctx context.Context, b *telego.Bot) *telego.User {
 	return botUserCache
 }
 
-func CheckAddBotMiddlewareTelego(c *container.AppContainer) telegohandler.Handler {
+func CheckAddBotMiddlewareTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.MyChatMember != nil {
 			if !handleMyChatMemberTelego(ctx, ctx.Bot(), update.MyChatMember, c) {
@@ -48,7 +47,7 @@ func CheckAddBotMiddlewareTelego(c *container.AppContainer) telegohandler.Handle
 	}
 }
 
-func handleMyChatMemberTelego(ctx context.Context, b *telego.Bot, chatMember *telego.ChatMemberUpdated, c *container.AppContainer) bool {
+func handleMyChatMemberTelego(ctx context.Context, b *telego.Bot, chatMember *telego.ChatMemberUpdated, c Deps) bool {
 	if chatMember == nil {
 		return false
 	}

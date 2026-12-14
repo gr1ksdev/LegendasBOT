@@ -5,13 +5,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
-func StagePreflightTelego(c *container.AppContainer) StageTelego {
+func StagePreflightTelego(c Deps) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
 		post := pCtx.Update.ChannelPost
 		if post == nil {
@@ -109,7 +108,7 @@ func StagePreflightTelego(c *container.AppContainer) StageTelego {
 	}
 }
 
-func syncMetadataTelego(pCtx *ProcessingContextTelego, c *container.AppContainer) {
+func syncMetadataTelego(pCtx *ProcessingContextTelego, c Deps) {
 	post := pCtx.Update.ChannelPost
 	channel := pCtx.Channel
 

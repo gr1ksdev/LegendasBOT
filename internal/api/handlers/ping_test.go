@@ -38,7 +38,7 @@ func TestClientErrorHandlerRejectsOversizedPayload(t *testing.T) {
 	resetClientErrorRateLimiter()
 
 	router := gin.New()
-	router.POST("/api/log/client-error", ClientErrorHandler(nil))
+	router.POST("/api/log/client-error", ClientErrorHandler())
 	payload := bytes.Repeat([]byte("x"), clientErrorMaxBodyBytes+1)
 	req := httptest.NewRequest(http.MethodPost, "/api/log/client-error", bytes.NewReader(payload))
 	response := httptest.NewRecorder()
@@ -54,7 +54,7 @@ func TestClientErrorHandlerRateLimitsClient(t *testing.T) {
 	resetClientErrorRateLimiter()
 
 	router := gin.New()
-	router.POST("/api/log/client-error", ClientErrorHandler(nil))
+	router.POST("/api/log/client-error", ClientErrorHandler())
 	for i := 0; i < clientErrorMaxPerMinute; i++ {
 		request := httptest.NewRequest(http.MethodPost, "/api/log/client-error", bytes.NewBufferString(`{"message":"client error"}`))
 		response := httptest.NewRecorder()

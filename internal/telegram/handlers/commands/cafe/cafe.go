@@ -3,7 +3,6 @@ package cafe
 import (
 	"context"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
@@ -11,7 +10,7 @@ import (
 )
 
 // HandlerTelego responde aos comandos /cafe e /doacao.
-func HandlerTelego(_ *container.AppContainer) telegohandler.Handler {
+func HandlerTelego() telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.Message == nil || update.Message.From == nil {
 			return nil

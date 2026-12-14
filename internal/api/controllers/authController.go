@@ -8,7 +8,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
@@ -17,11 +16,11 @@ import (
 )
 
 type AuthController struct {
-	container *container.AppContainer
+	container Deps
 	tokens    *auth.TokenService
 }
 
-func NewAuthController(c *container.AppContainer, tokens *auth.TokenService) *AuthController {
+func NewAuthController(c Deps, tokens *auth.TokenService) *AuthController {
 	return &AuthController{container: c, tokens: tokens}
 }
 

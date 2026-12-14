@@ -3,12 +3,11 @@ package postbuilder
 import (
 	"context"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 )
 
-func recordPostBuilderEvent(ctx context.Context, c *container.AppContainer, eventType, status string, actorID int64, channelID int64, sessionID string, metadata map[string]any, err error) {
-	if c == nil || c.ChannelEventService == nil {
+func recordPostBuilderEvent(ctx context.Context, c Deps, eventType, status string, actorID int64, channelID int64, sessionID string, metadata map[string]any, err error) {
+	if c.ChannelEventService == nil {
 		return
 	}
 	input := services.ChannelEventRecordInput{

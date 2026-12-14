@@ -8,16 +8,15 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
 type ConfigController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewConfigController(container *container.AppContainer) *ConfigController {
+func NewConfigController(container Deps) *ConfigController {
 	return &ConfigController{container: container}
 }
 

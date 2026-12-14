@@ -15,10 +15,10 @@ import (
 )
 
 type UsersAdminController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewUsersAdminController(app *container.AppContainer) *UsersAdminController {
+func NewUsersAdminController(app Deps) *UsersAdminController {
 	return &UsersAdminController{
 		container: app,
 	}

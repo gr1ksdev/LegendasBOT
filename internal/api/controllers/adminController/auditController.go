@@ -7,16 +7,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	userModes "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/mymmrac/telego"
 )
 
 type AuditController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewAuditController(app *container.AppContainer) *AuditController {
+func NewAuditController(app Deps) *AuditController {
 	return &AuditController{
 		container: app,
 	}

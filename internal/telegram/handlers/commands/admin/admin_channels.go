@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	userModes "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
@@ -16,7 +15,7 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func GetAllChannelsHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func GetAllChannelsHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		const chunkSize = 50
 		offset := 0
@@ -69,7 +68,7 @@ func GetAllChannelsHandlerTelego(app *container.AppContainer) telegohandler.Hand
 	}
 }
 
-func GetInfoChannelHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func GetInfoChannelHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		channelIDStr := strings.TrimSpace(update.Message.Text[len("/info"):])
@@ -142,7 +141,7 @@ func GetInfoChannelHandlerTelego(app *container.AppContainer) telegohandler.Hand
 	}
 }
 
-func AddChannelCommandHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func AddChannelCommandHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		botInfo, _ := bot.GetMe(ctx)
@@ -233,7 +232,7 @@ func AddChannelCommandHandlerTelego(c *container.AppContainer) telegohandler.Han
 	}
 }
 
-func RemoveChannelHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func RemoveChannelHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		channelIDStr := strings.TrimSpace(update.Message.Text[len("/remove"):])
@@ -275,7 +274,7 @@ func RemoveChannelHandlerTelego(app *container.AppContainer) telegohandler.Handl
 	}
 }
 
-func RegisterTransferHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func RegisterTransferHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		input := strings.TrimSpace(update.Message.Text[len("/transfer"):])

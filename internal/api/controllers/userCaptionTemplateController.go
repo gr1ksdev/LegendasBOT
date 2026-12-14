@@ -6,16 +6,15 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
 
 type UserCaptionTemplateController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewUserCaptionTemplateController(container *container.AppContainer) *UserCaptionTemplateController {
+func NewUserCaptionTemplateController(container Deps) *UserCaptionTemplateController {
 	return &UserCaptionTemplateController{
 		container: container,
 	}

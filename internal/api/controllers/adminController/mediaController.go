@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -24,11 +23,11 @@ type cachedMedia struct {
 }
 
 type MediaController struct {
-	container *container.AppContainer
+	container Deps
 	memCache  sync.Map
 }
 
-func NewMediaController(c *container.AppContainer) *MediaController {
+func NewMediaController(c Deps) *MediaController {
 	return &MediaController{container: c}
 }
 

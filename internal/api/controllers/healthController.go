@@ -7,14 +7,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 )
 
 type HealthController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewHealthController(container *container.AppContainer) *HealthController {
+func NewHealthController(container Deps) *HealthController {
 	return &HealthController{container: container}
 }
 
@@ -32,7 +31,7 @@ func (h *HealthController) Readyz(c *gin.Context) {
 	redisStatus := "up"
 	isReady := true
 
-	if h.container != nil && h.container.DB != nil {
+	if h.container.DB != nil {
 		sqlDB, err := h.container.DB.DB()
 		if err != nil || sqlDB.PingContext(ctx) != nil {
 			dbStatus = "down"

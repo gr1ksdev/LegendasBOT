@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -14,13 +13,13 @@ import (
 )
 
 // HandlerTelego exibe a lista principal de agendamentos do usuário.
-func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func HandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		return renderScheduleList(ctx, c, ctx.Bot(), update)
 	}
 }
 
-func renderScheduleList(ctx context.Context, c *container.AppContainer, bot *telego.Bot, update telego.Update) error {
+func renderScheduleList(ctx context.Context, c Deps, bot *telego.Bot, update telego.Update) error {
 	if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 		return nil
 	}
@@ -100,7 +99,7 @@ func renderScheduleList(ctx context.Context, c *container.AppContainer, bot *tel
 }
 
 // DetailHandlerTelego exibe os detalhes completos de um agendamento específico.
-func DetailHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func DetailHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -111,7 +110,7 @@ func DetailHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 	}
 }
 
-func renderScheduleDetail(ctx context.Context, c *container.AppContainer, bot *telego.Bot, update telego.Update, scheduleID string) error {
+func renderScheduleDetail(ctx context.Context, c Deps, bot *telego.Bot, update telego.Update, scheduleID string) error {
 	userID := update.CallbackQuery.From.ID
 
 	post, err := c.SchedulerService.GetScheduleByID(ctx, scheduleID)
@@ -209,7 +208,7 @@ func renderScheduleDetail(ctx context.Context, c *container.AppContainer, bot *t
 }
 
 // PauseHandlerTelego pausa o agendamento e atualiza a interface.
-func PauseHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func PauseHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil {
 			return nil
@@ -238,7 +237,7 @@ func PauseHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 }
 
 // ResumeHandlerTelego retoma o agendamento pausado e atualiza a interface.
-func ResumeHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func ResumeHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil {
 			return nil
@@ -267,7 +266,7 @@ func ResumeHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 }
 
 // DeleteHandlerTelego exclui o agendamento e retorna para a lista de agendamentos.
-func DeleteHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func DeleteHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil {
 			return nil

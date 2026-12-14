@@ -3,7 +3,6 @@ package start
 import (
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/telegram/handlers/commands/cafe"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
@@ -13,7 +12,7 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func HandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.Message == nil || update.Message.From == nil {
 			return nil

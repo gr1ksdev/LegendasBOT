@@ -3,7 +3,6 @@ package profileinfo
 import (
 	"fmt"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
@@ -12,7 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func HandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil

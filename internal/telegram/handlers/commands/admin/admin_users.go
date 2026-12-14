@@ -6,13 +6,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func GetAllUsersHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func GetAllUsersHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		const chunkSize = 50
 		offset := 0
@@ -64,7 +63,7 @@ func GetAllUsersHandlerTelego(app *container.AppContainer) telegohandler.Handler
 	}
 }
 
-func GetInfoUserHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func GetInfoUserHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		userIDStr := strings.TrimSpace(update.Message.Text[len("/user"):])
@@ -129,7 +128,7 @@ func GetInfoUserHandlerTelego(app *container.AppContainer) telegohandler.Handler
 	}
 }
 
-func SetAdminHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func SetAdminHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, upt telego.Update) error {
 		bot := ctx.Bot()
 		if upt.Message == nil {

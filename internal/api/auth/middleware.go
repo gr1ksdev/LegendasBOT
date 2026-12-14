@@ -13,11 +13,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 )
 
-func AuthMiddlewareJWT(v *container.AppContainer, tokens *TokenService) gin.HandlerFunc {
+func AuthMiddlewareJWT(v Deps, tokens *TokenService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tokenStr, err := c.Cookie("token")
 		if err != nil {
@@ -98,7 +97,7 @@ func RequireRole(roles ...Role) gin.HandlerFunc {
 }
 
 // AuthorizeChannel garante que o usuário tenha permissão sobre o canal especificado na URL
-func AuthorizeChannel(v *container.AppContainer) gin.HandlerFunc {
+func AuthorizeChannel(v Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelIdStr := c.Param("channelId")
 		if channelIdStr == "" {

@@ -1,12 +1,11 @@
 package channelpost
 
 import (
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
-func StageDecorateTelego(c *container.AppContainer) StageTelego {
+func StageDecorateTelego(c Deps) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
 		// 1. Determine which buttons/reactions to use
 		hashtag := extractHashtag(pCtx.OriginalCaption)

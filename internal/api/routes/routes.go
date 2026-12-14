@@ -22,39 +22,39 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 	api.Use(middleware.RateLimit(120, time.Minute))
 
 	// --- Health & Readiness Check Endpoints (Sem Auth) ---
-	healthController := controllers.NewHealthController(c)
+	healthController := controllers.NewHealthController(controllers.NewDeps(c))
 	r.GET("/healthz", healthController.Healthz)
 	r.GET("/readyz", healthController.Readyz)
 
 	// Controladores
 	tokens := auth.NewTokenService(config.SecretKey, config.JWTIssuer)
-	authController := controllers.NewAuthController(c, tokens)
-	captionController := controllers.NewCaptionController(c)
-	ButtonsController := controllers.NewButtonsController(c)
-	permissionsController := controllers.NewPermissionController(c)
-	customCaptionController := controllers.NewCustomCaptionController(c)
-	userController := controllers.NewUserController(c)
-	channelController := controllers.NewChannelController(c)
-	getALlUsers := admincontroller.NewUsersAdminController(c)
-	configController := admincontroller.NewConfigController(c)
-	mediaController := admincontroller.NewMediaController(c)
-	auditController := admincontroller.NewAuditController(c)
-	channelEventsController := admincontroller.NewChannelEventsController(c)
-	emojiController := controllers.NewEmojiController(c)
-	captionTemplateController := controllers.NewCaptionTemplateController(c)
-	userCaptionTemplateController := controllers.NewUserCaptionTemplateController(c)
-	schedulerController := controllers.NewSchedulerController(c)
+	authController := controllers.NewAuthController(controllers.NewDeps(c), tokens)
+	captionController := controllers.NewCaptionController(controllers.NewDeps(c))
+	ButtonsController := controllers.NewButtonsController(controllers.NewDeps(c))
+	permissionsController := controllers.NewPermissionController(controllers.NewDeps(c))
+	customCaptionController := controllers.NewCustomCaptionController(controllers.NewDeps(c))
+	userController := controllers.NewUserController(controllers.NewDeps(c))
+	channelController := controllers.NewChannelController(controllers.NewDeps(c))
+	getALlUsers := admincontroller.NewUsersAdminController(admincontroller.NewDeps(c))
+	configController := admincontroller.NewConfigController(admincontroller.NewDeps(c))
+	mediaController := admincontroller.NewMediaController(admincontroller.NewDeps(c))
+	auditController := admincontroller.NewAuditController(admincontroller.NewDeps(c))
+	channelEventsController := admincontroller.NewChannelEventsController(admincontroller.NewDeps(c))
+	emojiController := controllers.NewEmojiController(controllers.NewDeps(c))
+	captionTemplateController := controllers.NewCaptionTemplateController(controllers.NewDeps(c))
+	userCaptionTemplateController := controllers.NewUserCaptionTemplateController(controllers.NewDeps(c))
+	schedulerController := controllers.NewSchedulerController(controllers.NewDeps(c))
 
 	// --- Rota de Login Unificada ---
 	api.POST("/login", middleware.RateLimitStrict(15, time.Minute, true), authController.Login)
 
 	// --- Log de erros do frontend (sem auth - captura erros antes do login) ---
-	api.POST("/log/client-error", handlers.ClientErrorHandler(c))
+	api.POST("/log/client-error", handlers.ClientErrorHandler())
 
 	// --- Rotas Protegidas ---
-	api.Use(auth.AuthMiddlewareJWT(c, tokens))
+	api.Use(auth.AuthMiddlewareJWT(auth.NewDeps(c), tokens))
 	{
-		api.GET("/ping", handlers.PingHandler(c))
+		api.GET("/ping", handlers.PingHandler())
 		api.GET("/me/channels", userController.GetUserChannelsController)
 		api.GET("/user/info/:userParams", userController.GetUserInfo)
 		api.POST("/channel/transfer", userController.TransferChannelController)
@@ -73,7 +73,7 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 		api.DELETE("/me/templates/:id", userCaptionTemplateController.Delete)
 
 		// Rotas de Rascunhos do PostBuilder (Post Templates)
-		postTemplateController := controllers.NewPostTemplateController(c)
+		postTemplateController := controllers.NewPostTemplateController(controllers.NewDeps(c))
 		api.GET("/me/post-templates", postTemplateController.ListTemplates)
 		api.POST("/me/post-templates", postTemplateController.SaveCurrentTemplate)
 		api.DELETE("/me/post-templates/:id", postTemplateController.DeleteTemplate)
@@ -91,7 +91,7 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 
 		// Rotas específicas de Canal (Com verificação de autorização)
 		channelRoutes := api.Group("/channel/:channelId")
-		channelRoutes.Use(auth.AuthorizeChannel(c))
+		channelRoutes.Use(auth.AuthorizeChannel(auth.NewDeps(c)))
 		{
 			channelRoutes.GET("", channelController.GetChannelByIDController)
 			channelRoutes.GET("/photo", captionController.GetChannelPhotoController)

@@ -7,15 +7,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 )
 
 type ChannelEventsController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewChannelEventsController(app *container.AppContainer) *ChannelEventsController {
+func NewChannelEventsController(app Deps) *ChannelEventsController {
 	return &ChannelEventsController{container: app}
 }
 

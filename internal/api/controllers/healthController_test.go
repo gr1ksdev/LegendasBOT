@@ -12,7 +12,7 @@ func TestHealthzController(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 
-	ctrl := NewHealthController(nil)
+	ctrl := NewHealthController(Deps{})
 	router.GET("/healthz", ctrl.Healthz)
 
 	w := httptest.NewRecorder()
@@ -34,7 +34,7 @@ func TestReadyzControllerUnhealthy(t *testing.T) {
 	router := gin.New()
 
 	// Container nulo -> DB e Redis indisponíveis -> 503
-	ctrl := NewHealthController(nil)
+	ctrl := NewHealthController(Deps{})
 	router.GET("/readyz", ctrl.Readyz)
 
 	w := httptest.NewRecorder()

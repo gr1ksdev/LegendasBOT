@@ -6,14 +6,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func NoticeCommandHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func NoticeCommandHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		if update.Message == nil {
@@ -82,7 +81,7 @@ func NoticeCommandHandlerTelego(app *container.AppContainer) telegohandler.Handl
 	}
 }
 
-func NoticeChannelsHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func NoticeChannelsHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		user, _ := bot.GetMe(ctx)
@@ -140,7 +139,7 @@ func NoticeChannelsHandlerTelego(app *container.AppContainer) telegohandler.Hand
 	}
 }
 
-func SendMessageToIdHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func SendMessageToIdHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		if update.Message == nil || update.Message.Text == "" {
@@ -201,7 +200,7 @@ func SendMessageToIdHandlerTelego(app *container.AppContainer) telegohandler.Han
 	}
 }
 
-func NoticeUsersReplyHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func NoticeUsersReplyHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		if update.Message == nil {
@@ -271,7 +270,7 @@ func NoticeUsersReplyHandlerTelego(app *container.AppContainer) telegohandler.Ha
 	}
 }
 
-func NoticeChannelsReplyHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func NoticeChannelsReplyHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		if update.Message == nil {

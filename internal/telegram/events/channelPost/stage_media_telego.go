@@ -4,12 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
 
-func StageMediaGroupingTelego(c *container.AppContainer, executionPipeline *PipelineTelego) StageTelego {
+func StageMediaGroupingTelego(c Deps, executionPipeline *PipelineTelego) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
 		post := pCtx.Update.ChannelPost
 		if post.MediaGroupID == "" {

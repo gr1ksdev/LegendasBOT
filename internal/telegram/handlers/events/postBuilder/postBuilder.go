@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	channelpost "github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
@@ -113,7 +112,7 @@ func buildPostBuilderURLButton(btn cache.PostBuilderButton, useCustomEmoji bool)
 	return button
 }
 
-func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Update, c *container.AppContainer) error {
+func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Update, c Deps) error {
 	if update.Message == nil || update.Message.From == nil {
 		return nil
 	}
@@ -271,13 +270,13 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 	return nil
 }
 
-func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func HandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		return ProcessIncomingContentTelego(ctx, update, c)
 	}
 }
 
-func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *container.AppContainer, state *cache.PostBuilderState) error {
+func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c Deps, state *cache.PostBuilderState) error {
 	text := update.Message.Text
 	bot := ctx.Bot()
 	chatID := update.Message.Chat.ID
@@ -525,15 +524,15 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 	return nil
 }
 
-func ShowMenuTelego(ctx *telegohandler.Context, chatID, userID int64, c *container.AppContainer, state *cache.PostBuilderState, replyToMessageID ...int) {
+func ShowMenuTelego(ctx *telegohandler.Context, chatID, userID int64, c Deps, state *cache.PostBuilderState, replyToMessageID ...int) {
 	showMenuTelego(ctx, chatID, userID, c, state, replyToMessageID...)
 }
 
-func SendPreviewTelego(ctx *telegohandler.Context, chatID, userID int64, c *container.AppContainer, state *cache.PostBuilderState) error {
+func SendPreviewTelego(ctx *telegohandler.Context, chatID, userID int64, c Deps, state *cache.PostBuilderState) error {
 	return sendFinalPostTelego(ctx, chatID, userID, c, state, false)
 }
 
-func showMenuTelego(ctx *telegohandler.Context, chatID, userID int64, c *container.AppContainer, state *cache.PostBuilderState, replyToMessageID ...int) {
+func showMenuTelego(ctx *telegohandler.Context, chatID, userID int64, c Deps, state *cache.PostBuilderState, replyToMessageID ...int) {
 	var sb strings.Builder
 	bot := ctx.Bot()
 
@@ -649,7 +648,7 @@ func showMenuTelego(ctx *telegohandler.Context, chatID, userID int64, c *contain
 	}
 }
 
-func showButtonManagerTelego(ctx *telegohandler.Context, chatID, userID int64, c *container.AppContainer, state *cache.PostBuilderState) {
+func showButtonManagerTelego(ctx *telegohandler.Context, chatID, userID int64, c Deps, state *cache.PostBuilderState) {
 	var sb strings.Builder
 	bot := ctx.Bot()
 
@@ -703,7 +702,7 @@ func showButtonManagerTelego(ctx *telegohandler.Context, chatID, userID int64, c
 	}
 }
 
-func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func CallbackHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -1335,7 +1334,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 	}
 }
 
-func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, callbackQueryID string, c *container.AppContainer) {
+func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, callbackQueryID string, c Deps) {
 	bot := ctx.Bot()
 
 	state, err := c.CacheService.GetPostBuilderSession(ctx, sessionID)
@@ -1410,7 +1409,7 @@ func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64
 	})
 }
 
-func handleSendApplyTelego(ctx *telegohandler.Context, chatID, userID int64, channelID int64, sessionID string, c *container.AppContainer) {
+func handleSendApplyTelego(ctx *telegohandler.Context, chatID, userID int64, channelID int64, sessionID string, c Deps) {
 	bot := ctx.Bot()
 	state, err := c.CacheService.GetPostBuilderSession(ctx, sessionID)
 	if err != nil || state == nil {
@@ -1447,7 +1446,7 @@ func handleSendApplyTelego(ctx *telegohandler.Context, chatID, userID int64, cha
 	})
 }
 
-func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *container.AppContainer, state *cache.PostBuilderState, deleteState bool) error {
+func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c Deps, state *cache.PostBuilderState, deleteState bool) error {
 	var sb strings.Builder
 	bot := ctx.Bot()
 
@@ -1627,7 +1626,7 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *co
 	return err
 }
 
-func ChosenInlineResultHandlerTelego(c *container.AppContainer) telegohandler.ChosenInlineResultHandler {
+func ChosenInlineResultHandlerTelego(c Deps) telegohandler.ChosenInlineResultHandler {
 	return func(ctx *telegohandler.Context, result telego.ChosenInlineResult) error {
 		sessionID := result.ResultID
 		inlineMessageID := result.InlineMessageID
@@ -1644,7 +1643,7 @@ func ChosenInlineResultHandlerTelego(c *container.AppContainer) telegohandler.Ch
 	}
 }
 
-func InlineHandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
+func InlineHandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 	return func(ctx *telegohandler.Context, inlineQuery telego.InlineQuery) error {
 		bot := ctx.Bot()
 		query := inlineQuery.Query
@@ -1841,7 +1840,7 @@ func InlineHandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHan
 	}
 }
 
-func handleSchedulePost(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, callbackQueryID string, c *container.AppContainer) {
+func handleSchedulePost(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, callbackQueryID string, c Deps) {
 	bot := ctx.Bot()
 
 	state, err := c.CacheService.GetPostBuilderSession(ctx, sessionID)
@@ -1915,7 +1914,7 @@ func handleSchedulePost(ctx *telegohandler.Context, chatID, userID int64, messag
 	})
 }
 
-func handleScheduleTypeSelection(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, channelID string, c *container.AppContainer) {
+func handleScheduleTypeSelection(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, channelID string, c Deps) {
 	bot := ctx.Bot()
 
 	buttons := [][]telego.InlineKeyboardButton{
@@ -1949,7 +1948,7 @@ func handleScheduleTypeSelection(ctx *telegohandler.Context, chatID, userID int6
 	})
 }
 
-func handleScheduleTypeAction(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, channelID, scheduleType string, c *container.AppContainer) {
+func handleScheduleTypeAction(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, channelID, scheduleType string, c Deps) {
 	bot := ctx.Bot()
 
 	scheduleState := cache.ScheduleState{
@@ -1991,7 +1990,7 @@ func handleScheduleTypeAction(ctx *telegohandler.Context, chatID, userID int64, 
 	})
 }
 
-func handleScheduleConfirm(ctx *telegohandler.Context, chatID, userID int64, messageID int, scheduleID string, channelID int64, sessionID string, c *container.AppContainer) {
+func handleScheduleConfirm(ctx *telegohandler.Context, chatID, userID int64, messageID int, scheduleID string, channelID int64, sessionID string, c Deps) {
 	bot := ctx.Bot()
 
 	schedule, err := c.SchedulerService.GetScheduleByID(ctx, scheduleID)
@@ -2050,7 +2049,7 @@ func handleScheduleConfirm(ctx *telegohandler.Context, chatID, userID int64, mes
 	})
 }
 
-func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, text string, scheduleState *cache.ScheduleState, c *container.AppContainer) {
+func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, text string, scheduleState *cache.ScheduleState, c Deps) {
 	bot := ctx.Bot()
 
 	// Get PostBuilder state from session
@@ -2289,7 +2288,7 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 	c.CacheService.DeleteScheduleState(ctx, userID)
 }
 
-func showSavedPostMenu(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID string, c *container.AppContainer) {
+func showSavedPostMenu(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID string, c Deps) {
 	bot := ctx.Bot()
 	state, err := c.CacheService.GetPostBuilderSession(ctx, sessionID)
 	if err != nil || state == nil {

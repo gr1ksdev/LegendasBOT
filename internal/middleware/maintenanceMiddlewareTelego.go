@@ -1,14 +1,13 @@
 package middleware
 
 import (
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func CheckMaintenanceMiddlewareTelego(c *container.AppContainer) telegohandler.Handler {
+func CheckMaintenanceMiddlewareTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, upt telego.Update) error {
 		if upt.ChannelPost != nil || upt.EditedChannelPost != nil {
 			return ctx.Next(upt)

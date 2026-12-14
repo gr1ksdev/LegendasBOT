@@ -15,17 +15,16 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
 
 type ChannelController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewChannelController(container *container.AppContainer) *ChannelController {
+func NewChannelController(container Deps) *ChannelController {
 	return &ChannelController{
 		container: container,
 	}

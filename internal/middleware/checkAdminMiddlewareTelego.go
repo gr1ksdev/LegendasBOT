@@ -1,13 +1,12 @@
 package middleware
 
 import (
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func CheckAdminMiddlewareTelego(c *container.AppContainer) telegohandler.Handler {
+func CheckAdminMiddlewareTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		userID := GetUpdateUserIDTelego(update)
 

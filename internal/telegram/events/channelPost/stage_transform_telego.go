@@ -3,14 +3,13 @@ package channelpost
 import (
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	dbmodels "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
 
-func StageTransformTelego(c *container.AppContainer) StageTelego {
+func StageTransformTelego(c Deps) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
 		post := pCtx.Update.ChannelPost
 		if post == nil {

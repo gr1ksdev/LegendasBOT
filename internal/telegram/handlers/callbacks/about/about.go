@@ -3,7 +3,6 @@ package about
 import (
 	"fmt"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
@@ -11,7 +10,7 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func HandlerTelego() telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil

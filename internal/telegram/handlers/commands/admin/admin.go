@@ -3,13 +3,12 @@ package admin
 import (
 	"fmt"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func AdminHelpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func AdminHelpHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		msg := `👨‍💻 <b>Painel de Administração</b>

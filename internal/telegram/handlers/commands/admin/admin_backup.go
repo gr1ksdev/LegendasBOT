@@ -7,7 +7,6 @@ import (
 	"html"
 	"time"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -29,7 +28,7 @@ func formatBytes(b int64) string {
 }
 
 // GetBackUpHandlerTelego processa o comando administrativo /backup.
-func GetBackUpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func GetBackUpHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		if update.Message == nil || update.Message.From == nil {

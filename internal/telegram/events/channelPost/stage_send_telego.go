@@ -6,12 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
-func StageSendTelego(c *container.AppContainer) StageTelego {
+func StageSendTelego(c Deps) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
 		logger.Bot("📤 Iniciando envio final Telego (Tipo: %s, Album: %v)", pCtx.MessageType, pCtx.IsMediaGroup)
 

@@ -6,13 +6,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	userModes "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func ToggleMaintenceHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func ToggleMaintenceHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		if update.Message == nil {
@@ -47,7 +46,7 @@ func ToggleMaintenceHandlerTelego(app *container.AppContainer) telegohandler.Han
 	}
 }
 
-func CheckBotAdminHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func CheckBotAdminHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		const targetBotID = 5986082367
 		const targetBotUser = "@XavolaBot"
@@ -183,7 +182,7 @@ func CheckBotAdminHandlerTelego(app *container.AppContainer) telegohandler.Handl
 	}
 }
 
-func GetMediaIDHandlerTelego(app *container.AppContainer) telegohandler.Handler {
+func GetMediaIDHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		if update.Message == nil {

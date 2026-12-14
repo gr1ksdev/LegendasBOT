@@ -7,16 +7,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
 
 type SchedulerController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewSchedulerController(c *container.AppContainer) *SchedulerController {
+func NewSchedulerController(c Deps) *SchedulerController {
 	return &SchedulerController{container: c}
 }
 

@@ -4,7 +4,9 @@ import (
 	"context"
 	"strings"
 
+	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/container"
+	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/internal/middleware"
 	"github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
 	callbackAbout "github.com/leirbagxis/FreddyBot/internal/telegram/handlers/callbacks/about"
@@ -29,115 +31,122 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
+// loaderDeps são as dependências dos predicates de roteamento (Camada 4).
+type loaderDeps struct {
+	UserService  *services.UserService
+	CacheService *cache.Service
+}
+
 func LoadHandlersTelegoWithBH(bh *telegohandler.BotHandler, c *container.AppContainer) {
+	deps := loaderDeps{UserService: c.UserService, CacheService: c.CacheService}
 	// Middlewares
-	bh.Use(middleware.SaveUserMiddlewareTelego(c))
-	bh.Use(middleware.CheckBlacklistMiddlewareTelego(c))
-	bh.Use(middleware.CheckMaintenanceMiddlewareTelego(c))
+	bh.Use(middleware.SaveUserMiddlewareTelego(middleware.NewDeps(c)))
+	bh.Use(middleware.CheckBlacklistMiddlewareTelego(middleware.NewDeps(c)))
+	bh.Use(middleware.CheckMaintenanceMiddlewareTelego(middleware.NewDeps(c)))
 
 	// Channel Post Handler
-	bh.Handle(channelpost.HandlerTelego(c), telegohandler.AnyChannelPost())
+	bh.Handle(channelpost.HandlerTelego(channelpost.NewDeps(c)), telegohandler.AnyChannelPost())
 
 	// Add Channel Handlers
 	addChannelGroup := bh.Group(telegohandler.AnyMyChatMember())
-	addChannelGroup.Use(middleware.CheckAddBotMiddlewareTelego(c))
-	addChannelGroup.Handle(addchannel.AskAddChannelHandlerTelego(c))
+	addChannelGroup.Use(middleware.CheckAddBotMiddlewareTelego(middleware.NewDeps(c)))
+	addChannelGroup.Handle(addchannel.AskAddChannelHandlerTelego(addchannel.NewDeps(c)))
 
-	bh.Handle(addchannel.UpdateChannelInfoHandlerTelego(c), telegohandler.AnyMyChatMember())
+	bh.Handle(addchannel.UpdateChannelInfoHandlerTelego(addchannel.NewDeps(c)), telegohandler.AnyMyChatMember())
 
 	// Commands
-	bh.Handle(commandStart.HandlerTelego(c), telegohandler.CommandEqual("start"))
-	bh.Handle(commandCafe.HandlerTelego(c), telegohandler.CommandEqual("cafe"))
-	bh.Handle(commandCafe.HandlerTelego(c), telegohandler.CommandEqual("doacao"))
-	bh.Handle(help.HandlerTelego(c), telegohandler.CommandEqual("help"))
-	bh.Handle(suporte.HandlerTelego(c), telegohandler.CommandEqual("ouvidoria"))
-	bh.Handle(tutorial.HandlerTelego(c), telegohandler.CommandEqual("tutorial"))
+	bh.Handle(commandStart.HandlerTelego(commandStart.NewDeps(c)), telegohandler.CommandEqual("start"))
+	bh.Handle(commandCafe.HandlerTelego(), telegohandler.CommandEqual("cafe"))
+	bh.Handle(commandCafe.HandlerTelego(), telegohandler.CommandEqual("doacao"))
+	bh.Handle(help.HandlerTelego(), telegohandler.CommandEqual("help"))
+	bh.Handle(suporte.HandlerTelego(), telegohandler.CommandEqual("ouvidoria"))
+	bh.Handle(tutorial.HandlerTelego(), telegohandler.CommandEqual("tutorial"))
 
 	// Admin Commands (Owner and Admins)
-	adminGroup := bh.Group(matchAdminOrOwnerTelego(c))
-	adminGroup.Handle(admin.AdminHelpHandlerTelego(c), telegohandler.CommandEqual("admin"))
-	adminGroup.Handle(admin.GetAllUsersHandlerTelego(c), telegohandler.CommandEqual("users"))
-	adminGroup.Handle(admin.GetAllChannelsHandlerTelego(c), telegohandler.CommandEqual("channels"))
-	adminGroup.Handle(admin.GetInfoUserHandlerTelego(c), telegohandler.CommandEqual("user"))
-	adminGroup.Handle(admin.NoticeCommandHandlerTelego(c), telegohandler.CommandEqual("notice"))
-	adminGroup.Handle(admin.NoticeChannelsHandlerTelego(c), telegohandler.CommandEqual("publi"))
-	adminGroup.Handle(admin.SendMessageToIdHandlerTelego(c), telegohandler.CommandEqual("send"))
-	adminGroup.Handle(admin.NoticeUsersReplyHandlerTelego(c), telegohandler.CommandEqual("allusers"))
-	adminGroup.Handle(admin.NoticeChannelsReplyHandlerTelego(c), telegohandler.CommandEqual("allchannels"))
-	adminGroup.Handle(admin.AddChannelCommandHandlerTelego(c), telegohandler.CommandEqual("add"))
-	adminGroup.Handle(admin.RemoveChannelHandlerTelego(c), telegohandler.CommandEqual("remove"))
-	adminGroup.Handle(admin.RegisterTransferHandlerTelego(c), telegohandler.CommandEqual("transfer"))
-	adminGroup.Handle(admin.SetAdminHandlerTelego(c), telegohandler.CommandEqual("setadmin"))
-	adminGroup.Handle(admin.ToggleMaintenceHandlerTelego(c), telegohandler.CommandEqual("maintence"))
-	adminGroup.Handle(admin.GetBackUpHandlerTelego(c), telegohandler.CommandEqual("backup"))
-	adminGroup.Handle(admin.CheckBotAdminHandlerTelego(c), telegohandler.CommandEqual("checkbot"))
-	adminGroup.Handle(admin.GetMediaIDHandlerTelego(c), telegohandler.CommandEqual("getid"))
+	adminGroup := bh.Group(matchAdminOrOwnerTelego(deps))
+	adminGroup.Handle(admin.AdminHelpHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("admin"))
+	adminGroup.Handle(admin.GetAllUsersHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("users"))
+	adminGroup.Handle(admin.GetAllChannelsHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("channels"))
+	adminGroup.Handle(admin.GetInfoUserHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("user"))
+	adminGroup.Handle(admin.NoticeCommandHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("notice"))
+	adminGroup.Handle(admin.NoticeChannelsHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("publi"))
+	adminGroup.Handle(admin.SendMessageToIdHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("send"))
+	adminGroup.Handle(admin.NoticeUsersReplyHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("allusers"))
+	adminGroup.Handle(admin.NoticeChannelsReplyHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("allchannels"))
+	adminGroup.Handle(admin.AddChannelCommandHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("add"))
+	adminGroup.Handle(admin.RemoveChannelHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("remove"))
+	adminGroup.Handle(admin.RegisterTransferHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("transfer"))
+	adminGroup.Handle(admin.SetAdminHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("setadmin"))
+	adminGroup.Handle(admin.ToggleMaintenceHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("maintence"))
+	adminGroup.Handle(admin.GetBackUpHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("backup"))
+	adminGroup.Handle(admin.CheckBotAdminHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("checkbot"))
+	adminGroup.Handle(admin.GetMediaIDHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("getid"))
 
-	adminOrOwnerGroup := bh.Group(matchAdminOrOwnerTelego(c))
-	adminOrOwnerGroup.Handle(admin.GetInfoChannelHandlerTelego(c), telegohandler.CommandEqual("info"))
+	adminOrOwnerGroup := bh.Group(matchAdminOrOwnerTelego(deps))
+	adminOrOwnerGroup.Handle(admin.GetInfoChannelHandlerTelego(admin.NewDeps(c)), telegohandler.CommandEqual("info"))
 
 	// Message Handlers for active sessions (Text and Sticker inputs)
-	bh.Handle(callbackMyChannel.SetSeparatorHandlerTelego(c), matchAwaitingSeparatorTelego(c))
-	bh.Handle(callbackMyChannel.SetTransferAccessHandlerTelego(c), matchAwaitingTransferAccessTelego(c))
-	bh.Handle(callbackMyChannel.SetCaptionHandlerTelego(c), matchAwaitingCaptionTelego(c))
+	bh.Handle(callbackMyChannel.SetSeparatorHandlerTelego(callbackMyChannel.NewDeps(c)), matchAwaitingSeparatorTelego(deps))
+	bh.Handle(callbackMyChannel.SetTransferAccessHandlerTelego(callbackMyChannel.NewDeps(c)), matchAwaitingTransferAccessTelego(deps))
+	bh.Handle(callbackMyChannel.SetCaptionHandlerTelego(callbackMyChannel.NewDeps(c)), matchAwaitingCaptionTelego(deps))
 
 	// Post Builder - Message Handler (Media and Text Input)
-	bh.Handle(postbuilder.HandlerTelego(c), matchPostBuilderTelego(c))
+	bh.Handle(postbuilder.HandlerTelego(postbuilder.NewDeps(c)), matchPostBuilderTelego(deps))
 
 	// Callbacks
-	bh.Handle(callbackStart.HandlerTelego(c), telegohandler.CallbackDataEqual("start"))
-	bh.Handle(callbackStart.CheckSubscriptionHandlerTelego(c), telegohandler.CallbackDataEqual("check_subscription"))
-	bh.Handle(callbackProfile.HandlerTelego(c), telegohandler.CallbackDataEqual("profile-info"))
-	bh.Handle(callbackMySchedules.HandlerTelego(c), telegohandler.CallbackDataEqual("my-schedules"))
-	bh.Handle(callbackMySchedules.DetailHandlerTelego(c), telegohandler.CallbackDataPrefix("schedule-detail:"))
-	bh.Handle(callbackMySchedules.PauseHandlerTelego(c), telegohandler.CallbackDataPrefix("schedule-pause:"))
-	bh.Handle(callbackMySchedules.ResumeHandlerTelego(c), telegohandler.CallbackDataPrefix("schedule-resume:"))
-	bh.Handle(callbackMySchedules.DeleteHandlerTelego(c), telegohandler.CallbackDataPrefix("schedule-delete:"))
-	bh.Handle(callbackMyDrafts.HandlerTelego(c), telegohandler.CallbackDataEqual("my-drafts"))
-	bh.Handle(callbackMyDrafts.DetailHandlerTelego(c), telegohandler.CallbackDataPrefix("draft-detail:"))
-	bh.Handle(callbackMyDrafts.LoadHandlerTelego(c), telegohandler.CallbackDataPrefix("draft-load:"))
-	bh.Handle(callbackMyDrafts.RenameHandlerTelego(c), telegohandler.CallbackDataPrefix("draft-rename:"))
-	bh.Handle(callbackMyDrafts.DeleteHandlerTelego(c), telegohandler.CallbackDataPrefix("draft-delete:"))
-	bh.Handle(callbackMyChannel.HandlerTelego(c), telegohandler.CallbackDataEqual("profile-user-channels"))
-	bh.Handle(callbackMyChannel.ConfigHandlerTelego(c), telegohandler.CallbackDataPrefix("config:"))
-	bh.Handle(callbackMyChannel.GroupChannelHandlerTelego(c), telegohandler.CallbackDataPrefix("gc-info:"))
-	bh.Handle(callbackVote.HandlerTelego(c), telegohandler.CallbackDataPrefix("vote:"))
-	bh.Handle(callbackMyChannel.AskDeleteChannelHandlerTelego(c), telegohandler.CallbackDataEqual("del"))
-	bh.Handle(callbackMyChannel.ConfirmDeleteChannelHandlerTelego(c), telegohandler.CallbackDataPrefix("confirm-del:"))
+	bh.Handle(callbackStart.HandlerTelego(), telegohandler.CallbackDataEqual("start"))
+	bh.Handle(callbackStart.CheckSubscriptionHandlerTelego(), telegohandler.CallbackDataEqual("check_subscription"))
+	bh.Handle(callbackProfile.HandlerTelego(callbackProfile.NewDeps(c)), telegohandler.CallbackDataEqual("profile-info"))
+	bh.Handle(callbackMySchedules.HandlerTelego(callbackMySchedules.NewDeps(c)), telegohandler.CallbackDataEqual("my-schedules"))
+	bh.Handle(callbackMySchedules.DetailHandlerTelego(callbackMySchedules.NewDeps(c)), telegohandler.CallbackDataPrefix("schedule-detail:"))
+	bh.Handle(callbackMySchedules.PauseHandlerTelego(callbackMySchedules.NewDeps(c)), telegohandler.CallbackDataPrefix("schedule-pause:"))
+	bh.Handle(callbackMySchedules.ResumeHandlerTelego(callbackMySchedules.NewDeps(c)), telegohandler.CallbackDataPrefix("schedule-resume:"))
+	bh.Handle(callbackMySchedules.DeleteHandlerTelego(callbackMySchedules.NewDeps(c)), telegohandler.CallbackDataPrefix("schedule-delete:"))
+	bh.Handle(callbackMyDrafts.HandlerTelego(callbackMyDrafts.NewDeps(c)), telegohandler.CallbackDataEqual("my-drafts"))
+	bh.Handle(callbackMyDrafts.DetailHandlerTelego(callbackMyDrafts.NewDeps(c)), telegohandler.CallbackDataPrefix("draft-detail:"))
+	bh.Handle(callbackMyDrafts.LoadHandlerTelego(callbackMyDrafts.NewDeps(c), postbuilder.NewDeps(c)), telegohandler.CallbackDataPrefix("draft-load:"))
+	bh.Handle(callbackMyDrafts.RenameHandlerTelego(callbackMyDrafts.NewDeps(c)), telegohandler.CallbackDataPrefix("draft-rename:"))
+	bh.Handle(callbackMyDrafts.DeleteHandlerTelego(callbackMyDrafts.NewDeps(c)), telegohandler.CallbackDataPrefix("draft-delete:"))
+	bh.Handle(callbackMyChannel.HandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataEqual("profile-user-channels"))
+	bh.Handle(callbackMyChannel.ConfigHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataPrefix("config:"))
+	bh.Handle(callbackMyChannel.GroupChannelHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataPrefix("gc-info:"))
+	bh.Handle(callbackVote.HandlerTelego(callbackVote.NewDeps(c)), telegohandler.CallbackDataPrefix("vote:"))
+	bh.Handle(callbackMyChannel.AskDeleteChannelHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataEqual("del"))
+	bh.Handle(callbackMyChannel.ConfirmDeleteChannelHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataPrefix("confirm-del:"))
 
 	// Remaining Callbacks
-	bh.Handle(callbackAbout.HandlerTelego(c), telegohandler.CallbackDataEqual("about"))
-	bh.Handle(callbackClaim.AcceptClaimHandlerTelego(c), telegohandler.CallbackDataPrefix("accept-claim:"))
+	bh.Handle(callbackAbout.HandlerTelego(), telegohandler.CallbackDataEqual("about"))
+	bh.Handle(callbackClaim.AcceptClaimHandlerTelego(callbackClaim.NewDeps(c)), telegohandler.CallbackDataPrefix("accept-claim:"))
 
 	// Caption Callbacks
-	bh.Handle(callbackMyChannel.AskCaptionHandlerTelego(c), telegohandler.CallbackDataPrefix("setcaption:"))
+	bh.Handle(callbackMyChannel.AskCaptionHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataPrefix("setcaption:"))
 
 	// Sticker Separator Callbacks
-	bh.Handle(callbackMyChannel.AskStickerSeparatorHandlerTelego(c), telegohandler.CallbackDataEqual("sptc"))
-	bh.Handle(callbackMyChannel.RequireStickerSeparatorHandlerTelego(c), telegohandler.CallbackDataEqual("sptc-config"))
-	bh.Handle(callbackMyChannel.DeleteSeparatorHandlerTelego(c), telegohandler.CallbackDataEqual("spex"))
+	bh.Handle(callbackMyChannel.AskStickerSeparatorHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataEqual("sptc"))
+	bh.Handle(callbackMyChannel.RequireStickerSeparatorHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataEqual("sptc-config"))
+	bh.Handle(callbackMyChannel.DeleteSeparatorHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataEqual("spex"))
 
 	// Transfer Access Callbacks
-	bh.Handle(callbackMyChannel.AskTransferAccessHandlerTelego(c), telegohandler.CallbackDataEqual("paccess-info"))
-	bh.Handle(callbackMyChannel.TransferAcessHandlerTelego(c), telegohandler.CallbackDataEqual("transfer"))
+	bh.Handle(callbackMyChannel.AskTransferAccessHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataEqual("paccess-info"))
+	bh.Handle(callbackMyChannel.TransferAcessHandlerTelego(callbackMyChannel.NewDeps(c)), telegohandler.CallbackDataEqual("transfer"))
 
 	// Help Callback
-	bh.Handle(help.CallbackHandlerTelego(c), telegohandler.CallbackDataEqual("help"))
+	bh.Handle(help.CallbackHandlerTelego(), telegohandler.CallbackDataEqual("help"))
 
 	// Add Channel Callbacks
-	bh.Handle(addchannel.AddYesHandlerTelego(c), telegohandler.CallbackDataPrefix("add-yes:"))
-	bh.Handle(addchannel.AddNotHandlerTelego(c), telegohandler.CallbackDataPrefix("add-not:"))
+	bh.Handle(addchannel.AddYesHandlerTelego(addchannel.NewDeps(c)), telegohandler.CallbackDataPrefix("add-yes:"))
+	bh.Handle(addchannel.AddNotHandlerTelego(addchannel.NewDeps(c)), telegohandler.CallbackDataPrefix("add-not:"))
 
 	// Post Builder Callbacks
-	bh.Handle(postbuilder.CallbackHandlerTelego(c), telegohandler.CallbackDataPrefix("pb-"))
+	bh.Handle(postbuilder.CallbackHandlerTelego(postbuilder.NewDeps(c)), telegohandler.CallbackDataPrefix("pb-"))
 
 	// Inline Handlers
-	bh.HandleInlineQuery(postbuilder.InlineHandlerTelego(c), telegohandler.InlineQueryPrefix("pb "))
-	bh.HandleInlineQuery(callbackClaim.HandlerTelego(c), telegohandler.InlineQueryPrefix("claim "))
-	bh.HandleChosenInlineResult(postbuilder.ChosenInlineResultHandlerTelego(c), telegohandler.AnyChosenInlineResult())
+	bh.HandleInlineQuery(postbuilder.InlineHandlerTelego(postbuilder.NewDeps(c)), telegohandler.InlineQueryPrefix("pb "))
+	bh.HandleInlineQuery(callbackClaim.HandlerTelego(callbackClaim.NewDeps(c)), telegohandler.InlineQueryPrefix("claim "))
+	bh.HandleChosenInlineResult(postbuilder.ChosenInlineResultHandlerTelego(postbuilder.NewDeps(c)), telegohandler.AnyChosenInlineResult())
 }
 
-func matchAwaitingSeparatorTelego(c *container.AppContainer) telegohandler.Predicate {
+func matchAwaitingSeparatorTelego(c loaderDeps) telegohandler.Predicate {
 	return func(ctx context.Context, update telego.Update) bool {
 		if update.Message == nil || update.Message.From == nil {
 			return false
@@ -161,7 +170,7 @@ func matchAwaitingSeparatorTelego(c *container.AppContainer) telegohandler.Predi
 	}
 }
 
-func matchAwaitingTransferAccessTelego(c *container.AppContainer) telegohandler.Predicate {
+func matchAwaitingTransferAccessTelego(c loaderDeps) telegohandler.Predicate {
 	return func(ctx context.Context, update telego.Update) bool {
 		if update.Message == nil || update.Message.From == nil {
 			return false
@@ -171,7 +180,7 @@ func matchAwaitingTransferAccessTelego(c *container.AppContainer) telegohandler.
 	}
 }
 
-func matchAwaitingCaptionTelego(c *container.AppContainer) telegohandler.Predicate {
+func matchAwaitingCaptionTelego(c loaderDeps) telegohandler.Predicate {
 	return func(ctx context.Context, update telego.Update) bool {
 		if update.Message == nil || update.Message.From == nil {
 			return false
@@ -190,7 +199,7 @@ func matchOwnerTelego() telegohandler.Predicate {
 	}
 }
 
-func matchAdminOrOwnerTelego(c *container.AppContainer) telegohandler.Predicate {
+func matchAdminOrOwnerTelego(c loaderDeps) telegohandler.Predicate {
 	return func(ctx context.Context, update telego.Update) bool {
 		if update.Message == nil || update.Message.From == nil {
 			return false
@@ -206,7 +215,7 @@ func matchAdminOrOwnerTelego(c *container.AppContainer) telegohandler.Predicate 
 	}
 }
 
-func matchPostBuilderTelego(c *container.AppContainer) telegohandler.Predicate {
+func matchPostBuilderTelego(c loaderDeps) telegohandler.Predicate {
 	return func(ctx context.Context, update telego.Update) bool {
 		if update.Message == nil || update.Message.Chat.Type != telego.ChatTypePrivate {
 			return false

@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
@@ -42,7 +41,7 @@ func entityToDTO(e telego.MessageEntity) MessageEntityDTO {
 
 // --- "Configurar Legenda" Callback ---
 
-func AskCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func AskCaptionHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 			return nil
@@ -112,7 +111,7 @@ func AskCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 // --- Receber mensagem com legenda ---
 
-func SetCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func SetCaptionHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.Message == nil || update.Message.From == nil {
 			return nil

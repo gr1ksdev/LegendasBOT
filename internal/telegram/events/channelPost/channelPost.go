@@ -5,7 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -128,7 +127,7 @@ func (mq *MessageQueue) AddTelegoToQueue(pCtx *ProcessingContextTelego, pipeline
 	}
 }
 
-func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func HandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.EditedChannelPost != nil {
 			logger.Bot("⏭️ Edição de post de canal ignorada: %d", update.EditedChannelPost.MessageID)

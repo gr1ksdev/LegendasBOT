@@ -2,11 +2,9 @@ package channelpost
 
 import (
 	"context"
-
-	"github.com/leirbagxis/FreddyBot/internal/container"
 )
 
-func StageQueueTelego(c *container.AppContainer, executionPipeline *PipelineTelego) StageTelego {
+func StageQueueTelego(c Deps, executionPipeline *PipelineTelego) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
 		workerCtx := *pCtx
 		// O job roda no worker depois que o handler retorna (e o ctx do

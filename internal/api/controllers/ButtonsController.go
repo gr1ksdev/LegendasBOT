@@ -7,15 +7,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
 
 type ButtonsController struct {
-	container *container.AppContainer
+	container Deps
 }
 
-func NewButtonsController(container *container.AppContainer) *ButtonsController {
+func NewButtonsController(container Deps) *ButtonsController {
 	return &ButtonsController{
 		container: container,
 	}

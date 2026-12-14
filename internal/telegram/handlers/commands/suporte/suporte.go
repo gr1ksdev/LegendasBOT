@@ -5,7 +5,6 @@ import (
 	"html"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -14,7 +13,7 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func HandlerTelego() telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.Message == nil || update.Message.From == nil {
 			return nil

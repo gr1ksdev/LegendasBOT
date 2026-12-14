@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
@@ -13,7 +12,7 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
+func HandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 	return func(ctx *telegohandler.Context, inlineQuery telego.InlineQuery) error {
 		query := inlineQuery.Query
 		from := inlineQuery.From
@@ -145,7 +144,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
 	}
 }
 
-func AcceptClaimHandlerTelego(c *container.AppContainer) telegohandler.Handler {
+func AcceptClaimHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.CallbackQuery == nil {
 			return nil
