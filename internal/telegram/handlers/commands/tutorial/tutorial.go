@@ -1,8 +1,6 @@
 package tutorial
 
 import (
-	"context"
-
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -18,14 +16,14 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		bot := ctx.Bot()
 		chatID := update.Message.From.ID
 
-		topic, err := bot.CreateForumTopic(context.Background(), &telego.CreateForumTopicParams{
+		topic, err := bot.CreateForumTopic(ctx, &telego.CreateForumTopicParams{
 			ChatID:            telego.ChatID{ID: chatID},
 			Name:              "📚 Tutoriais",
 			IconCustomEmojiID: "5334882760735598374",
 		})
 		if err != nil {
 			logger.Error("BOT", "Erro ao criar tópico de tutorial: %v", err)
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: telego.ChatID{ID: chatID},
 				Text:   "Não consegui criar a aba de tutoriais aqui no PV. Verifique se tópicos no privado estão habilitados para este bot.",
 			})
@@ -34,7 +32,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 		threadID := topic.MessageThreadID
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:          telego.ChatID{ID: chatID},
 			MessageThreadID: threadID,
 			Text:            "Bem-vindo ao tutorial! Vou te mandar os vídeos aqui 👇",

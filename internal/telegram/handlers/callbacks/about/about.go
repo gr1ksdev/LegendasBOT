@@ -1,7 +1,6 @@
 package about
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/leirbagxis/FreddyBot/internal/container"
@@ -36,12 +35,12 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		_, err := bot.EditMessageText(context.Background(), params)
+		_, err := bot.EditMessageText(ctx, params)
 		if err != nil {
 			logger.Error("CALLBACK", "Error editing message: %v", err)
 		}
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 

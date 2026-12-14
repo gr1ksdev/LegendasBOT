@@ -1,8 +1,6 @@
 package help
 
 import (
-	"context"
-
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
@@ -16,7 +14,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		bot := ctx.Bot()
-		user, _ := bot.GetMe(context.Background())
+		user, _ := bot.GetMe(ctx)
 
 		text, kb := parser.GetMessageTelego("help", map[string]string{
 			"botUsername": "@" + user.Username,
@@ -32,7 +30,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.SendMessage(context.Background(), params)
+		_, _ = bot.SendMessage(ctx, params)
 
 		return nil
 	}
@@ -45,7 +43,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		bot := ctx.Bot()
-		user, _ := bot.GetMe(context.Background())
+		user, _ := bot.GetMe(ctx)
 
 		text, kb := parser.GetMessageTelego("help", map[string]string{
 			"botUsername": "@" + user.Username,
@@ -62,9 +60,9 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 

@@ -1,7 +1,6 @@
 package suporte
 
 import (
-	"context"
 	"fmt"
 	"html"
 	"strings"
@@ -29,7 +28,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 		if len(message) <= 0 {
 			text, kb := parser.GetMessageTelego("support-usage", map[string]string{})
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:      update.Message.Chat.ChatID(),
 				Text:        text,
 				ReplyMarkup: kb,
@@ -44,7 +43,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		firstName := html.EscapeString(utils.RemoveHTMLTags(update.Message.From.FirstName))
 		safeMessage := html.EscapeString(message)
 
-		user, _ := bot.GetMe(context.Background())
+		user, _ := bot.GetMe(ctx)
 
 		data := map[string]string{
 			"firstName":   firstName,
@@ -54,7 +53,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		adminText, _ := parser.GetMessageTelego("support-msg-admin", data)
-		_, err := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    telego.ChatID{ID: config.OwnerID},
 			Text:      adminText,
 			ParseMode: telego.ModeHTML,
@@ -75,7 +74,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		_, err = bot.SendMessage(context.Background(), params)
+		_, err = bot.SendMessage(ctx, params)
 		if err != nil {
 			logger.Error("BOT", "Erro ao enviar confirmação de ouvidoria pro usuário %d: %v", update.Message.From.ID, err)
 		}

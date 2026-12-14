@@ -1,8 +1,6 @@
 package start
 
 import (
-	"context"
-
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
@@ -32,9 +30,9 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 
@@ -51,13 +49,13 @@ func CheckSubscriptionHandlerTelego(c *container.AppContainer) telegohandler.Han
 		bot := ctx.Bot()
 		const channelID = -1003767126116
 
-		member, err := bot.GetChatMember(context.Background(), &telego.GetChatMemberParams{
+		member, err := bot.GetChatMember(ctx, &telego.GetChatMemberParams{
 			ChatID: telego.ChatID{ID: channelID},
 			UserID: update.CallbackQuery.From.ID,
 		})
 
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao verificar sua inscrição. O bot precisa ser administrador no canal oficial!",
 				ShowAlert:       true,
@@ -74,7 +72,7 @@ func CheckSubscriptionHandlerTelego(c *container.AppContainer) telegohandler.Han
 		}
 
 		if !isMember {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Você ainda não entrou no canal!",
 				ShowAlert:       true,
@@ -98,9 +96,9 @@ func CheckSubscriptionHandlerTelego(c *container.AppContainer) telegohandler.Han
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "✅ Obrigado por entrar!",
 		})

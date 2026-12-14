@@ -1,7 +1,6 @@
 package vote
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -48,10 +47,10 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		// 1. Registrar/Alternar voto no banco de dados
-		added, _, err := c.VoteService.ToggleVote(context.Background(), chatID, messageID, inlineMessageID, update.CallbackQuery.From.ID, votedEmoji)
+		added, _, err := c.VoteService.ToggleVote(ctx, chatID, messageID, inlineMessageID, update.CallbackQuery.From.ID, votedEmoji)
 		if err != nil {
 			logger.Error("VOTE", "Erro ao processar voto no banco: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "Erro ao computar voto.",
 			})
@@ -63,13 +62,13 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		if added {
 			feedback = fmt.Sprintf("Você votou em %s!", votedEmoji)
 		}
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            feedback,
 		})
 
 		// 2. Buscar contagens atualizadas para todos os emojis desta mensagem
-		counts, err := c.VoteService.GetVoteCounts(context.Background(), chatID, messageID, inlineMessageID)
+		counts, err := c.VoteService.GetVoteCounts(ctx, chatID, messageID, inlineMessageID)
 		if err != nil {
 			logger.Error("VOTE", "Erro ao buscar contagens: %v", err)
 			return nil
@@ -82,9 +81,9 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		if ikb == nil && inlineMessageID != "" {
 			var sessionID string
 			key := fmt.Sprintf("pb_inline_map:%s", inlineMessageID)
-			err := c.CacheService.Get(context.Background(), key, &sessionID)
+			err := c.CacheService.Get(ctx, key, &sessionID)
 			if err == nil && sessionID != "" {
-				state, _ := c.CacheService.GetPostBuilderSession(context.Background(), sessionID)
+				state, _ := c.CacheService.GetPostBuilderSession(ctx, sessionID)
 				if state != nil {
 					ikb = &telego.InlineKeyboardMarkup{}
 					// Botões de URL
@@ -160,7 +159,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				editParams.MessageID = messageID
 			}
 
-			_, err := bot.EditMessageReplyMarkup(context.Background(), editParams)
+			_, err := bot.EditMessageReplyMarkup(ctx, editParams)
 			if err != nil {
 				errStr := err.Error()
 				if !strings.Contains(errStr, "message is not modified") {
