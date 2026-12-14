@@ -3,8 +3,8 @@ import { X } from "lucide-react";
 
 /* Janela de novo post, aberta pelo botão "+" azul do footer.
  * Por enquanto é só a casca vazia, pronta para montar depois:
- * no mobile abre em tela cheia; no PC, bottom sheet com 80% da
- * altura do shell. Sem autofocus — abrir não puxa o teclado. */
+ * bottom sheet com 80% da tela no mobile e no PC.
+ * Sem autofocus — abrir não puxa o teclado. */
 
 const CLOSE_ANIMATION_MS = 260;
 const DRAG_CLOSE_THRESHOLD = 90;
@@ -69,9 +69,9 @@ export function PostComposerSheet({ onClose }: Props) {
           entered && !closing ? "opacity-100" : "opacity-0"
         }`}
       />
-      {/* Mobile: tela cheia (100dvh). PC (sm+): 80% da altura do shell. */}
+      {/* 80% da tela no mobile e no PC, com o fundo escurecido visível em cima. */}
       <div
-        className="relative flex h-dvh max-h-full w-full flex-col bg-[var(--surface)] shadow-2xl sm:h-[80%] sm:rounded-t-[2rem]"
+        className="relative flex h-[80dvh] max-h-[80%] w-full flex-col rounded-t-[2rem] bg-[var(--surface)] shadow-2xl"
         style={{
           transform: sheetTransform,
           transition: dragStart.current !== null ? "none" : `transform ${CLOSE_ANIMATION_MS}ms ease-out`,
@@ -79,14 +79,14 @@ export function PostComposerSheet({ onClose }: Props) {
       >
         {/* Alça de arrastar para fechar */}
         <div
-          className="flex shrink-0 cursor-grab touch-none justify-center pb-1 pt-safe active:cursor-grabbing sm:pt-3"
+          className="flex shrink-0 cursor-grab touch-none justify-center pb-1 pt-3 active:cursor-grabbing"
           onPointerDown={onHandlePointerDown}
           onPointerMove={onHandlePointerMove}
           onPointerUp={onHandlePointerUp}
           onPointerCancel={onHandlePointerUp}
           aria-hidden="true"
         >
-          <span className="mt-3 h-1.5 w-12 rounded-full bg-[var(--border)] sm:mt-0" />
+          <span className="h-1.5 w-12 rounded-full bg-[var(--border)]" />
         </div>
 
         <div className="flex shrink-0 items-center justify-end px-5 pb-3">
