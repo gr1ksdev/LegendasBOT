@@ -20,7 +20,9 @@ import (
 	"github.com/mymmrac/telego"
 )
 
-const maxChannelPhotoBytes = 10 << 20
+// Foto de perfil de canal não precisa de 10 MiB (M2): 2 MiB cobre a
+// maior foto que o Telegram entrega e limita L1/Redis por canal.
+const maxChannelPhotoBytes = 2 << 20
 
 type CaptionController struct {
 	container Deps
@@ -250,13 +252,13 @@ func (c *CaptionController) GetChannelPhotoController(ctx *gin.Context) {
 	if c.container.CacheService != nil {
 		if cached, err := c.container.CacheService.GetChannelPhoto(ctx.Request.Context(), channelId); err == nil && cached != nil && len(cached.Data) > 0 {
 			if clientETag := ctx.GetHeader("If-None-Match"); clientETag != "" && clientETag == cached.ETag {
-				ctx.Header("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
+				ctx.Header("Cache-Control", "private, max-age=86400, stale-while-revalidate=604800")
 				ctx.Header("ETag", cached.ETag)
 				ctx.Status(http.StatusNotModified)
 				return
 			}
 
-			ctx.Header("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
+			ctx.Header("Cache-Control", "private, max-age=86400, stale-while-revalidate=604800")
 			ctx.Header("ETag", cached.ETag)
 			ctx.Data(http.StatusOK, cached.ContentType, cached.Data)
 			return
@@ -356,13 +358,13 @@ func (c *CaptionController) GetChannelPhotoController(ctx *gin.Context) {
 	}
 
 	if clientETag := ctx.GetHeader("If-None-Match"); clientETag != "" && clientETag == etag {
-		ctx.Header("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
+		ctx.Header("Cache-Control", "private, max-age=86400, stale-while-revalidate=604800")
 		ctx.Header("ETag", etag)
 		ctx.Status(http.StatusNotModified)
 		return
 	}
 
-	ctx.Header("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
+	ctx.Header("Cache-Control", "private, max-age=86400, stale-while-revalidate=604800")
 	ctx.Header("ETag", etag)
 	ctx.Data(http.StatusOK, contentType, data)
 }

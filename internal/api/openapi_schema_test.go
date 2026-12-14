@@ -38,6 +38,11 @@ import (
 // Telegram (login, audit/checkbot, media-proxy, photo/emoji binários).
 func TestOpenAPISchemaResponses(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	// O ator do teste (42) é o owner: config/toggles/logs são
+	// owner-only desde a auditoria S1.
+	oldOwner := config.OwnerID
+	config.OwnerID = 42
+	t.Cleanup(func() { config.OwnerID = oldOwner })
 	spec := loadSpec(t)
 	router, cleanup := schemaTestRouter(t)
 	defer cleanup()

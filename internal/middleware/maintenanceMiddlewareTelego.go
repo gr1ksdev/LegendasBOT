@@ -16,7 +16,7 @@ func CheckMaintenanceMiddlewareTelego(c Deps) telegohandler.Handler {
 		// 1. Get maintenance status first
 		maintenance, err := c.ServerService.GetMaintenance(ctx)
 		if err != nil {
-			logger.Error("MID", "Erro ao buscar status de manutenção: %v", err)
+			logger.ErrorCtx(ctx.Context(), "MID", "Erro ao buscar status de manutenção: %v", err)
 			return ctx.Next(upt)
 		}
 

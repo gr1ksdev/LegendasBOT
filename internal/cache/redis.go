@@ -48,6 +48,7 @@ func GetRedisClient() *redis.Client {
 	opt.WriteTimeout = 3 * time.Second
 
 	client := redis.NewClient(opt)
+	client.AddHook(metricsHook{})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -62,6 +63,15 @@ func GetRedisClient() *redis.Client {
 	redisClient = client
 	redisLastFailure = time.Time{}
 	logger.Bot("✅ Redis conectado com sucesso")
+	return redisClient
+}
+
+// PeekRedisClient devolve o cliente já conectado, sem tentar conectar.
+// Para o scrape de /metrics: observar não pode disparar dial nem
+// envenenar o cache negativo de conexão.
+func PeekRedisClient() *redis.Client {
+	redisMu.Lock()
+	defer redisMu.Unlock()
 	return redisClient
 }
 

@@ -18,13 +18,13 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 	bot := ctx.Bot()
 	userID := update.Message.From.ID
 
-	logger.Bot("PostBuilder: Processando mensagem recebida de UserID=%d | TextLen=%d | CaptionLen=%d | Photo=%v | Video=%v | ForwardOrigin=%v",
+	logger.BotCtx(ctx.Context(), "PostBuilder: Processando mensagem recebida de UserID=%d | TextLen=%d | CaptionLen=%d | Photo=%v | Video=%v | ForwardOrigin=%v",
 		userID, len(update.Message.Text), len(update.Message.Caption), update.Message.Photo != nil, update.Message.Video != nil, update.Message.ForwardOrigin != nil)
 
 	// Check Blacklist
 	user, err := c.UserService.GetUserByID(ctx, userID)
 	if err == nil && user != nil && user.IsBlacklisted {
-		logger.Bot("PostBuilder: Usuario %d esta na blacklist. Ignorando.", userID)
+		logger.BotCtx(ctx.Context(), "PostBuilder: Usuario %d esta na blacklist. Ignorando.", userID)
 		return nil
 	}
 
@@ -61,13 +61,13 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 	// Primeiro verifica se o usuário está em uma etapa de entrada ativa (ex: digitando título, agendamento)
 	scheduleState, _ := c.CacheService.GetScheduleState(ctx, userID)
 	if scheduleState != nil && scheduleState.SessionID != "" {
-		logger.Bot("PostBuilder: Usuario %d em fluxo de agendamento ativo", userID)
+		logger.BotCtx(ctx.Context(), "PostBuilder: Usuario %d em fluxo de agendamento ativo", userID)
 		handleScheduleTextInput(ctx, update.Message.Chat.ID, userID, update.Message.Text, scheduleState, c)
 		return nil
 	}
 	activeState, _ := c.CacheService.GetPostBuilderState(ctx, userID)
 	if activeState != nil && activeState.Step != "" {
-		logger.Bot("PostBuilder: Usuario %d em etapa de entrada ativa '%s'", userID, activeState.Step)
+		logger.BotCtx(ctx.Context(), "PostBuilder: Usuario %d em etapa de entrada ativa '%s'", userID, activeState.Step)
 		return handleTextInputTelego(ctx, update, c, activeState)
 	}
 
@@ -85,13 +85,13 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 						UserID: botInfo.ID,
 					})
 					if err == nil && isBotAdminTelego(botMember) {
-						logger.Bot("PostBuilder: Mensagem encaminhada do canal %d. Bot e admin porem canal NAO esta configurado no banco. Disparando prompt de vinculacao.", channelID)
+						logger.BotCtx(ctx.Context(), "PostBuilder: Mensagem encaminhada do canal %d. Bot e admin porem canal NAO esta configurado no banco. Disparando prompt de vinculacao.", channelID)
 						return addchannel.SendAddChannelPromptTelego(ctx, bot, userID, channelID, origin.Chat.Title, update.Message.From.FirstName)
 					}
 				}
-				logger.Bot("PostBuilder: Mensagem encaminhada do canal %d. Bot NAO e admin no canal.", channelID)
+				logger.BotCtx(ctx.Context(), "PostBuilder: Mensagem encaminhada do canal %d. Bot NAO e admin no canal.", channelID)
 			} else {
-				logger.Bot("PostBuilder: Mensagem encaminhada do canal %d que JA ESTA configurado no banco.", channelID)
+				logger.BotCtx(ctx.Context(), "PostBuilder: Mensagem encaminhada do canal %d que JA ESTA configurado no banco.", channelID)
 			}
 		}
 	}
@@ -99,7 +99,7 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 	// Post Builder é acionado exclusivamente para mídias (fotos, vídeos, animações, áudios, documentos ou stickers).
 	// Mensagens de texto simples ou textos encaminhados/citando canais não devem acionar o Post Builder.
 	if mediaID == "" {
-		logger.Bot("PostBuilder: Mensagem de texto sem mídia recebida para o usuario %d. Ignorando para o PostBuilder.", userID)
+		logger.BotCtx(ctx.Context(), "PostBuilder: Mensagem de texto sem mídia recebida para o usuario %d. Ignorando para o PostBuilder.", userID)
 		return nil
 	}
 
@@ -147,7 +147,7 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 	c.CacheService.SetPostBuilderState(ctx, userID, state)
 	recordPostBuilderEvent(ctx, c, "postbuilder_started", services.ChannelEventStatusInfo, userID, 0, "", map[string]any{"media_type": mediaType, "chat_id": update.Message.Chat.ID, "has_caption": captionText != ""}, nil)
 
-	logger.Bot("PostBuilder: Rascunho inicial criado com sucesso para UserID=%d | MediaType=%s | MediaID=%s | BodyLen=%d | Buttons=%d",
+	logger.BotCtx(ctx.Context(), "PostBuilder: Rascunho inicial criado com sucesso para UserID=%d | MediaType=%s | MediaID=%s | BodyLen=%d | Buttons=%d",
 		userID, mediaType, mediaID, len(captionText), len(initialButtons))
 
 	msgText := "✨ Conteúdo detectado! Deseja usar o <b>Post Builder</b> para criar uma postagem personalizada?"

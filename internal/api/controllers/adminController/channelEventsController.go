@@ -50,12 +50,19 @@ func (c *ChannelEventsController) List(ctx *gin.Context) {
 }
 
 func (c *ChannelEventsController) DeleteAll(ctx *gin.Context) {
+	// Apagar todos os logs é tier owner-only (auditoria S1) — e a
+	// própria exclusão fica registrada depois dela.
+	if !requireOwner(ctx, c.container, "delete_logs") {
+		return
+	}
 	deleted, err := c.container.ChannelEventService.DeleteAll(ctx)
 	if err != nil {
 		ctx.Error(err)
 		return
 	}
 
+	c.container.ChannelEventService.RecordAdminAudit(ctx.Request.Context(), actorID(ctx),
+		"delete_logs", "logs", map[string]any{"deleted": deleted})
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.LogsDeletedDTO{
 		Deleted: deleted,
 		Message: "Todos os logs foram excluídos com sucesso",

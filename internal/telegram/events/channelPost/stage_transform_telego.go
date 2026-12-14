@@ -46,7 +46,7 @@ func StageTransformTelego(c Deps) StageTelego {
 		if pCtx.Channel.DynamicLinks {
 			dynButtons, cleanBase := ExtractDynamicLinks(formattedBase)
 			if len(dynButtons) > 0 {
-				logger.Bot("🔗 Extraídos %d botões dinâmicos do conteúdo original", len(dynButtons))
+				logger.BotCtx(pCtx.Ctx, "🔗 Extraídos %d botões dinâmicos do conteúdo original", len(dynButtons))
 				recordChannelPostEvent(c, pCtx, "dynamic_links_extracted", services.ChannelEventStatusInfo, map[string]any{"count": len(dynButtons)}, nil)
 				formattedBase = cleanBase
 				extractedDynLinks = true

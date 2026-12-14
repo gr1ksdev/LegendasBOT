@@ -156,7 +156,7 @@ func SetSeparatorHandlerTelego(c Deps) telegohandler.Handler {
 
 			file, err := bot.GetFile(ctx, &telego.GetFileParams{FileID: separator.SeparatorID})
 			if err != nil {
-				logger.Error("BOT", "erro ao obter sticker: %v", err)
+				logger.ErrorCtx(ctx.Context(), "BOT", "erro ao obter sticker: %v", err)
 			}
 
 			if file != nil {
@@ -262,7 +262,7 @@ func DeleteSeparatorHandlerTelego(c Deps) telegohandler.Handler {
 
 		err = c.SeparatorService.DeleteSeparatorByOwnerChannelId(ctx, session)
 		if err != nil {
-			logger.Error("BOT", "Erro ao excluir separator: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao excluir separator: %v", err)
 			return nil
 		}
 

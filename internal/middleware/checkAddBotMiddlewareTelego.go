@@ -11,11 +11,11 @@ import (
 )
 
 var (
-	botUserCache     *telego.User
+	botUserCache     *telego.BotFullInfo
 	botUserCacheOnce sync.Once
 )
 
-func getBotUser(ctx context.Context, b *telego.Bot) *telego.User {
+func getBotUser(ctx context.Context, b *telego.Bot) *telego.BotFullInfo {
 	botUserCacheOnce.Do(func() {
 		info, err := b.GetMe(ctx)
 		if err == nil {
@@ -56,10 +56,10 @@ func handleMyChatMemberTelego(ctx context.Context, b *telego.Bot, chatMember *te
 	oldStatus := chatMember.OldChatMember.MemberStatus()
 	newStatus := chatMember.NewChatMember.MemberStatus()
 
-	logger.Bot("Status change Telego: %s -> %s in chat %d by user %d", oldStatus, newStatus, chatId, chatMember.From.ID)
+	logger.BotCtx(ctx, "Status change Telego: %s -> %s in chat %d by user %d", oldStatus, newStatus, chatId, chatMember.From.ID)
 
 	if newStatus == telego.MemberStatusLeft || newStatus == telego.MemberStatusBanned {
-		logger.Bot("Bot was removed from channel %d. Cleaning up.", chatId)
+		logger.BotCtx(ctx, "Bot was removed from channel %d. Cleaning up.", chatId)
 		channel, err := c.ChannelService.GetChannelByID(ctx, chatId)
 		if err == nil {
 			_ = c.ChannelService.DisconnectChannel(ctx, channel.OwnerID, chatId)
@@ -69,22 +69,22 @@ func handleMyChatMemberTelego(ctx context.Context, b *telego.Bot, chatMember *te
 
 	// Se já era admin ou criador, não dispara o convite novamente (evita spam ao mudar perms)
 	if oldStatus == telego.MemberStatusAdministrator || oldStatus == telego.MemberStatusCreator {
-		logger.Bot("Bot já era admin/creator no canal %d. Ignorando gatilho de adição.", chatId)
+		logger.BotCtx(ctx, "Bot já era admin/creator no canal %d. Ignorando gatilho de adição.", chatId)
 		return false
 	}
 
 	if newStatus != telego.MemberStatusAdministrator && newStatus != telego.MemberStatusCreator {
-		logger.Bot("Novo status no canal %d não é admin/creator (%s).", chatId, newStatus)
+		logger.BotCtx(ctx, "Novo status no canal %d não é admin/creator (%s).", chatId, newStatus)
 		return false
 	}
 
 	if !hasRequiredPermissionsTelego(chatMember.NewChatMember) {
-		logger.Bot("Bot no canal %d não tem todas as permissões necessárias.", chatId)
+		logger.BotCtx(ctx, "Bot no canal %d não tem todas as permissões necessárias.", chatId)
 		sendPermissionErrorMessageTelego(ctx, b, chatMember.From.ID)
 		return false
 	}
 
-	logger.Bot("Bot promovido a admin com sucesso no canal %d. Prosseguindo para convite.", chatId)
+	logger.BotCtx(ctx, "Bot promovido a admin com sucesso no canal %d. Prosseguindo para convite.", chatId)
 	return true
 }
 

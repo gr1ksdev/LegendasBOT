@@ -26,7 +26,7 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	cache.GetRedisClient()
 
 	// Inicializar telego
-	tb, err := telego.NewBot(config.TelegramBotToken)
+	tb, err := telego.NewBot(config.TelegramBotToken, telego.WithAPICaller(newMetricsCaller()))
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("create Telegram bot: %w", err)
 	}
@@ -37,7 +37,7 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("get Telegram bot info: %w", err)
 	}
-	logger.Bot("🤖 Bot iniciado (Telego): %s", botInfo.Username)
+	logger.BotCtx(ctx, "🤖 Bot iniciado (Telego): %s", botInfo.Username)
 
 	// Updates channel
 	updates := make(chan telego.Update, 1000)
@@ -53,7 +53,7 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	LoadHandlersTelegoWithBH(bh, app)
 
 	cleanupFunc := func() {
-		logger.Bot("🧹 Encerrando bot handler do Telegram...")
+		logger.BotCtx(ctx, "🧹 Encerrando bot handler do Telegram...")
 		bh.Stop()
 	}
 
@@ -62,7 +62,7 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 		if config.TelegramWebhookSecret == "" {
 			return nil, nil, nil, nil, fmt.Errorf("TELEGRAM_WEBHOOK_SECRET vazio no modo webhook (gere um manualmente ou verifique a geracao automatica)")
 		}
-		logger.Bot("🔗 Bot configurado para modo webhook: %s", webhookUrl)
+		logger.BotCtx(ctx, "🔗 Bot configurado para modo webhook: %s", webhookUrl)
 
 		if err := tb.SetWebhook(ctx, &telego.SetWebhookParams{
 			URL:            webhookUrl,
@@ -72,19 +72,19 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 			return nil, nil, nil, nil, fmt.Errorf("set webhook: %w", err)
 		}
 
-		logger.Bot("✅ Webhook configurado com sucesso")
+		logger.BotCtx(ctx, "✅ Webhook configurado com sucesso")
 
 		webhookInfo, err := tb.GetWebhookInfo(ctx)
 		if err == nil {
-			logger.Bot("📊 Webhook Info - URL: %s, Pending: %d",
+			logger.BotCtx(ctx, "📊 Webhook Info - URL: %s, Pending: %d",
 				webhookInfo.URL, webhookInfo.PendingUpdateCount)
 		}
 
-		logger.Bot("🚀 Iniciando processamento de updates...")
+		logger.BotCtx(ctx, "🚀 Iniciando processamento de updates...")
 		go bh.Start()
 
 	} else {
-		logger.Bot("🔄 Bot iniciado em modo polling")
+		logger.BotCtx(ctx, "🔄 Bot iniciado em modo polling")
 		if err := tb.DeleteWebhook(ctx, &telego.DeleteWebhookParams{}); err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("delete webhook for polling: %w", err)
 		}
@@ -102,15 +102,15 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 			for {
 				select {
 				case <-ctx.Done():
-					logger.Bot("⚠️ LongPolling cancelado via contexto!")
+					logger.BotCtx(ctx, "⚠️ LongPolling cancelado via contexto!")
 					return
 				case u, ok := <-pollingUpdates:
 					if !ok {
-						logger.Bot("⚠️ LongPolling channel fechou!")
+						logger.BotCtx(ctx, "⚠️ LongPolling channel fechou!")
 						return
 					}
 					if u.ChannelPost != nil {
-						logger.Bot("📥 LongPolling recebeu ChannelPost #%d do canal %d",
+						logger.BotCtx(ctx, "📥 LongPolling recebeu ChannelPost #%d do canal %d",
 							u.ChannelPost.MessageID, u.ChannelPost.Chat.ID)
 					}
 					select {
@@ -134,6 +134,8 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func() *redis.Client) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if secret == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get(telego.WebhookSecretTokenHeader)), []byte(secret)) != 1 {
+			metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "rejected_secret"})
+			metrics.RecordAuthFailure("webhook", "bad_secret")
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -145,13 +147,19 @@ func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func
 		if err := decoder.Decode(&update); err != nil {
 			logger.Error("BOT", "❌ Erro ao ler body: %v", err)
 			status := http.StatusBadRequest
+			reason := "bad_body"
 			if _, ok := err.(*http.MaxBytesError); ok {
 				status = http.StatusRequestEntityTooLarge
+				reason = "too_large"
 			}
+			metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "rejected_" + reason})
+			metrics.RecordAuthFailure("webhook", reason)
 			http.Error(w, "Bad Request", status)
 			return
 		}
 		if err := decoder.Decode(&struct{}{}); err != io.EOF {
+			metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "rejected_bad_body"})
+			metrics.RecordAuthFailure("webhook", "bad_body")
 			logger.Error("BOT", "❌ Erro ao deserealizar update: %v", err)
 			http.Error(w, "Bad Request", http.StatusBadRequest)
 			return
@@ -168,6 +176,7 @@ func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func
 				ok, err := client.SetNX(r.Context(), key, "1", 24*time.Hour).Result()
 				switch {
 				case err != nil:
+					metrics.Inc("webhook_dedup_errors_total", "Erros do dedup de webhook (fail-open).", nil)
 					logger.Warn("BOT", "Dedup de webhook indisponível (fail-open): %v", err)
 				case !ok:
 					// Retry do Telegram de update já aceito: confirma sem reprocessar.
@@ -190,6 +199,7 @@ func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func
 				_ = dedupClient.Del(context.WithoutCancel(r.Context()), dedupKey).Err()
 			}
 			metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "rejected_full"})
+			metrics.RecordAuthFailure("webhook", "queue_full")
 			logger.WarnCtx(updCtx, "BOT", "Webhook recusado: fila de updates cheia")
 			http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 			return

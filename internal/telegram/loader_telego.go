@@ -3,10 +3,12 @@ package telegram
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/internal/middleware"
 	"github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
 	callbackAbout "github.com/leirbagxis/FreddyBot/internal/telegram/handlers/callbacks/about"
@@ -71,7 +73,9 @@ func handlerRegistrations(c *container.AppContainer, session registry.SessionPre
 
 func LoadHandlersTelegoWithBH(bh *telegohandler.BotHandler, c *container.AppContainer) {
 	deps := loaderDeps{UserService: c.UserService, CacheService: c.CacheService}
-	// Middlewares (correlação primeiro: update_id no ctx pros demais)
+	// Middlewares: recover primeiro de todos (B7 — panic em handler
+	// não derruba o processo), depois correlação (update_id no ctx).
+	bh.Use(middleware.RecoverMiddlewareTelego())
 	bh.Use(middleware.CorrelationMiddlewareTelego())
 	bh.Use(middleware.SaveUserMiddlewareTelego(middleware.NewDeps(c)))
 	bh.Use(middleware.CheckBlacklistMiddlewareTelego(middleware.NewDeps(c)))
@@ -114,16 +118,26 @@ func LoadHandlersTelegoWithBH(bh *telegohandler.BotHandler, c *container.AppCont
 	}
 
 	for _, r := range regs {
+		// Wrapper só de métrica (nome estável do registro declarativo):
+		// ordem, predicates e escopo intactos.
+		r := r
 		switch r.Kind {
 		case registry.KindInlineQuery:
-			bh.HandleInlineQuery(r.Inline, r.Predicates...)
+			bh.HandleInlineQuery(func(ctx *telegohandler.Context, query telego.InlineQuery) error {
+				return recordHandler(r.Name, func() error { return r.Inline(ctx, query) })
+			}, r.Predicates...)
 		case registry.KindChosenInlineResult:
-			bh.HandleChosenInlineResult(r.Chosen, r.Predicates...)
+			bh.HandleChosenInlineResult(func(ctx *telegohandler.Context, result telego.ChosenInlineResult) error {
+				return recordHandler(r.Name, func() error { return r.Chosen(ctx, result) })
+			}, r.Predicates...)
 		default:
+			handler := func(ctx *telegohandler.Context, update telego.Update) error {
+				return recordHandler(r.Name, func() error { return r.Handler(ctx, update) })
+			}
 			if r.Scope == registry.ScopeRoot {
-				bh.Handle(r.Handler, r.Predicates...)
+				bh.Handle(handler, r.Predicates...)
 			} else {
-				groupFor(r.Scope).Handle(r.Handler, r.Predicates...)
+				groupFor(r.Scope).Handle(handler, r.Predicates...)
 			}
 		}
 	}
@@ -187,6 +201,12 @@ func matchAdminOrOwnerTelego(c loaderDeps) telegohandler.Predicate {
 		if update.Message == nil || update.Message.From == nil {
 			return false
 		}
+		// Comandos admin só em chat privado (S1): /users, /backup
+		// etc. não publicam resultado em grupo/canal onde foram
+		// digitados.
+		if update.Message.Chat.Type != telego.ChatTypePrivate {
+			return false
+		}
 
 		userID := update.Message.From.ID
 		if userID == config.OwnerID {
@@ -223,14 +243,14 @@ func matchPostBuilderTelego(c loaderDeps) telegohandler.Predicate {
 		// Match se o usuário estiver em uma etapa de entrada ativa do PostBuilder
 		state, _ := c.CacheService.GetPostBuilderState(ctx, userId)
 		if state != nil && state.Step != "" {
-			logger.Bot("Predicate: matchPostBuilderTelego = true (etapa ativa %s) para UserID=%d", state.Step, userId)
+			logger.BotCtx(ctx, "Predicate: matchPostBuilderTelego = true (etapa ativa %s) para UserID=%d", state.Step, userId)
 			return true
 		}
 
 		// Match se o usuário estiver no fluxo de agendamento ativo
 		scheduleState, _ := c.CacheService.GetScheduleState(ctx, userId)
 		if scheduleState != nil && scheduleState.SessionID != "" {
-			logger.Bot("Predicate: matchPostBuilderTelego = true (agendamento ativo) para UserID=%d", userId)
+			logger.BotCtx(ctx, "Predicate: matchPostBuilderTelego = true (agendamento ativo) para UserID=%d", userId)
 			return true
 		}
 
@@ -245,10 +265,28 @@ func matchPostBuilderTelego(c loaderDeps) telegohandler.Predicate {
 		isForwarded := update.Message.ForwardOrigin != nil
 
 		if hasMedia || isForwarded {
-			logger.Bot("Predicate: matchPostBuilderTelego = true (midia/encaminhamento) para UserID=%d", userId)
+			logger.BotCtx(ctx, "Predicate: matchPostBuilderTelego = true (midia/encaminhamento) para UserID=%d", userId)
 			return true
 		}
 
 		return false
 	}
+}
+
+// recordHandler conta execuções/duração por nome do registro
+// declarativo (comandos e callbacks mais usados, sem ID de usuário).
+func recordHandler(name string, fn func() error) error {
+	start := time.Now()
+	err := fn()
+	result := "ok"
+	if err != nil {
+		result = "error"
+	}
+	metrics.Inc("telegram_handler_executions_total",
+		"Execucoes de handlers do Telegram por nome do registro e resultado.",
+		metrics.Labels{"handler": name, "result": result})
+	metrics.ObserveJob("telegram_handler_duration_seconds",
+		"Duracao dos handlers do Telegram por nome do registro.",
+		time.Since(start).Seconds(), metrics.Labels{"handler": name})
+	return err
 }

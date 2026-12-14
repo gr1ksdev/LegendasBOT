@@ -73,23 +73,28 @@ func (p *PipelineTelego) Execute(ctx *ProcessingContextTelego) error {
 }
 
 // ExecuteFrom runs the pipeline starting from a specific stage index.
-func (p *PipelineTelego) ExecuteFrom(ctx *ProcessingContextTelego, startIndex int) error {
+// O retorno é nomeado de propósito (auditoria B2): panic em stage
+// preenche err no recover — antes retornava nil e o consumidor da
+// fila confirmava (ack) um job que quebrou no meio, sem retry.
+func (p *PipelineTelego) ExecuteFrom(ctx *ProcessingContextTelego, startIndex int) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			logger.Error("PIPELINE", "[%s] Recovered from panic: %v", p.Name, r)
-			ctx.Error = fmt.Errorf("pipeline panic: %v", r)
+			logger.ErrorCtx(ctx.Ctx, "PIPELINE", "[%s] Recovered from panic: %v", p.Name, r)
+			err = fmt.Errorf("pipeline panic: %v", r)
+			ctx.Error = err
 		}
 	}()
 
 	for i := startIndex; i < len(p.stages); i++ {
 		if ctx.StopPipeline {
-			logger.Bot("⏹️ Pipeline [%s] stopped at stage %d", p.Name, i+1)
+			logger.BotCtx(ctx.Ctx, "⏹️ Pipeline [%s] stopped at stage %d", p.Name, i+1)
 			break
 		}
 
-		if err := p.stages[i](ctx); err != nil {
+		if stageErr := p.stages[i](ctx); stageErr != nil {
+			err := stageErr
 			ctx.Error = err
-			logger.Error("PIPELINE", "[%s] Error at stage %d: %v", p.Name, i+1, err)
+			logger.ErrorCtx(ctx.Ctx, "PIPELINE", "[%s] Error at stage %d: %v", p.Name, i+1, err)
 			return err
 		}
 	}

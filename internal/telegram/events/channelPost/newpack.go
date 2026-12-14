@@ -31,9 +31,14 @@ type newPackState struct {
 
 const newPackStateTTL = time.Hour
 
+type newPackLocalEntry struct {
+	state     newPackState
+	expiresAt time.Time
+}
+
 type newPackStore struct {
 	clientFn func() *redis.Client
-	local    sync.Map // map[int64]newPackState
+	local    sync.Map // map[int64]newPackLocalEntry (expira como o Redis)
 }
 
 var globalNewPackStore = &newPackStore{clientFn: cache.GetRedisClient}
@@ -43,11 +48,12 @@ func newPackKey(channelID int64) string {
 }
 
 func (s *newPackStore) store(ctx context.Context, channelID int64, state newPackState) {
-	s.local.Store(channelID, state)
+	s.local.Store(channelID, newPackLocalEntry{state: state, expiresAt: time.Now().Add(newPackStateTTL)})
+	s.pruneLocal()
 	if client := s.clientFn(); client != nil {
 		if raw, err := json.Marshal(state); err == nil {
 			if err := client.Set(ctx, newPackKey(channelID), raw, newPackStateTTL).Err(); err != nil {
-				logger.Warn("BOT", "NewPack: erro ao gravar estado no Redis (canal %d): %v", channelID, err)
+				logger.WarnCtx(ctx, "BOT", "NewPack: erro ao gravar estado no Redis (canal %d): %v", channelID, err)
 			}
 		}
 	}
@@ -59,7 +65,7 @@ func (s *newPackStore) load(ctx context.Context, channelID int64) (newPackState,
 		if err == nil {
 			var state newPackState
 			if json.Unmarshal([]byte(raw), &state) == nil {
-				s.local.Store(channelID, state)
+				s.local.Store(channelID, newPackLocalEntry{state: state, expiresAt: time.Now().Add(newPackStateTTL)})
 				return state, true
 			}
 		}
@@ -76,7 +82,24 @@ func (s *newPackStore) load(ctx context.Context, channelID int64) (newPackState,
 	if !ok {
 		return newPackState{}, false
 	}
-	return v.(newPackState), true
+	entry := v.(newPackLocalEntry)
+	if time.Now().After(entry.expiresAt) {
+		s.local.Delete(channelID)
+		return newPackState{}, false
+	}
+	return entry.state, true
+}
+
+// pruneLocal apaga estados locais expirados (o mapa não guarda canal
+// histórico para sempre quando o Redis está fora).
+func (s *newPackStore) pruneLocal() {
+	now := time.Now()
+	s.local.Range(func(key, value any) bool {
+		if entry, ok := value.(newPackLocalEntry); ok && now.After(entry.expiresAt) {
+			s.local.Delete(key)
+		}
+		return true
+	})
 }
 
 func (s *newPackStore) delete(ctx context.Context, channelID int64) {
@@ -103,7 +126,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 			Text:      "Envie-me um sticker do seu pack...",
 		})
 		if err != nil {
-			logger.Error("BOT", "falha ao solicitar sticker newpack: %v", err)
+			logger.ErrorCtx(ctx, "BOT", "falha ao solicitar sticker newpack: %v", err)
 			globalNewPackStore.delete(ctx, channelID)
 			return true, err
 		}
@@ -158,15 +181,15 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 		messagePosition := newPackMessagePosition(channel.NewPackMessagePosition)
 		replyToSticker := newPackReplyToSticker(channel.NewPackReplyToSticker) && messagePosition == "below"
 
-		logger.Bot("🧩 NewPack canal=%d set=%s title=%q stickers=%d msgButton=%v stickerButton=%v position=%s replySticker=%v", channelID, setName, title, stickerCount, messageButtons, stickerButtons, messagePosition, replyToSticker)
-		logger.Bot("🧩 NewPack template bruto: %q", tpl)
-		logger.Bot("🧩 NewPack caption renderizada: %q", caption)
-		logger.Bot("🧩 NewPack HTML final: %q", captionHTML)
+		logger.BotCtx(ctx, "🧩 NewPack canal=%d set=%s title=%q stickers=%d msgButton=%v stickerButton=%v position=%s replySticker=%v", channelID, setName, title, stickerCount, messageButtons, stickerButtons, messagePosition, replyToSticker)
+		logger.BotCtx(ctx, "🧩 NewPack template bruto: %q", tpl)
+		logger.BotCtx(ctx, "🧩 NewPack caption renderizada: %q", caption)
+		logger.BotCtx(ctx, "🧩 NewPack HTML final: %q", captionHTML)
 
 		pm := GetPermissionManager()
 		perms := pm.CheckPermissions(&channel, MessageTypeText)
 		disableLP := !perms.CanUseLinkPreview
-		logger.Bot("🧩 NewPack link preview habilitado=%v", !disableLP)
+		logger.BotCtx(ctx, "🧩 NewPack link preview habilitado=%v", !disableLP)
 
 		kb := telego.InlineKeyboardMarkup{
 			InlineKeyboard: [][]telego.InlineKeyboardButton{
@@ -193,13 +216,13 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 			}
 
 			if _, err = b.SendMessage(ctx, &sendParams); err != nil {
-				logger.Error("BOT", "falha ao enviar mensagem newpack abaixo: %v | html=%q", err, captionHTML)
+				logger.ErrorCtx(ctx, "BOT", "falha ao enviar mensagem newpack abaixo: %v | html=%q", err, captionHTML)
 				globalNewPackStore.delete(ctx, channelID)
 				return true, err
 			}
 
 			if err := b.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: channelID}, MessageID: state.MessageID}); err != nil {
-				logger.Error("BOT", "falha ao apagar mensagem de espera newpack: %v", err)
+				logger.ErrorCtx(ctx, "BOT", "falha ao apagar mensagem de espera newpack: %v", err)
 			}
 		} else {
 			editParams := telego.EditMessageTextParams{
@@ -216,7 +239,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 			}
 
 			if _, err = b.EditMessageText(ctx, &editParams); err != nil {
-				logger.Error("BOT", "falha ao editar mensagem newpack: %v | html=%q", err, captionHTML)
+				logger.ErrorCtx(ctx, "BOT", "falha ao editar mensagem newpack: %v | html=%q", err, captionHTML)
 				globalNewPackStore.delete(ctx, channelID)
 				return true, err
 			}
@@ -230,7 +253,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 			})
 
 			if err != nil {
-				logger.Error("BOT", "falha ao editar reply markup newpack: %v", err)
+				logger.ErrorCtx(ctx, "BOT", "falha ao editar reply markup newpack: %v", err)
 			}
 		}
 

@@ -18,10 +18,40 @@ import (
 // ── Emoji Service ──
 
 type EmojiService struct {
-	repo       *repositories.EmojiRepository
-	bot        *telego.Bot
-	client     *http.Client
-	downloadMu sync.Map // map[string]*sync.Mutex — um mutex por emojiID
+	repo   *repositories.EmojiRepository
+	bot    *telego.Bot
+	client *http.Client
+	// downloadMu: um mutex por emojiID com refcount — a entrada sai
+	// do mapa quando ninguém mais espera, sem crescer com o histórico.
+	downloadMu sync.Map // map[string]*emojiDownloadLock
+}
+
+type emojiDownloadLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+var emojiDownloadMuGuard sync.Mutex
+
+// lockEmojiDownload trava o download do emoji e devolve o unlock que
+// também limpa a entrada do mapa quando o último interessado sai.
+func (s *EmojiService) lockEmojiDownload(emojiID string) func() {
+	emojiDownloadMuGuard.Lock()
+	value, _ := s.downloadMu.LoadOrStore(emojiID, &emojiDownloadLock{})
+	lock := value.(*emojiDownloadLock)
+	lock.refs++
+	emojiDownloadMuGuard.Unlock()
+
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		emojiDownloadMuGuard.Lock()
+		lock.refs--
+		if lock.refs == 0 {
+			s.downloadMu.Delete(emojiID)
+		}
+		emojiDownloadMuGuard.Unlock()
+	}
 }
 
 func NewEmojiService(repo *repositories.EmojiRepository, bot *telego.Bot) *EmojiService {
@@ -35,6 +65,13 @@ func NewEmojiService(repo *repositories.EmojiRepository, bot *telego.Bot) *Emoji
 }
 
 const maxEmojiSize = 5 * 1024 * 1024 // 5MB limit per emoji
+
+// Tetos de abuso (auditoria Pacote 2): GET /api/emoji/:id autoconcedia
+// acesso e disparava download de até 5 MB por ID arbitrário, sem teto.
+const (
+	maxEmojiAccessPerUser = 500
+	maxEmojiIDsPerText    = 50
+)
 
 // Regex para extrair emoji-ids de texto HTML
 var tgEmojiRe = regexp.MustCompile(`<tg-emoji\s+emoji-id="(\d+)"`)
@@ -65,9 +102,23 @@ func (s *EmojiService) TextContainsEmoji(text string) bool {
 // FetchForUser é o método principal para o endpoint público.
 // Concede acesso ao usuário, baixa via Bot API se não existir, e retorna o emoji.
 func (s *EmojiService) FetchForUser(ctx context.Context, userID int64, emojiID string) (*models.CustomEmoji, error) {
-	// 1. Concede acesso (idempotente — OnConflict DoNothing)
-	if err := s.repo.GrantAccess(ctx, userID, emojiID); err != nil {
-		return nil, fmt.Errorf("grant access: %w", err)
+	// 1. Teto por usuário: acesso novo acima do teto é recusado
+	// antes de conceder/baixar qualquer coisa.
+	hasAccess, err := s.repo.HasAccess(ctx, userID, emojiID)
+	if err != nil {
+		return nil, fmt.Errorf("has access: %w", err)
+	}
+	if !hasAccess {
+		count, err := s.repo.CountUserEmojiAccess(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("count access: %w", err)
+		}
+		if count >= maxEmojiAccessPerUser {
+			return nil, fmt.Errorf("limite de emojis por usuário atingido (%d)", maxEmojiAccessPerUser)
+		}
+		if err := s.repo.GrantAccess(ctx, userID, emojiID); err != nil {
+			return nil, fmt.Errorf("grant access: %w", err)
+		}
 	}
 
 	// 2. Busca no banco
@@ -76,17 +127,17 @@ func (s *EmojiService) FetchForUser(ctx context.Context, userID int64, emojiID s
 		return nil, fmt.Errorf("get emoji: %w", err)
 	}
 	if emoji != nil {
+		s.repo.TouchEmoji(ctx, emojiID, time.Now().UTC())
 		return emoji, nil
 	}
 
 	// 3. Não existe — baixar via Bot API com mutex por emojiID
-	mu, _ := s.downloadMu.LoadOrStore(emojiID, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	unlock := s.lockEmojiDownload(emojiID)
+	defer unlock()
 
-	// Double-check dentro do lock
 	existing, _ := s.repo.GetEmoji(ctx, emojiID)
 	if existing != nil {
+		s.repo.TouchEmoji(ctx, emojiID, time.Now().UTC())
 		return existing, nil
 	}
 
@@ -105,16 +156,19 @@ func (s *EmojiService) EnsureEmojisForText(ctx context.Context, userID int64, te
 	if len(ids) == 0 {
 		return nil
 	}
+	if len(ids) > maxEmojiIDsPerText {
+		ids = ids[:maxEmojiIDsPerText]
+	}
 
 	for _, id := range ids {
 		if err := s.repo.GrantAccess(ctx, userID, id); err != nil {
-			logger.Warn("EMOJI", "GrantAccess error (user=%d, emoji=%s): %v", userID, id, err)
+			logger.WarnCtx(ctx, "EMOJI", "GrantAccess error (user=%d, emoji=%s): %v", userID, id, err)
 			continue
 		}
 
 		existing, err := s.repo.GetEmoji(ctx, id)
 		if err != nil {
-			logger.Warn("EMOJI", "GetEmoji error (emoji=%s): %v", id, err)
+			logger.WarnCtx(ctx, "EMOJI", "GetEmoji error (emoji=%s): %v", id, err)
 			continue
 		}
 		if existing != nil {
@@ -126,9 +180,9 @@ func (s *EmojiService) EnsureEmojisForText(ctx context.Context, userID int64, te
 			bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			if _, err := s.downloadAndSave(bgCtx, eid); err != nil {
-				logger.Warn("EMOJI", "Background download failed (emoji=%s): %v", eid, err)
+				logger.WarnCtx(ctx, "EMOJI", "Background download failed (emoji=%s): %v", eid, err)
 			} else {
-				logger.Info("EMOJI", "Downloaded emoji %s via Bot API", eid)
+				logger.InfoCtx(ctx, "EMOJI", "Downloaded emoji %s via Bot API", eid)
 			}
 		}(id)
 	}
@@ -173,7 +227,7 @@ func (s *EmojiService) downloadAndSave(ctx context.Context, emojiID string) (*mo
 	default:
 		ext = ".webp"
 	}
-	logger.Info("EMOJI", "Emoji %s: type=%s animated=%v video=%v ext=%s",
+	logger.InfoCtx(ctx, "EMOJI", "Emoji %s: type=%s animated=%v video=%v ext=%s",
 		emojiID, sticker.Type, sticker.IsAnimated, sticker.IsVideo, ext)
 
 	// 3. Obtém o file_path via getFile
@@ -195,10 +249,12 @@ func (s *EmojiService) downloadAndSave(ctx context.Context, emojiID string) (*mo
 	}
 
 	// 5. Salvar no banco
+	now := time.Now().UTC()
 	emoji := &models.CustomEmoji{
-		EmojiID:  emojiID,
-		FileData: data,
-		FileType: ext,
+		EmojiID:        emojiID,
+		FileData:       data,
+		FileType:       ext,
+		LastAccessedAt: &now,
 	}
 
 	if err := s.repo.UpsertEmoji(ctx, emoji); err != nil {
@@ -212,7 +268,7 @@ func (s *EmojiService) downloadAndSave(ctx context.Context, emojiID string) (*mo
 func (s *EmojiService) downloadFile(ctx context.Context, filePath string) ([]byte, error) {
 	// Usamos a URL pública: https://api.telegram.org/file/bot<token>/<file_path>
 	// Logar apenas o filePath, nunca a URL completa (que contém o token)
-	logger.Info("EMOJI", "Baixando arquivo: %s", filePath)
+	logger.InfoCtx(ctx, "EMOJI", "Baixando arquivo: %s", filePath)
 
 	url := fmt.Sprintf("https://api.telegram.org/file/bot%s/%s", s.bot.Token(), filePath)
 

@@ -53,9 +53,11 @@ var mediaGroupPollInterval = 250 * time.Millisecond
 var mediaGroupRedisClientFn = cache.GetRedisClient
 
 var (
-	// Append atômico: não entra mensagem em grupo já processado.
+	// Append atômico: não entra mensagem em grupo já processado nem
+	// com flush reivindicado (straggler após o debounce é descartado,
+	// como antes; o que mudou é o flush não perder o álbum inteiro).
 	mediaGroupAppendScript = redis.NewScript(`
-if redis.call("EXISTS", KEYS[3]) == 1 then
+if redis.call("EXISTS", KEYS[3]) == 1 or redis.call("EXISTS", KEYS[4]) == 1 then
   return 0
 end
 redis.call("RPUSH", KEYS[1], ARGV[1])
@@ -63,23 +65,53 @@ redis.call("SET", KEYS[2], ARGV[2], "PX", ARGV[3])
 redis.call("PEXPIRE", KEYS[1], ARGV[3])
 return redis.call("LLEN", KEYS[1])`)
 
-	// Flush atômico: marca processado e retira mensagens+contexto de
-	// uma vez; quem perde a corrida recebe false.
+	// Take atômico: reivindica o flush com token e retira
+	// mensagens+contexto SEM marcar processado. Só o finalize (após
+	// o enqueue confirmar) marca; se o enqueue falhar, o claim é
+	// liberado e as mensagens voltam para a lista (restore).
 	mediaGroupTakeScript = redis.NewScript(`
-if redis.call("EXISTS", KEYS[3]) == 1 then
+if redis.call("EXISTS", KEYS[3]) == 1 or redis.call("EXISTS", KEYS[4]) == 1 then
   return false
 end
-redis.call("SET", KEYS[3], "1", "PX", ARGV[1])
+redis.call("SET", KEYS[4], ARGV[1], "PX", ARGV[2])
 local msgs = redis.call("LRANGE", KEYS[1], 0, -1)
 local ctx = redis.call("GET", KEYS[2])
 redis.call("DEL", KEYS[1], KEYS[2])
 return {ctx, msgs}`)
+
+	// Finalize: só o dono do claim marca processado.
+	mediaGroupFinalizeScript = redis.NewScript(`
+if redis.call("GET", KEYS[4]) ~= ARGV[1] then
+  return 0
+end
+redis.call("SET", KEYS[3], "1", "PX", ARGV[2])
+redis.call("DEL", KEYS[1], KEYS[2], KEYS[4])
+return 1`)
+
+	// Restore: enqueue falhou; devolve mensagens+contexto e libera o
+	// claim para a próxima tentativa de flush.
+	mediaGroupRestoreScript = redis.NewScript(`
+if redis.call("GET", KEYS[4]) ~= ARGV[1] then
+  return 0
+end
+for i = 4, #ARGV do
+  redis.call("RPUSH", KEYS[1], ARGV[i])
+end
+if ARGV[3] ~= "" then
+  redis.call("SET", KEYS[2], ARGV[3], "PX", ARGV[2])
+end
+redis.call("PEXPIRE", KEYS[1], ARGV[2])
+redis.call("DEL", KEYS[4])
+return 1`)
 )
 
 func mediaGroupMsgsKey(groupID string) string { return "mediagroup:" + groupID + ":msgs:v1" }
 func mediaGroupCtxKey(groupID string) string  { return "mediagroup:" + groupID + ":ctx:v1" }
 func mediaGroupDoneKey(groupID string) string { return "mediagroup:" + groupID + ":processed:v1" }
 func mediaGroupLockKey(groupID string) string { return "mediagroup:" + groupID + ":flushlock:v1" }
+func mediaGroupClaimKey(groupID string) string {
+	return "mediagroup:" + groupID + ":flushclaim:v1"
+}
 
 // mediaGroupContext é o contexto representativo do álbum guardado no
 // Redis (update da mensagem mais recente, como o timer local usava o
@@ -108,7 +140,7 @@ func appendMediaGroupRedis(ctx context.Context, groupID string, msg MediaMessage
 		return 0, false, err
 	}
 	count, err := mediaGroupAppendScript.Run(ctx, client,
-		[]string{mediaGroupMsgsKey(groupID), mediaGroupCtxKey(groupID), mediaGroupDoneKey(groupID)},
+		[]string{mediaGroupMsgsKey(groupID), mediaGroupCtxKey(groupID), mediaGroupDoneKey(groupID), mediaGroupClaimKey(groupID)},
 		msgRaw, ctxRaw, mediaGroupAccumTTL.Milliseconds()).Int64()
 	if err != nil {
 		return 0, false, err
@@ -206,11 +238,14 @@ func flushMediaGroupOnce(client *redis.Client, groupID string, deadline time.Tim
 func takeAndEnqueueMediaGroup(client *redis.Client, groupID string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	res, err := mediaGroupTakeScript.Run(ctx, client,
-		[]string{mediaGroupMsgsKey(groupID), mediaGroupCtxKey(groupID), mediaGroupDoneKey(groupID)},
-		CleanupTimeout.Milliseconds()).Result()
+	keys := []string{mediaGroupMsgsKey(groupID), mediaGroupCtxKey(groupID), mediaGroupDoneKey(groupID), mediaGroupClaimKey(groupID)}
+	token := newChannelPostJobID()
+	res, err := mediaGroupTakeScript.Run(ctx, client, keys, token, (30 * time.Second).Milliseconds()).Result()
 	if errors.Is(err, redis.Nil) || res == nil {
-		return true // outra instância já fechou
+		// Já processado ou flush reivindicado por outra instância:
+		// não fechou daqui, o loop acompanha até o marcador.
+		done, derr := client.Exists(ctx, mediaGroupDoneKey(groupID)).Result()
+		return derr == nil && done > 0
 	}
 	if err != nil {
 		logger.Warn("BOT", "MediaGroup %s: erro no flush atômico (%v)", groupID, err)
@@ -223,13 +258,20 @@ func takeAndEnqueueMediaGroup(client *redis.Client, groupID string) bool {
 	}
 	ctxRaw, _ := parts[0].(string)
 	rawMsgs, _ := parts[1].([]interface{})
+	finalize := func() {
+		fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer fcancel()
+		_ = mediaGroupFinalizeScript.Run(fctx, client, keys, token, CleanupTimeout.Milliseconds()).Err()
+	}
 	if ctxRaw == "" || len(rawMsgs) == 0 {
 		logger.Error("BOT", "MediaGroup %s: contexto/mensagens ausentes no flush, álbum descartado", groupID)
+		finalize()
 		return true
 	}
 	var groupCtx mediaGroupContext
 	if err := json.Unmarshal([]byte(ctxRaw), &groupCtx); err != nil {
 		logger.Error("BOT", "MediaGroup %s: contexto inválido no flush (%v), álbum descartado", groupID, err)
+		finalize()
 		return true
 	}
 	msgs := make([]MediaMessageTelego, 0, len(rawMsgs))
@@ -243,20 +285,35 @@ func takeAndEnqueueMediaGroup(client *redis.Client, groupID string) bool {
 		msgs = append(msgs, msg)
 	}
 	if len(msgs) == 0 {
+		finalize()
 		return true
 	}
-	// Ordem do álbum é a ordem dos IDs; mensagens podem ter chegado em
-	// instâncias diferentes fora de ordem.
 	sort.Slice(msgs, func(i, j int) bool { return msgs[i].MessageID < msgs[j].MessageID })
 
-	logger.Bot("📸 Media group ready Telego: %s (%d messages)", groupID, len(msgs))
-	messageQueue.enqueueJob(ctx, channelPostJob{
+	logger.BotCtx(logger.WithUpdateID(ctx, int64(groupCtx.Update.UpdateID)), "📸 Media group ready Telego: %s (%d messages)", groupID, len(msgs))
+	enqueued := messageQueue.enqueueJob(ctx, channelPostJob{
 		Update:        groupCtx.Update,
 		MessageType:   groupCtx.MessageType,
 		IsMediaGroup:  true,
 		MediaGroupID:  groupID,
 		GroupMessages: msgs,
 	})
+	if !enqueued {
+		// Fila cheia: NÃO marca processado. Devolve o álbum para a
+		// lista e libera o claim; o loop de flush tenta de novo.
+		logger.Warn("BOT", "MediaGroup %s: fila cheia no flush, álbum devolvido para retry", groupID)
+		args := []interface{}{token, mediaGroupAccumTTL.Milliseconds(), ctxRaw}
+		for _, raw := range rawMsgs {
+			args = append(args, raw)
+		}
+		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer rcancel()
+		if err := mediaGroupRestoreScript.Run(rctx, client, keys, args...).Err(); err != nil {
+			logger.Error("BOT", "MediaGroup %s: erro ao devolver álbum após fila cheia: %v", groupID, err)
+		}
+		return false
+	}
+	finalize()
 	return true
 }
 
@@ -268,7 +325,12 @@ type MediaGroupTelego struct {
 	Timer              *time.Timer
 	MessageEditAllowed bool
 	ChatID             int64
-	mu                 sync.Mutex
+	// update/messageType da mensagem mais recente (contexto do job).
+	update      telego.Update
+	messageType MessageType
+	lastAppend  time.Time
+	flushTries  int
+	mu          sync.Mutex
 }
 
 type MediaGroupManagerTelego struct {
@@ -300,6 +362,19 @@ func (mgm *MediaGroupManagerTelego) cleanupRoutine() {
 			}
 			return true
 		})
+		// Grupos locais abandonados (timer nunca fechou) também saem:
+		// o mapa não guarda álbum histórico para sempre.
+		mgm.groups.Range(func(key, value interface{}) bool {
+			if group, ok := value.(*MediaGroupTelego); ok {
+				group.mu.Lock()
+				stale := now.Sub(group.lastAppend) > CleanupTimeout
+				group.mu.Unlock()
+				if stale {
+					mgm.groups.Delete(key)
+				}
+			}
+			return true
+		})
 	}
 }
 
@@ -308,6 +383,20 @@ func (mgm *MediaGroupManagerTelego) GetMediaGroup(groupID string) (*MediaGroupTe
 		return value.(*MediaGroupTelego), true
 	}
 	return nil, false
+}
+
+// GetOrCreateMediaGroup é atômico (LoadOrStore): mensagens do mesmo
+// álbum chegando em paralelo caem no MESMO grupo, sem uma sobrescrever
+// o acúmulo da outra.
+func (mgm *MediaGroupManagerTelego) GetOrCreateMediaGroup(groupID string, chatID int64) *MediaGroupTelego {
+	fresh := &MediaGroupTelego{
+		Messages:           make([]MediaMessageTelego, 0, 10),
+		MessageEditAllowed: true,
+		ChatID:             chatID,
+		lastAppend:         time.Now(),
+	}
+	value, _ := mgm.groups.LoadOrStore(groupID, fresh)
+	return value.(*MediaGroupTelego)
 }
 
 func (mgm *MediaGroupManagerTelego) SetMediaGroup(groupID string, group *MediaGroupTelego) {

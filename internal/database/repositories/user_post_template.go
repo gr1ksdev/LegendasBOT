@@ -44,3 +44,11 @@ func (r *UserPostTemplateRepository) UpdateName(ctx context.Context, id string, 
 		Where("id = ? AND owner_id = ?", id, ownerID).
 		Update("name", newName).Error
 }
+
+// CountByOwner conta rascunhos/templates de post do usuário.
+func (r *UserPostTemplateRepository) CountByOwner(ctx context.Context, ownerID int64) (int64, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&models.UserPostTemplate{}).
+		Where("owner_id = ?", ownerID).Count(&count).Error
+	return count, err
+}

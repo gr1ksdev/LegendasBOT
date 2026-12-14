@@ -12,39 +12,39 @@ import (
 
 func StageSendTelego(c Deps) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
-		logger.Bot("📤 Iniciando envio final Telego (Tipo: %s, Album: %v)", pCtx.MessageType, pCtx.IsMediaGroup)
+		logger.BotCtx(pCtx.Ctx, "📤 Iniciando envio final Telego (Tipo: %s, Album: %v)", pCtx.MessageType, pCtx.IsMediaGroup)
 
 		err := processWithRetryTelego(pCtx.Ctx, func() error {
-			logger.Bot("📤 StageSendTelego: isMediaGroup=%v, type=%s, hasBot=%v",
+			logger.BotCtx(pCtx.Ctx, "📤 StageSendTelego: isMediaGroup=%v, type=%s, hasBot=%v",
 				pCtx.IsMediaGroup, pCtx.MessageType, pCtx.Bot != nil)
 
 			if pCtx.IsMediaGroup {
-				logger.Bot("📤 StageSendTelego: routing to ProcessMediaGroupDispatchTelego")
+				logger.BotCtx(pCtx.Ctx, "📤 StageSendTelego: routing to ProcessMediaGroupDispatchTelego")
 				return ProcessMediaGroupDispatchTelego(pCtx)
 			}
 
 			switch pCtx.MessageType {
 			case MessageTypeText:
-				logger.Bot("📤 StageSendTelego: routing to ProcessTextDispatchTelego")
+				logger.BotCtx(pCtx.Ctx, "📤 StageSendTelego: routing to ProcessTextDispatchTelego")
 				return ProcessTextDispatchTelego(pCtx)
 			case MessageTypeAudio, MessageTypePhoto, MessageTypeVideo, MessageTypeAnimation, MessageTypeDocument:
-				logger.Bot("📤 StageSendTelego: routing to ProcessMediaDispatchTelego (type=%s)", pCtx.MessageType)
+				logger.BotCtx(pCtx.Ctx, "📤 StageSendTelego: routing to ProcessMediaDispatchTelego (type=%s)", pCtx.MessageType)
 				return ProcessMediaDispatchTelego(pCtx)
 			case MessageTypeSticker:
-				logger.Bot("📤 StageSendTelego: routing to ProcessStickerDispatchTelego")
+				logger.BotCtx(pCtx.Ctx, "📤 StageSendTelego: routing to ProcessStickerDispatchTelego")
 				return ProcessStickerDispatchTelego(pCtx)
 			}
 			return nil
 		})
 
 		if err != nil {
-			logger.Error("BOT", "❌ Falha final no envio Telego: %v", err)
+			logger.ErrorCtx(pCtx.Ctx, "BOT", "❌ Falha final no envio Telego: %v", err)
 			recordChannelPostEvent(c, pCtx, "post_failed", services.ChannelEventStatusError, map[string]any{"album": pCtx.IsMediaGroup}, err)
 			return err
 		}
 
 		recordChannelPostEvent(c, pCtx, "post_processed", services.ChannelEventStatusSuccess, map[string]any{"album": pCtx.IsMediaGroup, "buttons": len(pCtx.FinalButtons), "has_caption": pCtx.FormattedText != ""}, nil)
-		logger.Bot("✅ Postagem Telego concluída com sucesso no canal %d", pCtx.Channel.ID)
+		logger.BotCtx(pCtx.Ctx, "✅ Postagem Telego concluída com sucesso no canal %d", pCtx.Channel.ID)
 		return nil
 	}
 }
@@ -72,7 +72,7 @@ func processWithRetryTelego(ctx context.Context, fn func() error) error {
 		if !ok {
 			wait = time.Duration(attempt+1) * 2 * time.Second
 		}
-		logger.Bot("⏳ Rate limit Telego, aguardando %v...", wait)
+		logger.BotCtx(ctx, "⏳ Rate limit Telego, aguardando %v...", wait)
 		if !waitRetry(ctx, wait) {
 			return ctx.Err()
 		}

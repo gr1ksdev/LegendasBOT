@@ -56,11 +56,21 @@ func (c *UserController) GetUserInfo(ctx *gin.Context) {
 		return
 	}
 
+	// Lookup mínimo para transferência de canal (id/nome/username),
+	// com rate limit estrito na rota contra enumeração. Usuário na
+	// blacklist não aparece para terceiros.
+	actorID := auth.GetUserID(ctx)
+	roleValue, _ := ctx.Get("role")
+	role, _ := roleValue.(auth.Role)
+	visible := func(isBlacklisted bool, targetID int64) bool {
+		return !isBlacklisted || targetID == actorID || role == auth.RoleAdmin || role == auth.RoleOwner
+	}
+
 	userID, _ := strconv.ParseInt(userParams, 10, 64)
 	if userID == 0 {
 		user, err := c.container.UserService.GetUserByUsername(ctx, userParams)
-		if err != nil {
-			ctx.Error(err)
+		if err != nil || user == nil || !visible(user.IsBlacklisted, user.UserId) {
+			ctx.Error(errors.ErrNotFound)
 			return
 		}
 
@@ -70,7 +80,7 @@ func (c *UserController) GetUserInfo(ctx *gin.Context) {
 	}
 
 	user, err := c.container.UserService.GetUserByID(ctx, userID)
-	if err != nil {
+	if err != nil || user == nil || !visible(user.IsBlacklisted, user.UserId) {
 		ctx.Error(errors.ErrNotFound)
 		return
 	}
@@ -100,7 +110,7 @@ func (c *UserController) TransferChannelController(ctx *gin.Context) {
 
 	newOwner, err := c.container.TelegoBot.GetChat(ctx, &telego.GetChatParams{ChatID: telego.ChatID{ID: body.NewOwnerID}})
 	if err != nil {
-		logger.Error("API", "Erro ao obter chat do novo dono: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao obter chat do novo dono: %v", err)
 		ctx.Error(errors.BadRequest("O novo dono precisa iniciar o bot pelo menos uma vez."))
 		return
 	}
@@ -108,7 +118,7 @@ func (c *UserController) TransferChannelController(ctx *gin.Context) {
 	// Verifica se o novo dono é um bot
 	botInfo, err := c.container.TelegoBot.GetMe(ctx)
 	if err != nil || botInfo == nil {
-		logger.Error("API", "Erro ao obter dados do bot via GetMe: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao obter dados do bot via GetMe: %v", err)
 		ctx.Error(errors.New(http.StatusInternalServerError, "Erro ao obter dados do bot"))
 		return
 	}
@@ -121,7 +131,7 @@ func (c *UserController) TransferChannelController(ctx *gin.Context) {
 		ChatID: telego.ChatID{ID: body.ChannelID},
 	})
 	if err != nil {
-		logger.Error("API", "Erro ao buscar administradores do canal: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao buscar administradores do canal: %v", err)
 		ctx.Error(errors.New(http.StatusInternalServerError, "Erro ao consultar administradores do canal."))
 		return
 	}
@@ -197,7 +207,7 @@ func (c *UserController) TransferChannelController(ctx *gin.Context) {
 
 	_, err = c.container.CacheService.DeleteAllUserSessionsBySuffix(ctx, channel.OwnerID)
 	if err != nil {
-		logger.Error("API", "Erro ao excluir all sessions: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao excluir all sessions: %v", err)
 	}
 
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse[any](nil, "Dono migrado com sucesso!"))

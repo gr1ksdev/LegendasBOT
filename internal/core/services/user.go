@@ -87,3 +87,12 @@ func (s *UserService) GetUserByID(ctx context.Context, userID int64) (*models.Us
 	}
 	return user, nil
 }
+
+// RevokeSessions incrementa a token_version do usuário, revogando
+// todos os JWTs já emitidos para ele (logout).
+func (s *UserService) RevokeSessions(ctx context.Context, userID int64) error {
+	if _, err := s.userRepo.BumpTokenVersion(ctx, userID); err != nil {
+		return errors.Internal(err)
+	}
+	return nil
+}

@@ -59,7 +59,7 @@ func AskCaptionHandlerTelego(c Deps) telegohandler.Handler {
 		channelIDStr := parts[1]
 		channelID, err := strconv.ParseInt(channelIDStr, 10, 64)
 		if err != nil {
-			logger.Warn("BOT", "channelID invalido no callback setcaption: %s", channelIDStr)
+			logger.WarnCtx(ctx.Context(), "BOT", "channelID invalido no callback setcaption: %s", channelIDStr)
 			return nil
 		}
 
@@ -76,7 +76,7 @@ func AskCaptionHandlerTelego(c Deps) telegohandler.Handler {
 
 		// Salvar estado awaiting no cache
 		if err := c.CacheService.SetAwaitingCaption(ctx, userID, channel.ID); err != nil {
-			logger.Error("BOT", "Erro ao setar awaiting caption: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao setar awaiting caption: %v", err)
 		}
 		_ = c.CacheService.SetSelectedChannel(ctx, userID, channel.ID)
 
@@ -133,14 +133,14 @@ func SetCaptionHandlerTelego(c Deps) telegohandler.Handler {
 		if update.Message.Text != "" {
 			text = update.Message.Text
 			for _, e := range update.Message.Entities {
-				logger.Bot("🔍 Entity detectada: type=%s offset=%d length=%d customEmojiID=%q textLen=%d",
+				logger.BotCtx(ctx.Context(), "🔍 Entity detectada: type=%s offset=%d length=%d customEmojiID=%q textLen=%d",
 					e.Type, e.Offset, e.Length, e.CustomEmojiID, len(update.Message.Text))
 				entitiesDTO = append(entitiesDTO, entityToDTO(e))
 			}
 		} else if update.Message.Caption != "" {
 			text = update.Message.Caption
 			for _, e := range update.Message.CaptionEntities {
-				logger.Bot("🔍 Entity detectada (caption): type=%s offset=%d length=%d customEmojiID=%q",
+				logger.BotCtx(ctx.Context(), "🔍 Entity detectada (caption): type=%s offset=%d length=%d customEmojiID=%q",
 					e.Type, e.Offset, e.Length, e.CustomEmojiID)
 				entitiesDTO = append(entitiesDTO, entityToDTO(e))
 			}
@@ -162,7 +162,7 @@ func SetCaptionHandlerTelego(c Deps) telegohandler.Handler {
 		if len(entitiesDTO) > 0 {
 			jsonBytes, err := json.Marshal(entitiesDTO)
 			if err != nil {
-				logger.Error("BOT", "Erro ao serializar entities: %v", err)
+				logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao serializar entities: %v", err)
 				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID:    update.Message.Chat.ChatID(),
 					Text:      "❌ Erro ao processar a formatacao da mensagem. Tente novamente.",
@@ -178,7 +178,7 @@ func SetCaptionHandlerTelego(c Deps) telegohandler.Handler {
 
 		// Salvar no banco via CaptionService
 		if err := c.CaptionService.SaveEntitiesCaption(ctx, channelID, text, entitiesJSON); err != nil {
-			logger.Error("BOT", "Erro ao salvar entities caption: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao salvar entities caption: %v", err)
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ Erro ao salvar a legenda. Tente novamente.",
@@ -223,7 +223,7 @@ func SetCaptionHandlerTelego(c Deps) telegohandler.Handler {
 			})
 		}
 
-		logger.Bot("📝 Legenda com entities configurada: user=%d, channel=%d, entities=%d", userID, channelID, len(entitiesDTO))
+		logger.BotCtx(ctx.Context(), "📝 Legenda com entities configurada: user=%d, channel=%d, entities=%d", userID, channelID, len(entitiesDTO))
 		return nil
 	}
 }

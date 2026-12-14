@@ -63,15 +63,47 @@ func (r *UserRepository) GetUserByUsername(ctx context.Context, username string)
 	return &user, err
 }
 
+// UpdateUserAdmin alterna is_admin atomicamente (UPDATE ... NOT) e
+// incrementa token_version: mudar privilégio revoga os JWTs emitidos
+// antes, sem janela de read-modify-write entre toggles concorrentes.
 func (r *UserRepository) UpdateUserAdmin(ctx context.Context, userID int64) (bool, error) {
-	var user models.User
-	if err := r.db.WithContext(ctx).Where("user_id = ?", userID).First(&user).Error; err != nil {
+	return r.toggleUserFlag(ctx, userID, "is_admin")
+}
+
+// BumpTokenVersion revoga todos os JWTs do usuário (logout). Retorna a
+// nova versão; usuário inexistente é ErrRecordNotFound.
+func (r *UserRepository) BumpTokenVersion(ctx context.Context, userID int64) (int64, error) {
+	var version int64
+	err := r.db.WithContext(ctx).Raw(
+		"UPDATE users SET token_version = token_version + 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? RETURNING token_version",
+		userID).Scan(&version).Error
+	if err != nil {
+		return 0, err
+	}
+	if version == 0 {
+		return 0, gorm.ErrRecordNotFound
+	}
+	return version, nil
+}
+
+func (r *UserRepository) toggleUserFlag(ctx context.Context, userID int64, column string) (bool, error) {
+	// column é literal interno ("is_admin"/"is_blacklisted"), nunca entrada.
+	var value bool
+	err := r.db.WithContext(ctx).Raw(
+		"UPDATE users SET "+column+" = NOT "+column+", token_version = token_version + 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? RETURNING "+column,
+		userID).Scan(&value).Error
+	if err != nil {
 		return false, err
 	}
-
-	newValue := !user.IsAdmin
-	err := r.db.WithContext(ctx).Model(&user).Update("is_admin", newValue).Error
-	return newValue, err
+	// Scan de RETURNING vazio não é erro no GORM: confere existência.
+	var count int64
+	if err := r.db.WithContext(ctx).Model(&models.User{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count == 0 {
+		return false, gorm.ErrRecordNotFound
+	}
+	return value, nil
 }
 
 // UpdateFeatures atualiza apenas o campo features de um usuario.
@@ -82,13 +114,8 @@ func (r *UserRepository) UpdateFeatures(ctx context.Context, userID int64, featu
 		Update("features", features).Error
 }
 
+// UpdateUserBlacklist alterna is_blacklisted atomicamente e revoga os
+// JWTs do usuário (token_version+1) nos dois sentidos.
 func (r *UserRepository) UpdateUserBlacklist(ctx context.Context, userID int64) (bool, error) {
-	var user models.User
-	if err := r.db.WithContext(ctx).Where("user_id = ?", userID).First(&user).Error; err != nil {
-		return false, err
-	}
-
-	newValue := !user.IsBlacklisted
-	err := r.db.WithContext(ctx).Model(&user).Update("is_blacklisted", newValue).Error
-	return newValue, err
+	return r.toggleUserFlag(ctx, userID, "is_blacklisted")
 }

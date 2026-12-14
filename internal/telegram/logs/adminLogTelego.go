@@ -3,6 +3,7 @@ package logs
 import (
 	"context"
 	"fmt"
+	"html"
 
 	usermodels "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
@@ -16,10 +17,13 @@ func LogAdminTelego(ctx context.Context, b *telego.Bot, channel *usermodels.Chan
 		ChatID: telego.ChatID{ID: channel.OwnerID},
 	})
 	if err != nil {
-		logger.Error("ADMIN", "Erro ao buscar informacoes do usuario para o log: %v", err)
+		logger.ErrorCtx(ctx, "ADMIN", "Erro ao buscar informacoes do usuario para o log: %v", err)
 	}
 
-	ownerName := user.FirstName
+	ownerName := ""
+	if user != nil {
+		ownerName = user.FirstName
+	}
 	if ownerName == "" {
 		ownerName = "Desconhecido"
 	}
@@ -31,10 +35,10 @@ func LogAdminTelego(ctx context.Context, b *telego.Bot, channel *usermodels.Chan
 			"🔗 <b>Link:</b> %s\n"+
 			"👤 <b>Owner:</b> %s (<code>%d</code>)\n"+
 			"⏰ <b>Criado em:</b> <code>%s</code>",
-		channel.Title,
+		html.EscapeString(channel.Title),
 		channel.ID,
-		channel.InviteURL,
-		ownerName,
+		html.EscapeString(channel.InviteURL),
+		html.EscapeString(ownerName),
 		channel.OwnerID,
 		channel.CreatedAt.In(utils.BrazilTZ()).Format("02/01/2006 15:04:05"),
 	)

@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"gorm.io/gorm"
@@ -102,4 +103,21 @@ func (r *EmojiRepository) GetAccessedEmojiIDs(ctx context.Context, userID int64)
 		return nil, err
 	}
 	return ids, nil
+}
+
+// CountUserEmojiAccess conta quantos emojis o usuário já acessou
+// (teto por usuário no service).
+func (r *EmojiRepository) CountUserEmojiAccess(ctx context.Context, userID int64) (int64, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&models.UserEmojiAccess{}).
+		Where("user_id = ?", userID).Count(&count).Error
+	return count, err
+}
+
+// TouchEmoji marca o último acesso (LRU da eviction). Best-effort:
+// erro aqui não pode derrubar a entrega do emoji.
+func (r *EmojiRepository) TouchEmoji(ctx context.Context, emojiID string, now time.Time) {
+	_ = r.db.WithContext(ctx).Model(&models.CustomEmoji{}).
+		Where("emoji_id = ?", emojiID).
+		Update("last_accessed_at", now).Error
 }

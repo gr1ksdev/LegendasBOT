@@ -67,8 +67,17 @@ export function useAdminActions({
         buttons: noticeButtons
       };
 
-      await sendAdminNotice(initData, payload);
-      toast('Broadcast iniciado. O envio será processado em segundo plano.', 'success');
+      const idempotencyKey = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random()}`;
+      const response = await sendAdminNotice(initData, payload, idempotencyKey);
+      const enqueued = response?.data?.enqueued;
+      toast(
+        typeof enqueued === 'number'
+          ? `Broadcast enfileirado para ${enqueued} destinatário(s).`
+          : 'Broadcast iniciado. O envio será processado em segundo plano.',
+        'success',
+      );
       setNoticeMessage('');
       setNoticeImageUrl('');
       setNoticeMediaType('photo');

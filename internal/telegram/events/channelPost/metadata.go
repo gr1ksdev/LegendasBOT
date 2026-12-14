@@ -93,7 +93,7 @@ func syncChannelButtons(ctx context.Context, channel *dbmodels.Channel, title, n
 		btnURL := utils.NormalizeTelegramURL(btn.ButtonURL)
 
 		if btnURL == oldURL {
-			logger.Bot("🔄 Sincronizando botão '%s': '%s' -> '%s'", btn.NameButton, btn.ButtonURL, newURL)
+			logger.BotCtx(ctx, "🔄 Sincronizando botão '%s': '%s' -> '%s'", btn.NameButton, btn.ButtonURL, newURL)
 			btn.NameButton = utils.RemoveHTMLTags(title)
 			btn.ButtonURL = newURL
 			hasChanges = true
@@ -104,7 +104,7 @@ func syncChannelButtons(ctx context.Context, channel *dbmodels.Channel, title, n
 			cleanNewURL := newURL
 
 			if strings.Contains(btnURL, cleanOldURL) && !strings.Contains(btnURL, cleanNewURL) {
-				logger.Bot("🔄 Sincronizando botão '%s': '%s' -> '%s'", btn.NameButton, btn.ButtonURL, cleanNewURL)
+				logger.BotCtx(ctx, "🔄 Sincronizando botão '%s': '%s' -> '%s'", btn.NameButton, btn.ButtonURL, cleanNewURL)
 				btn.NameButton = utils.RemoveHTMLTags(title)
 				btn.ButtonURL = cleanNewURL
 				hasChanges = true

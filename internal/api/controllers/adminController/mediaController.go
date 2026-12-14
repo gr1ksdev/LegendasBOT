@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -17,19 +17,61 @@ import (
 	"github.com/mymmrac/telego"
 )
 
-type cachedMedia struct {
-	contentType string
-	data        []byte
-	cachedAt    time.Time
-}
+// Cache de mídia do admin com teto em bytes (M1): antes era sync.Map
+// sem limite com itens de até 20 MiB — 100 previews = 1-2 GiB de heap.
+const (
+	mediaMemCacheMaxBytes   = 64 << 20
+	mediaRedisCacheMaxBytes = 8 << 20
+	mediaCacheTTL           = 24 * time.Hour
+)
 
 type MediaController struct {
 	container Deps
-	memCache  sync.Map
+	memCache  *cache.ByteLRU
 }
 
 func NewMediaController(c Deps) *MediaController {
-	return &MediaController{container: c}
+	return &MediaController{
+		container: c,
+		memCache:  cache.NewByteLRU(mediaMemCacheMaxBytes, mediaCacheTTL),
+	}
+}
+
+// safeMediaContentType decide o Content-Type servido: só tipos de
+// mídia conhecidos passam; o resto (HTML, SVG, executável) vira
+// octet-stream com download, para documento pré-visualizado não virar
+// XSS same-origin. O sniff dos bytes manda: declarado imagem mas
+// conteúdo HTML também é rebaixado.
+func safeMediaContentType(declared string, data []byte) (contentType string, attachment bool) {
+	declared = strings.ToLower(strings.TrimSpace(strings.Split(declared, ";")[0]))
+	sniffed := http.DetectContentType(data)
+	if strings.HasPrefix(sniffed, "text/html") || strings.HasPrefix(sniffed, "image/svg") {
+		return "application/octet-stream", true
+	}
+	switch declared {
+	case "image/jpeg", "image/png", "image/gif", "image/webp",
+		"video/mp4", "video/webm", "video/quicktime",
+		"audio/mpeg", "audio/ogg", "audio/mp4", "audio/wav",
+		"application/pdf":
+		return declared, false
+	}
+	// Sem tipo declarado confiável: usa o sniff se for mídia segura.
+	sniffed = strings.Split(sniffed, ";")[0]
+	switch sniffed {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf":
+		return sniffed, false
+	}
+	return "application/octet-stream", true
+}
+
+func serveMedia(ctx *gin.Context, declaredType string, data []byte) {
+	contentType, attachment := safeMediaContentType(declaredType, data)
+	ctx.Header("X-Content-Type-Options", "nosniff")
+	ctx.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	if attachment {
+		ctx.Header("Content-Disposition", "attachment")
+	}
+	ctx.Data(http.StatusOK, contentType, data)
 }
 
 func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
@@ -40,7 +82,8 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	}
 
 	etag := fmt.Sprintf("\"%s\"", fileID)
-	ctx.Header("Cache-Control", "public, max-age=31536000, immutable")
+	// Rota admin autenticada: cache privado, nunca público/imutável.
+	ctx.Header("Cache-Control", "private, max-age=86400")
 	ctx.Header("ETag", etag)
 
 	if match := ctx.GetHeader("If-None-Match"); match == etag {
@@ -48,14 +91,10 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 		return
 	}
 
-	// 1. MemCache check
-	if val, ok := c.memCache.Load(fileID); ok {
-		cached := val.(cachedMedia)
-		if time.Since(cached.cachedAt) < 24*time.Hour {
-			ctx.Data(http.StatusOK, cached.contentType, cached.data)
-			return
-		}
-		c.memCache.Delete(fileID)
+	// 1. MemCache check (LRU com teto em bytes + TTL)
+	if cached, ok := c.memCache.Get(fileID); ok {
+		serveMedia(ctx, cached.ContentType, cached.Data)
+		return
 	}
 
 	// 2. Redis check
@@ -66,12 +105,8 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 			if splitIdx := bytes.IndexByte(raw, '\n'); splitIdx > 0 {
 				ct := string(raw[:splitIdx])
 				d := raw[splitIdx+1:]
-				c.memCache.Store(fileID, cachedMedia{
-					contentType: ct,
-					data:        d,
-					cachedAt:    time.Now(),
-				})
-				ctx.Data(http.StatusOK, ct, d)
+				c.memCache.Put(fileID, ct, "", d)
+				serveMedia(ctx, ct, d)
 				return
 			}
 		}
@@ -82,7 +117,7 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	defer cancel()
 	file, err := bot.GetFile(tgCtx, &telego.GetFileParams{FileID: fileID})
 	if err != nil {
-		logger.Error("API", "Erro ao obter file do Telegram: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao obter file do Telegram: %v", err)
 		ctx.JSON(http.StatusInternalServerError, dto.MediaErrorDTO{Error: "Failed to get file info from Telegram"})
 		return
 	}
@@ -93,7 +128,7 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Get(telegramURL)
 	if err != nil {
-		logger.Error("API", "Erro ao baixar arquivo do Telegram: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao baixar arquivo do Telegram: %v", err)
 		ctx.JSON(http.StatusInternalServerError, dto.MediaErrorDTO{Error: "Failed to download file from Telegram"})
 		return
 	}
@@ -111,7 +146,7 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMediaPreviewBytes+1))
 	if err != nil {
-		logger.Error("API", "Erro ao ler arquivo do Telegram: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao ler arquivo do Telegram: %v", err)
 		ctx.JSON(http.StatusBadGateway, dto.MediaErrorDTO{Error: "Failed to read media from Telegram"})
 		return
 	}
@@ -126,16 +161,13 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 		contentType = "application/octet-stream"
 	}
 
-	// Guardar em memória e Redis
-	c.memCache.Store(fileID, cachedMedia{
-		contentType: contentType,
-		data:        data,
-		cachedAt:    time.Now(),
-	})
-	if redisClient != nil {
+	// Guardar em memória (LRU limitado) e Redis (só itens menores,
+	// TTL de 24h em vez de 7 dias sem teto de chaves).
+	c.memCache.Put(fileID, contentType, "", data)
+	if redisClient != nil && int64(len(data)) <= mediaRedisCacheMaxBytes {
 		payload := append([]byte(contentType+"\n"), data...)
-		_ = redisClient.Set(ctx.Request.Context(), redisKey, payload, 7*24*time.Hour).Err()
+		_ = redisClient.Set(ctx.Request.Context(), redisKey, payload, mediaCacheTTL).Err()
 	}
 
-	ctx.Data(http.StatusOK, contentType, data)
+	serveMedia(ctx, contentType, data)
 }

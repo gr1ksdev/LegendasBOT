@@ -38,6 +38,7 @@ const (
 	autoDeleteRebuildLockKey = "auto_delete:rebuild:lock:v1"
 	backupLockKey            = "backup:lock:v1"
 	channelEventsCleanupKey  = "channel_events:cleanup:claim:v1"
+	retentionCleanupKey      = "retention:cleanup:claim:v1"
 
 	rebuildLockTTL     = 2 * time.Minute
 	rebuildLockMaxWait = 30 * time.Second
@@ -52,16 +53,16 @@ const (
 func withRebuildLock(ctx context.Context, name, key string, fn func() error) error {
 	client := coordinationRedisClientFn()
 	if client == nil {
-		logger.Warn(name, "Redis indisponível, rebuild sem lock distribuído (fail-open)")
+		logger.WarnCtx(ctx, name, "Redis indisponível, rebuild sem lock distribuído (fail-open)")
 		return fn()
 	}
 	lock, acquired, err := cache.AcquireDistLockWithClient(ctx, client, key, rebuildLockTTL, rebuildLockMaxWait)
 	if err != nil {
-		logger.Warn(name, "Erro ao adquirir lock de rebuild (%v), seguindo sem lock (fail-open)", err)
+		logger.WarnCtx(ctx, name, "Erro ao adquirir lock de rebuild (%v), seguindo sem lock (fail-open)", err)
 		return fn()
 	}
 	if !acquired {
-		logger.Warn(name, "Lock de rebuild ocupado por outra instância além da espera, seguindo sem lock (fail-open)")
+		logger.WarnCtx(ctx, name, "Lock de rebuild ocupado por outra instância além da espera, seguindo sem lock (fail-open)")
 		return fn()
 	}
 	defer func() {
@@ -98,4 +99,10 @@ func acquireBackupLockWithClient(ctx context.Context, client *redis.Client) (fun
 // operação é idempotente).
 func claimChannelEventsCleanup(ctx context.Context) (bool, error) {
 	return cache.TryClaimOnceWithClient(ctx, coordinationRedisClientFn(), channelEventsCleanupKey, channelEventsCleanupTTL)
+}
+
+// claimRetentionCleanup reivindica a janela horária da retenção de
+// histórico (mesmo padrão da limpeza de channel_events).
+func claimRetentionCleanup(ctx context.Context) (bool, error) {
+	return cache.TryClaimOnceWithClient(ctx, coordinationRedisClientFn(), retentionCleanupKey, channelEventsCleanupTTL)
 }

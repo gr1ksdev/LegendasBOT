@@ -36,7 +36,7 @@ func HandlerTelego() telegohandler.Handler {
 
 		_, err := bot.EditMessageText(ctx, params)
 		if err != nil {
-			logger.Error("CALLBACK", "Error editing message: %v", err)
+			logger.ErrorCtx(ctx.Context(), "CALLBACK", "Error editing message: %v", err)
 		}
 
 		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{

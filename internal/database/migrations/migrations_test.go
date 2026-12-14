@@ -37,7 +37,7 @@ func TestRunFreshDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco novo: %v", err)
 	}
-	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints"}
+	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention"}
 	if fmt.Sprint(applied) != fmt.Sprint(want) {
 		t.Fatalf("aplicadas = %v, quer %v", applied, want)
 	}
@@ -84,8 +84,8 @@ func TestRunIdempotent(t *testing.T) {
 	if err := db.Model(&models.SchemaMigration{}).Count(&count).Error; err != nil {
 		t.Fatalf("contar schema_migrations: %v", err)
 	}
-	if count != 3 {
-		t.Fatalf("schema_migrations = %d registros, quer 3", count)
+	if count != 4 {
+		t.Fatalf("schema_migrations = %d registros, quer 4", count)
 	}
 }
 
@@ -122,13 +122,21 @@ func TestRunPreExistingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco pré-existente: %v", err)
 	}
-	if len(applied) != 3 {
-		t.Fatalf("aplicadas = %v, quer baseline+0002+0003", applied)
+	if len(applied) != 4 {
+		t.Fatalf("aplicadas = %v, quer baseline+0002+0003+0004", applied)
 	}
 
 	var user models.User
 	if err := db.First(&user, 42).Error; err != nil || user.FirstName != "Legado" {
 		t.Fatalf("dado legado sumiu: %+v err=%v", user, err)
+	}
+	// 0004: token_version entra com default 1 (casa com o `tv` dos
+	// tokens já emitidos) mesmo para usuário pré-existente.
+	if user.TokenVersion != 1 {
+		t.Fatalf("token_version do legado = %d, quer 1", user.TokenVersion)
+	}
+	if !db.Migrator().HasColumn(&models.CustomEmoji{}, "last_accessed_at") {
+		t.Fatal("custom_emojis.last_accessed_at não criada pela 0004")
 	}
 	var post models.ScheduledPost
 	if err := db.First(&post, "id = ?", "legacy-1").Error; err != nil || post.Status != "status_antigo" {

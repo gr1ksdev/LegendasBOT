@@ -267,3 +267,34 @@ func TestDBPoolConfig(t *testing.T) {
 		}
 	})
 }
+
+// S2: TRUSTED_PROXIES default restrito (loopback/privadas) e
+// validação de entradas inválidas.
+func TestTrustedProxiesConfig(t *testing.T) {
+	preserveConfigEnv(t)
+
+	os.Unsetenv("TRUSTED_PROXIES")
+	Load()
+	if len(TrustedProxies) == 0 {
+		t.Fatal("default de TrustedProxies vazio: Gin confiaria em qualquer XFF")
+	}
+	for _, p := range TrustedProxies {
+		if p == "0.0.0.0/0" || p == "::/0" {
+			t.Fatalf("default confia em tudo: %v", TrustedProxies)
+		}
+	}
+
+	os.Setenv("TRUSTED_PROXIES", "203.0.113.10, 198.51.100.0/24")
+	Load()
+	if len(TrustedProxies) != 2 || TrustedProxies[0] != "203.0.113.10" {
+		t.Fatalf("TrustedProxies = %v", TrustedProxies)
+	}
+
+	os.Setenv("TRUSTED_PROXIES", "não-é-ip")
+	Load()
+	if err := Validate(); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
+		t.Fatalf("Validate deveria rejeitar proxy inválido, veio: %v", err)
+	}
+	os.Unsetenv("TRUSTED_PROXIES")
+	Load()
+}

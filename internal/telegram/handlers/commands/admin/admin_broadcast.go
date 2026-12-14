@@ -1,16 +1,63 @@
 package admin
 
 import (
+	"context"
 	"fmt"
-	"html"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
+
+// Broadcast pelo Telegram enfileira na fila durável (auditoria B1):
+// mesmo caminho do POST /notice — rate limit, retry_after, retry e
+// dead-letter da BroadcastQueue, em vez de loop síncrono no handler
+// (sem espaçamento, 429 virava falha definitiva e crash no meio
+// duplicava ao reexecutar). A resposta é "enfileirado para N".
+
+// enqueueBroadcastJobs enfileira um job por destinatário e devolve
+// quantos entraram. Fila ausente (não deveria acontecer em produção)
+// é erro explícito, nunca envio direto silencioso.
+func (app Deps) enqueueBroadcastJobs(ctx context.Context, ids []int64, job container.BroadcastJob) (int, error) {
+	if app.BroadcastQueue == nil {
+		return 0, fmt.Errorf("fila de broadcast não configurada")
+	}
+	enqueued := 0
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id == 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		job.ChatID = id
+		enqueueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		err := app.BroadcastQueue.Enqueue(enqueueCtx, job)
+		cancel()
+		if err != nil {
+			logger.ErrorCtx(ctx, "ADMIN", "Erro ao enfileirar broadcast para %d: %v", id, err)
+			continue
+		}
+		enqueued++
+	}
+	return enqueued, nil
+}
+
+// replyEnqueued responde o resultado do enqueue no chat do admin.
+func replyEnqueued(ctx *telegohandler.Context, update telego.Update, enqueued int, noun string) {
+	_, _ = ctx.Bot().SendMessage(ctx, &telego.SendMessageParams{
+		ChatID:    update.Message.Chat.ChatID(),
+		Text:      fmt.Sprintf("📨 Broadcast enfileirado para <b>%d</b> %s.", enqueued, noun),
+		ParseMode: telego.ModeHTML,
+		ReplyParameters: &telego.ReplyParameters{
+			MessageID: update.Message.MessageID,
+		},
+	})
+}
 
 func NoticeCommandHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
@@ -34,6 +81,13 @@ func NoticeCommandHandlerTelego(app Deps) telegohandler.Handler {
 		}
 
 		noticeText := strings.TrimSpace(strings.Join(lines[1:], "\n"))
+		if noticeText == "" {
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "❌ A mensagem de aviso está vazia.",
+			})
+			return nil
+		}
 
 		users, err := app.UserService.GetAllUsers(ctx)
 		if err != nil || len(users) == 0 {
@@ -44,39 +98,21 @@ func NoticeCommandHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
-		var failedUsers []string
-		sentCount := 0
-
+		ids := make([]int64, 0, len(users))
 		for _, user := range users {
-			_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
-				ChatID:    telego.ChatID{ID: user.UserId},
-				Text:      noticeText,
-				ParseMode: telego.ModeHTML,
+			ids = append(ids, user.UserId)
+		}
+		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: noticeText})
+		if err != nil {
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "❌ Fila de broadcast indisponível.",
 			})
-			if err != nil {
-				logger.Error("ADMIN", "Erro ao enviar aviso para %d - %s: %v", user.UserId, user.FirstName, err)
-				failedUsers = append(failedUsers, fmt.Sprintf("<code>%d</code> - %s", user.UserId, html.EscapeString(user.FirstName)))
-			} else {
-				sentCount++
-			}
+			return nil
 		}
-
-		var finalMsg strings.Builder
-		finalMsg.WriteString(fmt.Sprintf("📨 Aviso enviado para <b>%d</b> usuários.\n", sentCount))
-
-		if len(failedUsers) > 0 {
-			finalMsg.WriteString(fmt.Sprintf("\n❌ Falhou para %d usuários:\n", len(failedUsers)))
-			finalMsg.WriteString(strings.Join(failedUsers, "\n"))
-		}
-
-		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
-			ChatID:    update.Message.Chat.ChatID(),
-			Text:      finalMsg.String(),
-			ParseMode: telego.ModeHTML,
-			ReplyParameters: &telego.ReplyParameters{
-				MessageID: update.Message.MessageID,
-			},
-		})
+		app.audit(ctx, update, "broadcast_notice", "target:users",
+			map[string]any{"enqueued": enqueued, "via": "telegram"})
+		replyEnqueued(ctx, update, enqueued, "usuários")
 		return nil
 	}
 }
@@ -84,13 +120,23 @@ func NoticeCommandHandlerTelego(app Deps) telegohandler.Handler {
 func NoticeChannelsHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
-		user, _ := bot.GetMe(ctx)
-
-		data := map[string]string{
-			"botUsername": user.Username,
+		if update.Message == nil {
+			return nil
+		}
+		// B7: GetMe pode falhar — sem checar, user.Username panicava.
+		me, err := bot.GetMe(ctx)
+		if err != nil || me == nil {
+			logger.ErrorCtx(ctx.Context(), "ADMIN", "Erro ao buscar dados do bot no /publi: %v", err)
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "❌ Não foi possível buscar os dados do bot.",
+			})
+			return nil
 		}
 
-		text, kb := parser.GetMessageTelego("publi", data)
+		text, kb := parser.GetMessageTelego("publi", map[string]string{
+			"botUsername": me.Username,
+		})
 
 		channels, err := app.ChannelService.GetAllChannels(ctx)
 		if err != nil || len(channels) == 0 {
@@ -101,40 +147,35 @@ func NoticeChannelsHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
-		var failedChannels []string
-		sentCount := 0
-
-		for _, ch := range channels {
-			_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
-				ChatID:      telego.ChatID{ID: ch.ID},
-				Text:        text,
-				ParseMode:   telego.ModeHTML,
-				ReplyMarkup: kb,
-			})
-			if err != nil {
-				logger.Error("ADMIN", "Erro ao enviar aviso para canal %d - %s: %v", ch.ID, ch.Title, err)
-				failedChannels = append(failedChannels, fmt.Sprintf("<code>%d</code> - %s", ch.ID, html.EscapeString(ch.Title)))
-			} else {
-				sentCount++
+		var buttons []container.BroadcastButton
+		if kb != nil {
+			for _, row := range kb.InlineKeyboard {
+				for _, btn := range row {
+					switch {
+					case btn.URL != "":
+						buttons = append(buttons, container.BroadcastButton{Text: btn.Text, Type: "url", Value: btn.URL})
+					case btn.CallbackData != "":
+						buttons = append(buttons, container.BroadcastButton{Text: btn.Text, Type: "callback", Value: btn.CallbackData})
+					}
+				}
 			}
 		}
 
-		var resultMsg strings.Builder
-		resultMsg.WriteString(fmt.Sprintf("📨 Aviso enviado para <b>%d</b> canais.\n", sentCount))
-
-		if len(failedChannels) > 0 {
-			resultMsg.WriteString(fmt.Sprintf("\n❌ Falhou para %d canais:\n", len(failedChannels)))
-			resultMsg.WriteString(strings.Join(failedChannels, "\n"))
+		ids := make([]int64, 0, len(channels))
+		for _, ch := range channels {
+			ids = append(ids, ch.ID)
 		}
-
-		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
-			ChatID:    update.Message.Chat.ChatID(),
-			Text:      resultMsg.String(),
-			ParseMode: telego.ModeHTML,
-			ReplyParameters: &telego.ReplyParameters{
-				MessageID: update.Message.MessageID,
-			},
-		})
+		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: text, Buttons: buttons})
+		if err != nil {
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "❌ Fila de broadcast indisponível.",
+			})
+			return nil
+		}
+		app.audit(ctx, update, "broadcast_publi", "target:channels",
+			map[string]any{"enqueued": enqueued, "via": "telegram"})
+		replyEnqueued(ctx, update, enqueued, "canais")
 		return nil
 	}
 }
@@ -155,19 +196,17 @@ func SendMessageToIdHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
-		idStr := strings.TrimSpace(strings.TrimPrefix(lines[0], "/send"))
+		idStr := commandArgs(lines[0], "send")
 		targetID, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   fmt.Sprintf("❌ ID inválido: %v", err),
+				Text:   "❌ ID inválido.",
 			})
 			return nil
 		}
 
-		message := strings.Join(lines[1:], "\n")
-		message = strings.TrimSpace(message)
-
+		message := strings.TrimSpace(strings.Join(lines[1:], "\n"))
 		if message == "" {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
@@ -182,15 +221,17 @@ func SendMessageToIdHandlerTelego(app Deps) telegohandler.Handler {
 			ParseMode: telego.ModeHTML,
 		})
 		if err != nil {
-			logger.Error("ADMIN", "Erro ao enviar mensagem para %d: %v", targetID, err)
+			logger.ErrorCtx(ctx.Context(), "ADMIN", "Erro ao enviar mensagem para %d: %v", targetID, err)
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
-				Text:      fmt.Sprintf("❌ Falha ao enviar para <code>%d</code>: %v", targetID, err),
+				Text:      fmt.Sprintf("❌ Falha ao enviar para <code>%d</code>.", targetID),
 				ParseMode: telego.ModeHTML,
 			})
 			return nil
 		}
 
+		app.audit(ctx, update, "send_message", fmt.Sprintf("chat:%d", targetID),
+			map[string]any{"via": "telegram"})
 		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      fmt.Sprintf("✅ Mensagem enviada para <code>%d</code> com sucesso.", targetID),
@@ -233,39 +274,21 @@ func NoticeUsersReplyHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
-		var failedUsers []string
-		sentCount := 0
-
+		ids := make([]int64, 0, len(users))
 		for _, user := range users {
-			_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
-				ChatID:    telego.ChatID{ID: user.UserId},
-				Text:      noticeText,
-				ParseMode: telego.ModeHTML,
+			ids = append(ids, user.UserId)
+		}
+		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: noticeText})
+		if err != nil {
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "❌ Fila de broadcast indisponível.",
 			})
-			if err != nil {
-				logger.Error("ADMIN", "Erro ao enviar aviso para %d - %s: %v", user.UserId, user.FirstName, err)
-				failedUsers = append(failedUsers, fmt.Sprintf("<code>%d</code> - %s", user.UserId, html.EscapeString(user.FirstName)))
-			} else {
-				sentCount++
-			}
+			return nil
 		}
-
-		var finalMsg strings.Builder
-		finalMsg.WriteString(fmt.Sprintf("📨 Aviso enviado para <b>%d</b> usuários.\n", sentCount))
-
-		if len(failedUsers) > 0 {
-			finalMsg.WriteString(fmt.Sprintf("\n❌ Falhou para %d usuários:\n", len(failedUsers)))
-			finalMsg.WriteString(strings.Join(failedUsers, "\n"))
-		}
-
-		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
-			ChatID:    update.Message.Chat.ChatID(),
-			Text:      finalMsg.String(),
-			ParseMode: telego.ModeHTML,
-			ReplyParameters: &telego.ReplyParameters{
-				MessageID: update.Message.MessageID,
-			},
-		})
+		app.audit(ctx, update, "broadcast_allusers", "target:users",
+			map[string]any{"enqueued": enqueued, "via": "telegram"})
+		replyEnqueued(ctx, update, enqueued, "usuários")
 		return nil
 	}
 }
@@ -303,39 +326,21 @@ func NoticeChannelsReplyHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
-		var failedChannels []string
-		sentCount := 0
-
+		ids := make([]int64, 0, len(channels))
 		for _, ch := range channels {
-			_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
-				ChatID:    telego.ChatID{ID: ch.ID},
-				Text:      noticeText,
-				ParseMode: telego.ModeHTML,
+			ids = append(ids, ch.ID)
+		}
+		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: noticeText})
+		if err != nil {
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "❌ Fila de broadcast indisponível.",
 			})
-			if err != nil {
-				logger.Error("ADMIN", "Erro ao enviar aviso para canal %d - %s: %v", ch.ID, ch.Title, err)
-				failedChannels = append(failedChannels, fmt.Sprintf("<code>%d</code> - %s", ch.ID, html.EscapeString(ch.Title)))
-			} else {
-				sentCount++
-			}
+			return nil
 		}
-
-		var resultMsg strings.Builder
-		resultMsg.WriteString(fmt.Sprintf("📨 Aviso enviado para <b>%d</b> canais.\n", sentCount))
-
-		if len(failedChannels) > 0 {
-			resultMsg.WriteString(fmt.Sprintf("\n❌ Falhou para %d canais:\n", len(failedChannels)))
-			resultMsg.WriteString(strings.Join(failedChannels, "\n"))
-		}
-
-		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
-			ChatID:    update.Message.Chat.ChatID(),
-			Text:      resultMsg.String(),
-			ParseMode: telego.ModeHTML,
-			ReplyParameters: &telego.ReplyParameters{
-				MessageID: update.Message.MessageID,
-			},
-		})
+		app.audit(ctx, update, "broadcast_allchannels", "target:channels",
+			map[string]any{"enqueued": enqueued, "via": "telegram"})
+		replyEnqueued(ctx, update, enqueued, "canais")
 		return nil
 	}
 }

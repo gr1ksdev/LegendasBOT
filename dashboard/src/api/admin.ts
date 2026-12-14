@@ -29,12 +29,13 @@ export interface NoticeRequest {
     buttons: NoticeButton[];
 }
 
-export const sendAdminNotice = async (initData: string, payload: NoticeRequest) => {
+export const sendAdminNotice = async (initData: string, payload: NoticeRequest, idempotencyKey?: string) => {
     return apiFetch(`/api/admin/notice`, {
         method: 'POST',
         headers: {
             'Authorization': `tma ${initData}`,
             'x-telegram-init-data': initData,
+            ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
         },
         body: JSON.stringify(payload),
     });

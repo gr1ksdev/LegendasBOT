@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -307,5 +308,101 @@ func TestChannelPostJobSerializationRoundTrip(t *testing.T) {
 	// Payload não carrega model do banco nem bot: só dado do update.
 	if got := fmt.Sprintf("%s", raw); len(got) == 0 {
 		t.Fatal("payload vazio")
+	}
+}
+
+// B3: falha com ctx cancelado (shutdown no backoff) reenfileira o
+// job em vez de perdê-lo após o ack.
+func TestChannelPostFailureWithCancelledCtxRequeues(t *testing.T) {
+	client, q := setupQueueTest(t)
+	ctx := context.Background()
+
+	job := testJob(-1002, 2)
+	job.ID = "job-shutdown"
+	rawBytes, _ := json.Marshal(job)
+	raw := string(rawBytes)
+	if err := client.RPush(ctx, ChannelPostProcessingKey, raw).Err(); err != nil {
+		t.Fatalf("rpush processing: %v", err)
+	}
+	claim := &channelPostClaim{client: client, jobID: job.ID, token: "token-teste", done: make(chan struct{})}
+	claimValue := claim.token + ":" + strconv.FormatInt(time.Now().Unix(), 10)
+	if err := client.HSet(ctx, ChannelPostClaimsKey, job.ID, claimValue).Err(); err != nil {
+		t.Fatalf("hset claim: %v", err)
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	q.handleFailure(cancelled, client, raw, job, claim)
+
+	if n, _ := client.LLen(ctx, ChannelPostQueueKey).Result(); n != 1 {
+		t.Fatalf("fila = %d, esperado 1 (job reenfileirado apesar do shutdown)", n)
+	}
+	if n, _ := client.LLen(ctx, ChannelPostProcessingKey).Result(); n != 0 {
+		t.Fatalf("processing = %d, esperado 0 (ack após gravar destino)", n)
+	}
+	if n, _ := client.HLen(ctx, ChannelPostClaimsKey).Result(); n != 0 {
+		t.Fatalf("claims = %d, esperado 0", n)
+	}
+}
+
+// B3: recuperação de claim expirado move processing->fila sem
+// janela de perda e sem duplicar em chamadas repetidas.
+func TestChannelPostRecoverExpiredClaimMovesAtomically(t *testing.T) {
+	client, q := setupQueueTest(t)
+	ctx := context.Background()
+	q.claimLease = time.Minute
+
+	job := testJob(-1003, 3)
+	job.ID = "job-abandonado"
+	rawBytes, _ := json.Marshal(job)
+	if err := client.RPush(ctx, ChannelPostProcessingKey, rawBytes).Err(); err != nil {
+		t.Fatalf("rpush: %v", err)
+	}
+	// Claim velho (instância dona morreu).
+	if err := client.HSet(ctx, ChannelPostClaimsKey, job.ID, time.Now().Add(-10*time.Minute).Unix()).Err(); err != nil {
+		t.Fatalf("hset: %v", err)
+	}
+
+	q.recoverExpiredClaims(ctx)
+	q.recoverExpiredClaims(ctx) // segunda vez não duplica
+
+	if n, _ := client.LLen(ctx, ChannelPostQueueKey).Result(); n != 1 {
+		t.Fatalf("fila = %d, esperado 1", n)
+	}
+	if n, _ := client.LLen(ctx, ChannelPostProcessingKey).Result(); n != 0 {
+		t.Fatalf("processing = %d, esperado 0", n)
+	}
+}
+
+func TestQueueSnapshotDepthAndAge(t *testing.T) {
+	client, q := setupQueueTest(t)
+	ctx := context.Background()
+	job := channelPostJob{ID: "old", EnqueuedAt: time.Now().Add(-5 * time.Minute)}
+	raw, _ := json.Marshal(job)
+	if err := client.RPush(ctx, ChannelPostQueueKey, raw).Err(); err != nil {
+		t.Fatal(err)
+	}
+	depths, ages, err := q.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if depths["queue"] != 1 {
+		t.Errorf("profundidade esperada 1, veio %v", depths)
+	}
+	if ages["queue"] < 290 || ages["queue"] > 320 {
+		t.Errorf("idade ~300s esperada, veio %v", ages["queue"])
+	}
+}
+
+func TestQueueSnapshotRedisErrorIsNotZero(t *testing.T) {
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: 100 * time.Millisecond, MaxRetries: 0})
+	defer client.Close()
+	q := newMessageQueueWithClient(client)
+	depths, _, err := q.Snapshot(context.Background())
+	if err == nil {
+		t.Fatal("snapshot com Redis fora deveria retornar erro")
+	}
+	if _, ok := depths["queue"]; ok {
+		t.Errorf("profundidade desconhecida não pode virar 0: %v", depths)
 	}
 }

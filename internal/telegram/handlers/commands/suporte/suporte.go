@@ -1,10 +1,14 @@
 package suporte
 
 import (
+	"context"
 	"fmt"
-	"html"
 	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
 
+	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -39,15 +43,43 @@ func HandlerTelego() telegohandler.Handler {
 			return nil
 		}
 
-		firstName := html.EscapeString(utils.RemoveHTMLTags(update.Message.From.FirstName))
-		safeMessage := html.EscapeString(message)
+		if utf8.RuneCountInString(message) > 2000 {
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "⚠️ Mensagem muito longa (máximo 2000 caracteres). Resuma e tente de novo.",
+				ReplyParameters: &telego.ReplyParameters{
+					MessageID: update.Message.MessageID,
+				},
+			})
+			return nil
+		}
 
-		user, _ := bot.GetMe(ctx)
+		// Cooldown por usuário: ouvidoria não inunda o owner.
+		if !claimOuvidoriaCooldown(ctx, update.Message.From.ID) {
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "⏳ Você já enviou uma mensagem recentemente. Aguarde alguns minutos para enviar outra.",
+				ReplyParameters: &telego.ReplyParameters{
+					MessageID: update.Message.MessageID,
+				},
+			})
+			return nil
+		}
+
+		// Sem escape manual: o parser escapa as variáveis do template.
+		firstName := utils.RemoveHTMLTags(update.Message.From.FirstName)
+		safeMessage := message
+
+		botInfo, _ := bot.GetMe(ctx)
+		botID := int64(0)
+		if botInfo != nil {
+			botID = botInfo.ID
+		}
 
 		data := map[string]string{
 			"firstName":   firstName,
 			"userId":      fmt.Sprintf("%d", update.Message.From.ID),
-			"botId":       fmt.Sprintf("%d", user.ID),
+			"botId":       fmt.Sprintf("%d", botID),
 			"userMessage": safeMessage,
 		}
 
@@ -58,7 +90,7 @@ func HandlerTelego() telegohandler.Handler {
 			ParseMode: telego.ModeHTML,
 		})
 		if err != nil {
-			logger.Error("BOT", "Erro ao enviar mensagem de ouvidoria pro admin: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao enviar mensagem de ouvidoria pro admin: %v", err)
 		}
 
 		text, kb := parser.GetMessageTelego("support-sent", data)
@@ -75,9 +107,35 @@ func HandlerTelego() telegohandler.Handler {
 		}
 		_, err = bot.SendMessage(ctx, params)
 		if err != nil {
-			logger.Error("BOT", "Erro ao enviar confirmação de ouvidoria pro usuário %d: %v", update.Message.From.ID, err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao enviar confirmação de ouvidoria pro usuário %d: %v", update.Message.From.ID, err)
 		}
 
 		return nil
 	}
+}
+
+// Cooldown da ouvidoria: 1 mensagem a cada 5min por usuário, via
+// claim no Redis (vale entre instâncias); Redis fora cai para mapa
+// local com expiração (fail-safe local, não libera flood).
+const ouvidoriaCooldown = 5 * time.Minute
+
+var ouvidoriaLocalCooldown sync.Map // map[int64]time.Time (expiração)
+
+func claimOuvidoriaCooldown(ctx context.Context, userID int64) bool {
+	claimed, err := cache.TryClaimOnce(ctx, fmt.Sprintf("ouvidoria:cooldown:%d:v1", userID), ouvidoriaCooldown)
+	if err == nil {
+		return claimed
+	}
+	now := time.Now()
+	if expiry, ok := ouvidoriaLocalCooldown.Load(userID); ok && now.Before(expiry.(time.Time)) {
+		return false
+	}
+	ouvidoriaLocalCooldown.Store(userID, now.Add(ouvidoriaCooldown))
+	ouvidoriaLocalCooldown.Range(func(key, value any) bool {
+		if exp, ok := value.(time.Time); ok && now.After(exp) {
+			ouvidoriaLocalCooldown.Delete(key)
+		}
+		return true
+	})
+	return true
 }

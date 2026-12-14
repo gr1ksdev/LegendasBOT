@@ -91,3 +91,28 @@ func TestRetryAfterNonRateLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestClassify(t *testing.T) {
+	cases := []struct {
+		name    string
+		err     error
+		label   string
+		blocked bool
+	}{
+		{"nil", nil, "ok", false},
+		{"429 tipado", rateLimitErr(5), "429", false},
+		{"403 bloqueio", &telegoapi.Error{ErrorCode: 403, Description: "Forbidden: bot was blocked by the user"}, "403", true},
+		{"403 generico", &telegoapi.Error{ErrorCode: 403, Description: "Forbidden: bot is not a member"}, "403", false},
+		{"400 template", &telegoapi.Error{ErrorCode: 400, Description: "Bad Request: can't parse entities"}, "400", false},
+		{"400 chat sumiu", &telegoapi.Error{ErrorCode: 400, Description: "Bad Request: chat not found"}, "400", true},
+		{"401 outro", &telegoapi.Error{ErrorCode: 401, Description: "Unauthorized"}, "other", false},
+		{"rede", errors.New("dial tcp: timeout"), "network", false},
+		{"403 texto", errors.New(`403 "Forbidden: user is deactivated"`), "403", true},
+	}
+	for _, tc := range cases {
+		got := Classify(tc.err)
+		if got.Label != tc.label || got.Blocked != tc.blocked {
+			t.Errorf("%s: esperava label=%s blocked=%v, veio %+v", tc.name, tc.label, tc.blocked, got)
+		}
+	}
+}

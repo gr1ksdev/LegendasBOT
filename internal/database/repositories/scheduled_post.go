@@ -136,6 +136,27 @@ func (r *ScheduledPostRepository) MarkSent(ctx context.Context, id string, sentA
 			"sent_at":       sentAt,
 			"sent_count":    gorm.Expr("sent_count + 1"),
 			"processing_at": nil,
+			// Sucesso zera o contador de retry (B4): a próxima
+			// ocorrência de um recorrente começa limpa.
+			"retry_count": 0,
+			"last_error":  "",
+		}).Error
+}
+
+// ScheduleRetry devolve o post a pending com próximo disparo no
+// futuro (backoff), registrando o erro e a tentativa (auditoria B4).
+// É o caminho de falha transitória: antes qualquer erro era
+// status=failed terminal.
+func (r *ScheduledPostRepository) ScheduleRetry(ctx context.Context, id string, lastError string, retryCount int, nextRunAt time.Time) error {
+	return r.db.WithContext(ctx).
+		Model(&models.ScheduledPost{}).
+		Where("id = ?", id).
+		Updates(map[string]interface{}{
+			"status":        "pending",
+			"last_error":    lastError,
+			"retry_count":   retryCount,
+			"next_run_at":   nextRunAt,
+			"processing_at": nil,
 		}).Error
 }
 

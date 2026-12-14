@@ -1,6 +1,9 @@
 package dto
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // DTOs de resposta da Frente C (schema/DTOs): substituem models GORM crus e
 // gin.H soltos nos controllers. O JSON é idêntico ao anterior — inclusive
@@ -271,6 +274,15 @@ type BulkDeleteResultDTO struct {
 	FailedIDs    []int64 `json:"failedIds,omitempty"`
 }
 
+// NoticeEnqueuedDTO é o data de POST /api/admin/notice (auditoria
+// B8): quantos jobs entraram na fila durável. Duplicate=true quando
+// a Idempotency-Key já tinha sido processada (nada foi enfileirado
+// de novo).
+type NoticeEnqueuedDTO struct {
+	Enqueued  int  `json:"enqueued"`
+	Duplicate bool `json:"duplicate,omitempty"`
+}
+
 type LogsDeletedDTO struct {
 	Deleted int64  `json:"deleted"`
 	Message string `json:"message"`
@@ -405,4 +417,23 @@ type PostBuilderButtonDTO struct {
 	URL           string `json:"url"`
 	Style         string `json:"style,omitempty"`
 	CustomEmojiID string `json:"custom_emoji_id,omitempty"`
+}
+
+// DeadLetterListDTO é o data de GET /api/admin/dead-letters.
+type DeadLetterListDTO struct {
+	Queue string            `json:"queue"`
+	Total int64             `json:"total"`
+	Items []json.RawMessage `json:"items"`
+}
+
+// DeadLetterReplayDTO é o data de POST /api/admin/dead-letters/replay.
+type DeadLetterReplayDTO struct {
+	Queue    string `json:"queue"`
+	Replayed int    `json:"replayed"`
+}
+
+// DeadLetterClearDTO é o data de DELETE /api/admin/dead-letters.
+type DeadLetterClearDTO struct {
+	Queue   string `json:"queue"`
+	Cleared int64  `json:"cleared"`
 }

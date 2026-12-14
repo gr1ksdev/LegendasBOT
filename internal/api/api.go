@@ -8,6 +8,7 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/dto"
+	"github.com/leirbagxis/FreddyBot/internal/api/middleware"
 	"github.com/leirbagxis/FreddyBot/internal/api/routes"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
@@ -21,12 +22,24 @@ func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler h
 	} else {
 		gin.SetMode(gin.DebugMode)
 	}
-	router := gin.Default() // Usar Default para ter Logger e Recovery
+	// gin.New (não Default): o Logger do Default duplicava o access log
+	// do middleware Metrics (que já loga com request ID) e o Recovery
+	// já é registrado em routes.RegisterRoutes.
+	router := gin.New()
+	router.Use(middleware.SecurityHeaders())
+
+	// Só confia em X-Forwarded-For vindo dos proxies configurados
+	// (auditoria S2): sem isso, qualquer cliente forja o header e
+	// anula o rate limit por IP. TRUSTED_PROXIES ajusta a lista.
+	if err := router.SetTrustedProxies(config.TrustedProxies); err != nil {
+		logger.ErrorCtx(ctx, "API", "TRUSTED_PROXIES inválido (%v): %v — X-Forwarded-For não será confiado", config.TrustedProxies, err)
+		_ = router.SetTrustedProxies(nil)
+	}
 
 	router.Use(cors.New(cors.Config{
 		AllowOrigins:     config.CORSAllowOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
-		AllowHeaders:     []string{"Content-Type", "Authorization", "x-telegram-init-data", "X-Request-ID"},
+		AllowHeaders:     []string{"Content-Type", "Authorization", "x-telegram-init-data", "X-Request-ID", "Idempotency-Key", "X-CSRF-Token"},
 		ExposeHeaders:    []string{"Content-Length", "X-Request-ID"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
@@ -37,7 +50,7 @@ func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler h
 
 	// Rota de Webhook real (usa handler do bot)
 	if config.Mode == config.ModeWebhook && webhookHandler != nil {
-		logger.API("🔗 Registrando endpoint do webhook")
+		logger.APICtx(ctx, "🔗 Registrando endpoint do webhook")
 		router.POST("/webhook", gin.WrapH(webhookHandler))
 	}
 
@@ -75,7 +88,7 @@ func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler h
 	// Fallback para qualquer rota de dashboard não mapeada
 	router.NoRoute(func(c *gin.Context) {
 		path := c.Request.URL.Path
-		logger.API("⚠️ Rota não encontrada: %s", path)
+		logger.APICtx(c.Request.Context(), "⚠️ Rota não encontrada: %s", path)
 
 		// Se começar com /api ou /webhook e não foi encontrada, é 404 real
 		if (len(path) >= 4 && path[:4] == "/api") || (len(path) >= 8 && path[:8] == "/webhook") {
@@ -90,16 +103,20 @@ func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler h
 	port := utils.NormalizePort(config.AppPort)
 
 	srv := &http.Server{
-		Addr:         port,
-		Handler:      router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:    port,
+		Handler: router,
+		// ReadHeaderTimeout fecha slowloris de header; WriteTimeout
+		// precisa caber o download+entrega de mídia de até 20 MiB do
+		// media-proxy (15s cortava em rede lenta).
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	serverErrors := make(chan error, 1)
 	go func() {
-		logger.API("🌐 API REST rodando em http://localhost%s", port)
+		logger.APICtx(ctx, "🌐 API REST rodando em http://localhost%s", port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			serverErrors <- err
 		}
@@ -110,7 +127,7 @@ func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler h
 		return err
 	case <-ctx.Done():
 	}
-	logger.API("🔻 Encerrando API...")
+	logger.APICtx(ctx, "🔻 Encerrando API...")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

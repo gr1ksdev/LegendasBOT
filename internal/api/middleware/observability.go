@@ -33,6 +33,18 @@ func RequestID() gin.HandlerFunc {
 	}
 }
 
+// NormalizeMethod fecha a label method numa lista conhecida: método é
+// controlado pelo cliente e método arbitrário viraria série nova no
+// Prometheus (cardinalidade ilimitada). Desconhecido vira "OTHER".
+func NormalizeMethod(method string) string {
+	switch method {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
+		return method
+	default:
+		return "OTHER"
+	}
+}
+
 // Metrics registra contador e duração HTTP por método+rota+status
 // (rota = template do Gin, baixa cardinalidade) e loga o acesso com o
 // request ID. O registro é em defer para contar também panics
@@ -47,13 +59,13 @@ func Metrics() gin.HandlerFunc {
 			}
 			status := c.Writer.Status()
 			labels := metrics.Labels{
-				"method": c.Request.Method,
+				"method": NormalizeMethod(c.Request.Method),
 				"route":  route,
 				"status": strconv.Itoa(status),
 			}
 			metrics.Inc("http_requests_total", "Total de requests HTTP por metodo, rota e status.", labels)
 			metrics.Observe("http_request_duration_seconds", "Duracao das requests HTTP em segundos.",
-				time.Since(start).Seconds(), metrics.Labels{"method": c.Request.Method, "route": route})
+				time.Since(start).Seconds(), metrics.Labels{"method": NormalizeMethod(c.Request.Method), "route": route})
 			logger.APICtx(c.Request.Context(), "%s %s -> %d em %s",
 				c.Request.Method, c.Request.URL.Path, status, time.Since(start).Round(time.Millisecond))
 		}()

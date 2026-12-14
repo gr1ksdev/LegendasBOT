@@ -29,6 +29,7 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 	r.Use(middleware.ErrorHandler())
 
 	api := r.Group("/api")
+	api.Use(middleware.CSRF(config.CORSAllowOrigins))
 	api.Use(middleware.BodyLimit(middleware.MaxAPIRequestBodyBytes))
 	api.Use(middleware.RateLimit(120, time.Minute))
 

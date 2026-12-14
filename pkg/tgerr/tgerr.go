@@ -80,3 +80,68 @@ func Wait(ctx context.Context, d time.Duration) bool {
 		return true
 	}
 }
+
+// Class é a classificação de um erro da Bot API para métricas/alertas.
+// Labels são de lista fechada: nunca a descrição crua do Telegram.
+type Class struct {
+	// Code é o error_code tipado (0 = sem código: rede/timeout/contexto).
+	Code int
+	// Label é "429" | "403" | "400" | "other" (outros códigos) |
+	// "network" (sem código da API).
+	Label string
+	// Blocked separa o 403 de bloqueio ("bot was blocked by the user",
+	// "user is deactivated", "bot was kicked...") do 403 genérico:
+	// bloqueio é permanente e não adianta retry nem dead-letter.
+	Blocked bool
+}
+
+var blockedPhrases = []string{
+	"bot was blocked",
+	"user is deactivated",
+	"bot was kicked",
+	"chat not found", // destino sumiu: permanente como bloqueio
+	"have no rights to send",
+	"not enough rights",
+}
+
+// Classify classifica err (tipado via errors.As, com fallback textual
+// para erros que perderam o tipo). err nil devolve Label "ok".
+func Classify(err error) Class {
+	if err == nil {
+		return Class{Label: "ok"}
+	}
+	var apiErr *telegoapi.Error
+	if errors.As(err, &apiErr) && apiErr.ErrorCode != 0 {
+		return classFrom(apiErr.ErrorCode, apiErr.Description)
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case IsRateLimit(err):
+		return Class{Code: 429, Label: "429"}
+	case strings.Contains(msg, "403") || strings.Contains(msg, "forbidden"):
+		return classFrom(403, msg)
+	case strings.Contains(msg, "400") || strings.Contains(msg, "bad request"):
+		return classFrom(400, msg)
+	}
+	return Class{Label: "network"}
+}
+
+func classFrom(code int, description string) Class {
+	c := Class{Code: code, Label: "other"}
+	switch code {
+	case 429:
+		c.Label = "429"
+	case 403:
+		c.Label = "403"
+	case 400:
+		c.Label = "400"
+	}
+	desc := strings.ToLower(description)
+	for _, phrase := range blockedPhrases {
+		if strings.Contains(desc, phrase) {
+			c.Blocked = true
+			break
+		}
+	}
+	return c
+}

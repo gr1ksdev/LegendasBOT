@@ -54,20 +54,7 @@ func (s *SchedulerService) calculateNextInterval(post *models.ScheduledPost, sen
 	next := sentAt.Add(time.Duration(intervalMin) * time.Minute)
 
 	if post.WindowStart != "" && post.WindowEnd != "" {
-		brazilTZ := utils.BrazilTZ()
-		nextLocal := next.In(brazilTZ)
-
-		startH, startM := parseHHMM(post.WindowStart)
-		endH, endM := parseHHMM(post.WindowEnd)
-
-		windowStart := time.Date(nextLocal.Year(), nextLocal.Month(), nextLocal.Day(), startH, startM, 0, 0, brazilTZ)
-		windowEnd := time.Date(nextLocal.Year(), nextLocal.Month(), nextLocal.Day(), endH, endM, 0, 0, brazilTZ)
-
-		if nextLocal.Before(windowStart) {
-			next = windowStart
-		} else if nextLocal.After(windowEnd) {
-			next = windowStart.AddDate(0, 0, 1)
-		}
+		next = adjustToWindow(next, post.WindowStart, post.WindowEnd)
 	}
 
 	result := next.UTC()
@@ -81,7 +68,7 @@ func (s *SchedulerService) advanceQueue(ctx context.Context, sentPost *models.Sc
 
 	posts, err := s.repo.GetQueueGroup(ctx, sentPost.QueueGroupID)
 	if err != nil {
-		logger.Error("SCHEDULER", "Erro ao buscar fila %s: %v", sentPost.QueueGroupID, err)
+		logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao buscar fila %s: %v", sentPost.QueueGroupID, err)
 		return
 	}
 
@@ -103,11 +90,11 @@ func (s *SchedulerService) advanceQueue(ctx context.Context, sentPost *models.Sc
 			_ = s.queue.Add(ctx, nextPost.ID, nextRun)
 		}
 		s.Wake()
-		logger.Info("SCHEDULER", "Fila %s: próximo post %s agendado para %s", sentPost.QueueGroupID, nextPost.ID, nextRun.Format("02/01 15:04"))
+		logger.InfoCtx(ctx, "SCHEDULER", "Fila %s: próximo post %s agendado para %s", sentPost.QueueGroupID, nextPost.ID, nextRun.Format("02/01 15:04"))
 	} else if sentPost.LoopQueue {
 		s.resetQueue(ctx, sentPost.QueueGroupID, posts, sentPost.ScheduleTime)
 	} else {
-		logger.Info("SCHEDULER", "Fila %s concluída", sentPost.QueueGroupID)
+		logger.InfoCtx(ctx, "SCHEDULER", "Fila %s concluída", sentPost.QueueGroupID)
 	}
 }
 
@@ -130,7 +117,7 @@ func (s *SchedulerService) resetQueue(ctx context.Context, queueGroupID string, 
 		}
 		s.Wake()
 	}
-	logger.Info("SCHEDULER", "Fila %s reiniciada, próximo: %s", queueGroupID, nextRun.Format("02/01 15:04"))
+	logger.InfoCtx(ctx, "SCHEDULER", "Fila %s reiniciada, próximo: %s", queueGroupID, nextRun.Format("02/01 15:04"))
 }
 
 func parseHHMM(s string) (int, int) {
@@ -155,4 +142,33 @@ func validateScheduleTime(s string) (int, int, error) {
 		return 0, 0, fmt.Errorf("minuto inválido, use HH:MM")
 	}
 	return hour, min, nil
+}
+
+// adjustToWindow empurra o horário para dentro da janela diária,
+// inclusive janela que cruza a meia-noite (ex.: 22:00–06:00, em que
+// a comparação simples start<end empurrava tudo para o dia seguinte).
+func adjustToWindow(next time.Time, windowStart, windowEnd string) time.Time {
+	brazilTZ := utils.BrazilTZ()
+	local := next.In(brazilTZ)
+	startH, startM := parseHHMM(windowStart)
+	endH, endM := parseHHMM(windowEnd)
+	start := time.Date(local.Year(), local.Month(), local.Day(), startH, startM, 0, 0, brazilTZ)
+	end := time.Date(local.Year(), local.Month(), local.Day(), endH, endM, 0, 0, brazilTZ)
+
+	if start.Before(end) {
+		// Janela normal no mesmo dia.
+		if local.Before(start) {
+			return start
+		}
+		if !local.Before(end) {
+			return start.AddDate(0, 0, 1)
+		}
+		return next
+	}
+	// Janela overnight (start >= end): válido de start até meia-noite
+	// e da meia-noite até end. Fora disso, próximo start é hoje.
+	if !local.Before(start) || local.Before(end) {
+		return next
+	}
+	return start
 }

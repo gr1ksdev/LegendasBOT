@@ -62,3 +62,19 @@ func (r *UserCaptionTemplateRepository) Delete(ctx context.Context, id string, u
 func (r *UserCaptionTemplateRepository) WithTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	return r.db.WithContext(ctx).Transaction(fn)
 }
+
+// CountByUser conta templates de legenda do usuário.
+func (r *UserCaptionTemplateRepository) CountByUser(ctx context.Context, userID int64) (int64, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&models.UserCaptionTemplate{}).
+		Where("user_id = ?", userID).Count(&count).Error
+	return count, err
+}
+
+// CountButtons conta botões de um template.
+func (r *UserCaptionTemplateRepository) CountButtons(ctx context.Context, templateID string) (int64, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&models.UserCaptionTemplateButton{}).
+		Where("owner_template_id = ?", templateID).Count(&count).Error
+	return count, err
+}

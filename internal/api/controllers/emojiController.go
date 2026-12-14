@@ -66,7 +66,9 @@ func (ctrl *EmojiController) ServeEmoji(ctx *gin.Context) {
 	contentType := fileTypeToContentType(emoji.FileType)
 
 	// Cache: emoji não muda, pode cachear por 1 dia
-	ctx.Header("Cache-Control", "public, max-age=86400")
+	// Rota autenticada: cache privado (proxy compartilhado não guarda).
+	ctx.Header("Cache-Control", "private, max-age=86400")
+	ctx.Header("X-Content-Type-Options", "nosniff")
 	ctx.Header("X-Emoji-Format", emoji.FileType)
 	ctx.Data(http.StatusOK, contentType, emoji.FileData)
 }

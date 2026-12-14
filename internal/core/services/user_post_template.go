@@ -30,6 +30,16 @@ func (s *UserPostTemplateService) SetSecretKey(key string) {
 }
 
 func (s *UserPostTemplateService) SaveTemplate(ctx context.Context, ownerID int64, name, templateData string) (*models.UserPostTemplate, error) {
+	if len(templateData) > maxTemplateDataLen {
+		return nil, errors.BadRequest("Template muito grande")
+	}
+	count, err := s.repo.CountByOwner(ctx, ownerID)
+	if err != nil {
+		return nil, errors.Internal(err)
+	}
+	if count >= maxPostTemplatesPerUser {
+		return nil, errors.BadRequest("Limite de rascunhos por usuário atingido")
+	}
 	encryptedData, err := crypto.CompressAndEncrypt([]byte(templateData), s.secretKey)
 	if err != nil {
 		return nil, errors.Internal(err)

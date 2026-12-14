@@ -2,6 +2,7 @@ package channelpost
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -9,8 +10,16 @@ import (
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
+type permissionCacheEntry struct {
+	result    *PermissionCheckResult
+	expiresAt time.Time
+}
+
 type PermissionManager struct {
-	cache sync.Map // map[string]*PermissionCheckResult
+	cache sync.Map // map[string]permissionCacheEntry
+	// lastPrune limita a varredura oportunista de expirados.
+	pruneMu   sync.Mutex
+	lastPrune time.Time
 }
 
 var globalPermissionManager *PermissionManager
@@ -26,18 +35,17 @@ func GetPermissionManager() *PermissionManager {
 func (pm *PermissionManager) CheckPermissions(channel *dbmodels.Channel, messageType MessageType) *PermissionCheckResult {
 	cacheKey := fmt.Sprintf("%d:%s:%d", channel.ID, messageType, channel.TokenVersion)
 
+	now := time.Now()
 	if val, ok := pm.cache.Load(cacheKey); ok {
-		res := val.(*PermissionCheckResult)
-		return res
+		if entry, ok := val.(permissionCacheEntry); ok && now.Before(entry.expiresAt) {
+			return entry.result
+		}
+		pm.cache.Delete(cacheKey)
 	}
 
 	result := pm.computePermissions(channel, messageType)
-	pm.cache.Store(cacheKey, result)
-
-	// Iniciar cleanup assíncrono para esta entrada
-	time.AfterFunc(CacheTTL, func() {
-		pm.cache.Delete(cacheKey)
-	})
+	pm.cache.Store(cacheKey, permissionCacheEntry{result: result, expiresAt: now.Add(CacheTTL)})
+	pm.pruneExpired(now)
 
 	return result
 }
@@ -106,8 +114,31 @@ func (pm *PermissionManager) computePermissions(channel *dbmodels.Channel, messa
 	}
 }
 
+// pruneExpired apaga entradas vencidas no máximo 1x/min (sem timer
+// por entrada): TokenVersion antigo não acumula no mapa.
+func (pm *PermissionManager) pruneExpired(now time.Time) {
+	pm.pruneMu.Lock()
+	if now.Sub(pm.lastPrune) < time.Minute {
+		pm.pruneMu.Unlock()
+		return
+	}
+	pm.lastPrune = now
+	pm.pruneMu.Unlock()
+	pm.cache.Range(func(key, value any) bool {
+		if entry, ok := value.(permissionCacheEntry); ok && now.After(entry.expiresAt) {
+			pm.cache.Delete(key)
+		}
+		return true
+	})
+}
+
 func (pm *PermissionManager) InvalidateCache(channelID int64) {
-	// Como a chave contém o TokenVersion, basta incrementar o TokenVersion no banco
-	// Mas podemos limpar prefixos se necessário.
+	prefix := fmt.Sprintf("%d:", channelID)
+	pm.cache.Range(func(key, _ any) bool {
+		if k, ok := key.(string); ok && strings.HasPrefix(k, prefix) {
+			pm.cache.Delete(key)
+		}
+		return true
+	})
 	logger.Bot("Invalidating permission cache for %d", channelID)
 }

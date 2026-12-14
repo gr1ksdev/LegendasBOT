@@ -8,6 +8,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	channelpost "github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
+	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
@@ -88,8 +89,30 @@ func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64
 	})
 }
 
+// userOwnsChannel confere se o canal pertence ao usuário (ou ele é
+// admin/owner do bot). Callback forjado com channelID alheio não
+// posta nem importa configuração de canal de outro dono.
+func userOwnsChannel(ctx *telegohandler.Context, userID, channelID int64, c Deps) bool {
+	if userID == config.OwnerID {
+		return true
+	}
+	if user, err := c.UserService.GetUserByID(ctx, userID); err == nil && user != nil && user.IsAdmin {
+		return true
+	}
+	channel, err := c.ChannelService.GetChannelByID(ctx, channelID)
+	return err == nil && channel != nil && channel.OwnerID == userID
+}
+
 func handleSendApplyTelego(ctx *telegohandler.Context, chatID, userID int64, channelID int64, sessionID string, c Deps) {
 	bot := ctx.Bot()
+	// Reautorização antes de postar: dono do canal (ou admin do bot).
+	if !userOwnsChannel(ctx, userID, channelID, c) {
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+			ChatID: telego.ChatID{ID: chatID},
+			Text:   "❌ Este canal não pertence a você.",
+		})
+		return
+	}
 	state, err := c.CacheService.GetPostBuilderSession(ctx, sessionID)
 	if err != nil || state == nil {
 		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
@@ -294,7 +317,7 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c Dep
 	}
 
 	if err != nil {
-		logger.Error("BOT", "PostBuilder: Error sending final post: %v", err)
+		logger.ErrorCtx(ctx.Context(), "BOT", "PostBuilder: Error sending final post: %v", err)
 	} else if deleteState && sentMsgID > 0 && state.AutoDeleteMin > 0 && c.AutoDeleteService != nil {
 		_ = c.AutoDeleteService.ScheduleAutoDelete(ctx, chatID, sentMsgID, state.AutoDeleteMin)
 	}

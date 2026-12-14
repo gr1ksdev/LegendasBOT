@@ -1,0 +1,110 @@
+# Regras de alerta do LegendasBOT (Pacote 3). Ajuste os limiares à
+# operação real; os defaults são conservadores para instância única.
+groups:
+  - name: legendasbot-disponibilidade
+    rules:
+      - alert: LegendasBotDown
+        expr: up{job="legendasbot"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Bot fora do ar ou /metrics inacessível (scrape falhando há 2m)"
+      - alert: LegendasBotRedisDown
+        expr: redis_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Redis não responde ping (filas duráveis degradadas p/ fallback)"
+      - alert: LegendasBotDBDown
+        expr: db_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Banco não responde no scrape"
+
+  - name: legendasbot-filas
+    rules:
+      - alert: LegendasBotQueueScrapeFail
+        expr: queue_scrape_success == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Leitura das filas falhou ({{ $labels.system }}): profundidade/idade desconhecidas, não zero"
+      - alert: LegendasBotQueueOldestJobOld
+        expr: |
+          broadcast_queue_oldest_job_age_seconds{queue="queue"} > 600
+          or channelpost_queue_oldest_job_age_seconds{queue="queue"} > 600
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Job mais antigo esperando há mais de 10min (fila travada ou drenando devagar)"
+      - alert: LegendasBotQueueNearFull
+        expr: |
+          channelpost_queue_depth{queue="queue"} > 4000
+          or broadcast_queue_depth{queue="queue"} > 8000
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Fila perto do teto (channelPost descarta em 5000)"
+      - alert: LegendasBotDeadLetter
+        expr: |
+          broadcast_queue_depth{queue="dead"} > 0
+          or channelpost_queue_depth{queue="dead"} > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Há job em dead-letter (falha permanente sem replay automático)"
+
+  - name: legendasbot-erros
+    rules:
+      - alert: LegendasBotHTTPErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_requests_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Mais de 5% das requests HTTP em 5xx por 5m"
+      - alert: LegendasBotTelegramRateLimit
+        expr: sum(rate(telegram_api_errors_total{class="429"}[5m])) > 0.1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Flood control (429) sustentado da Bot API"
+      - alert: LegendasBotTelegramBadRequest
+        expr: sum(rate(telegram_api_errors_total{class="400"}[10m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Erros 400 da Bot API sustentados (provável bug de template/payload)"
+
+  - name: legendasbot-agendamento-backup
+    rules:
+      - alert: LegendasBotSchedulerStalled
+        expr: time() - background_loop_last_iteration_timestamp_seconds{loop="scheduler"} > 180
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Loop do scheduler sem iterar há mais de 3min (parado/travado)"
+      - alert: LegendasBotAutoDeleteStalled
+        expr: time() - background_loop_last_iteration_timestamp_seconds{loop="autodelete"} > 180
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Loop de auto-delete sem iterar há mais de 3min"
+      - alert: LegendasBotSchedulerOverdue
+        expr: scheduler_oldest_pending_overdue_seconds > 600
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Agendamento pendente vencido há mais de 10min sem executar"
+      - alert: LegendasBotBackupOld
+        # Backup é manual (/backup): o limiar de 7 dias assume rotina
+        # semanal. Sem uso de backup, desative esta regra.
+        expr: |
+          absent(backup_last_success_age_seconds)
+          or backup_last_success_age_seconds > 7 * 24 * 3600
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "Último backup com sucesso há mais de 7 dias (ou nunca registrado)"

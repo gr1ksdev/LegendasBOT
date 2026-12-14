@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
@@ -40,6 +39,14 @@ func (s *ButtonService) CreateButton(ctx context.Context, channelID int64, butto
 	buttonData.ButtonURL = utils.NormalizeTelegramURL(buttonData.ButtonURL)
 	if err := s.validateButtonData(buttonData); err != nil {
 		return nil, err
+	}
+
+	existing, err := s.channelRepo.GetChannelButtons(ctx, channelID)
+	if err != nil {
+		return nil, errors.Internal(err)
+	}
+	if len(existing) >= maxButtonsPerChannel {
+		return nil, errors.BadRequest("Limite de botões por canal atingido")
 	}
 
 	position, err := s.calculateNextButtonPosition(ctx, channelID)
@@ -97,6 +104,9 @@ func (s *ButtonService) DeleteButton(ctx context.Context, channelID int64, butto
 }
 
 func (s *ButtonService) UpdateButtonsLayout(ctx context.Context, channelID int64, layoutData types.UpdateLayoutRequest) (int, error) {
+	if layoutButtonCount(layoutData.Layout) > maxButtonsPerChannel {
+		return 0, errors.BadRequest("Layout com botões demais")
+	}
 	channel, err := s.channelRepo.GetChannelByIDLight(ctx, channelID)
 	if err != nil {
 		return 0, errors.ErrNotFound
@@ -132,6 +142,14 @@ func (s *ButtonService) CreateCustomCaptionButton(ctx context.Context, channelID
 	body.ButtonURL = utils.NormalizeTelegramURL(body.ButtonURL)
 	if err := s.validateButtonData(body); err != nil {
 		return nil, err
+	}
+
+	existingButtons, err := s.customCaptionRepo.GetCustomCaptionButtons(ctx, captionID)
+	if err != nil {
+		return nil, errors.Internal(err)
+	}
+	if len(existingButtons) >= maxButtonsPerCaption {
+		return nil, errors.BadRequest("Limite de botões por legenda atingido")
 	}
 
 	position, err := s.calculateNextCustomButtonPosition(ctx, captionID)
@@ -328,17 +346,11 @@ func (s *ButtonService) getGridPositionGeneric(buttons []models.CustomCaptionBut
 }
 
 func (s *ButtonService) validateButtonData(data types.ButtonCreateRequest) error {
-	if strings.TrimSpace(data.NameButton) == "" {
-		return errors.BadRequest("O nome do botão é obrigatório")
+	if err := validateButtonFields(data.NameButton, data.ButtonURL, data.Style); err != nil {
+		return err
 	}
-
-	if len(data.NameButton) > 64 {
-		return errors.BadRequest("Nome do botão muito longo")
-	}
-
-	if data.ButtonURL != "" && !utils.IsValidButtonURL(data.ButtonURL) {
+	if !utils.IsValidButtonURL(data.ButtonURL) {
 		return errors.BadRequest("URL inválida")
 	}
-
 	return nil
 }

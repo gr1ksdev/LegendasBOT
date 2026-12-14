@@ -21,7 +21,7 @@ func HandlerTelego() telegohandler.Handler {
 			IconCustomEmojiID: "5334882760735598374",
 		})
 		if err != nil {
-			logger.Error("BOT", "Erro ao criar tópico de tutorial: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao criar tópico de tutorial: %v", err)
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: telego.ChatID{ID: chatID},
 				Text:   "Não consegui criar a aba de tutoriais aqui no PV. Verifique se tópicos no privado estão habilitados para este bot.",

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
-	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
@@ -38,14 +37,12 @@ func GetBackUpHandlerTelego(app Deps) telegohandler.Handler {
 		chatID := update.Message.Chat.ChatID()
 		userID := update.Message.From.ID
 
-		// Validação estrita de autorização administrativa
-		if userID != config.OwnerID {
-			user, err := app.UserService.GetUserByID(ctx, userID)
-			if err != nil || user == nil || !user.IsAdmin {
-				logger.Warn("ADMIN", "Tentativa não autorizada de executar /backup por UserID=%d", userID)
-				return nil
-			}
+		// Tier owner-only (auditoria S1): o dump completo do banco
+		// não vai para admin comum.
+		if !app.requireOwner(ctx, update, "backup") {
+			return nil
 		}
+		app.audit(ctx, update, "backup", "database", map[string]any{"via": "telegram"})
 
 		if app.BackupService == nil || !app.BackupService.IsConfigured() {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
@@ -66,7 +63,7 @@ func GetBackUpHandlerTelego(app Deps) telegohandler.Handler {
 			},
 		})
 		if err != nil {
-			logger.Error("ADMIN", "Erro ao enviar mensagem inicial de backup: %v", err)
+			logger.ErrorCtx(ctx.Context(), "ADMIN", "Erro ao enviar mensagem inicial de backup: %v", err)
 		}
 
 		// Executar assincronamente para não prender o dispatcher do bot
@@ -76,7 +73,7 @@ func GetBackUpHandlerTelego(app Deps) telegohandler.Handler {
 			defer cancel()
 			res, err := app.BackupService.PerformBackup(bgCtx)
 			if err != nil {
-				logger.Error("ADMIN", "Erro ao executar backup para UserID=%d: %v", userID, err)
+				logger.ErrorCtx(ctx.Context(), "ADMIN", "Erro ao executar backup para UserID=%d: %v", userID, err)
 
 				var errMsg string
 				if errors.Is(err, services.ErrBackupInProgress) {

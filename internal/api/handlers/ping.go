@@ -1,9 +1,13 @@
 package handlers
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,7 +79,30 @@ func ClientErrorHandler() gin.HandlerFunc {
 			return
 		}
 
-		log.Printf("[CLIENT-ERROR] ip=%s bytes=%d payload=%q", g.ClientIP(), len(body), body)
+		// Sem payload cru no log (pode conter dado do usuário/token):
+		// só campos conhecidos truncados ou hash+bytes.
+		var report struct {
+			Message string `json:"message"`
+			Source  string `json:"source"`
+			Line    int    `json:"line"`
+		}
+		if err := json.Unmarshal(body, &report); err == nil && report.Message != "" {
+			log.Printf("[CLIENT-ERROR] ip=%s bytes=%d message=%q source=%q line=%d",
+				g.ClientIP(), len(body), truncateLogField(report.Message, 300), truncateLogField(report.Source, 200), report.Line)
+		} else {
+			sum := sha256.Sum256(body)
+			log.Printf("[CLIENT-ERROR] ip=%s bytes=%d sha256=%s", g.ClientIP(), len(body), hex.EncodeToString(sum[:8]))
+		}
 		g.Status(http.StatusNoContent)
 	}
+}
+
+func truncateLogField(value string, maxRunes int) string {
+	value = strings.ReplaceAll(value, "\n", " ")
+	value = strings.ReplaceAll(value, "\r", " ")
+	runes := []rune(value)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "…"
+	}
+	return value
 }

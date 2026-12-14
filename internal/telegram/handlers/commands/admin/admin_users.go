@@ -16,6 +16,9 @@ func GetAllUsersHandlerTelego(app Deps) telegohandler.Handler {
 		const chunkSize = 50
 		offset := 0
 		bot := ctx.Bot()
+		if update.Message == nil {
+			return nil
+		}
 
 		for {
 			users, total, err := app.UserService.GetAllUsersPaginated(ctx, chunkSize, offset)
@@ -66,12 +69,15 @@ func GetAllUsersHandlerTelego(app Deps) telegohandler.Handler {
 func GetInfoUserHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
-		userIDStr := strings.TrimSpace(update.Message.Text[len("/user"):])
+		if update.Message == nil {
+			return nil
+		}
+		userIDStr := commandArgs(update.Message.Text, "user")
 		userID, err := strconv.ParseInt(userIDStr, 10, 64)
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   fmt.Sprintf("❌ ID inválido: %v", err),
+				Text:   "❌ ID inválido.",
 			})
 			return nil
 		}
@@ -80,7 +86,7 @@ func GetInfoUserHandlerTelego(app Deps) telegohandler.Handler {
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   fmt.Sprintf("❌ Usuário não encontrado!: %v", err),
+				Text:   "❌ Usuário não encontrado!",
 			})
 			return nil
 		}
@@ -134,6 +140,10 @@ func SetAdminHandlerTelego(app Deps) telegohandler.Handler {
 		if upt.Message == nil {
 			return nil
 		}
+		// Tier owner-only (auditoria S1).
+		if !app.requireOwner(ctx, upt, "toggle_admin") {
+			return nil
+		}
 
 		args := strings.Fields(upt.Message.Text)
 		if len(args) < 2 {
@@ -153,6 +163,9 @@ func SetAdminHandlerTelego(app Deps) telegohandler.Handler {
 			})
 			return nil
 		}
+		if !app.guardToggleTarget(ctx, upt, "toggle_admin", userID) {
+			return nil
+		}
 
 		isAdmin, err := app.UserService.UpdateUserAdmin(ctx, userID)
 		if err != nil {
@@ -162,6 +175,9 @@ func SetAdminHandlerTelego(app Deps) telegohandler.Handler {
 			})
 			return nil
 		}
+
+		app.audit(ctx, upt, "toggle_admin", fmt.Sprintf("user:%d", userID),
+			map[string]any{"is_admin": isAdmin, "via": "telegram"})
 
 		var msg string
 		if isAdmin {

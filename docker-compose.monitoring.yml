@@ -1,0 +1,74 @@
+# Monitoramento OPCIONAL e separado (Pacote 3 — observabilidade).
+# O bot NÃO depende disto para funcionar: sem subir este compose,
+# nada muda no comportamento. Subir com:
+#   docker compose -f docker-compose.monitoring.yml up -d
+# Pré-requisito: METRICS_SCRAPE_TOKEN definido no .env do bot e o
+# mesmo valor em monitoring/prometheus/metrics_token.txt (gitignored).
+# Ver docs/MONITORAMENTO.md.
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: prometheus_freddybot
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=2GB
+      - --web.enable-lifecycle
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      # Bot rodando no host (porta 7000). Se o bot rodar em container
+      # na mesma rede, troque o target em prometheus.yml.
+      - "host.docker.internal:host-gateway"
+    networks:
+      - monitoring-network
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    container_name: alertmanager_freddybot
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    networks:
+      - monitoring-network
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    container_name: grafana_freddybot
+    restart: unless-stopped
+    environment:
+      # Defina GRAFANA_ADMIN_PASSWORD no ambiente/.env antes de subir;
+      # sem isso o Grafana usa a senha padrão "admin" (troque no 1º login).
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - monitoring-network
+
+networks:
+  monitoring-network:
+    driver: bridge
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:

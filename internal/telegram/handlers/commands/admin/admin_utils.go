@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	userModes "github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
@@ -15,6 +16,10 @@ func ToggleMaintenceHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
 		if update.Message == nil {
+			return nil
+		}
+		// Tier owner-only (auditoria S1).
+		if !app.requireOwner(ctx, update, "toggle_maintenance") {
 			return nil
 		}
 
@@ -26,6 +31,9 @@ func ToggleMaintenceHandlerTelego(app Deps) telegohandler.Handler {
 			})
 			return nil
 		}
+
+		app.audit(ctx, update, "toggle_maintenance", "server",
+			map[string]any{"maintenance": maintenance, "via": "telegram"})
 
 		var msg string
 		if maintenance {
@@ -48,9 +56,12 @@ func ToggleMaintenceHandlerTelego(app Deps) telegohandler.Handler {
 
 func CheckBotAdminHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
-		const targetBotID = 5986082367
-		const targetBotUser = "@XavolaBot"
+		targetBotID := config.AuditTargetBotID
+		targetBotUser := config.AuditTargetBotUser
 		bot := ctx.Bot()
+		if update.Message == nil {
+			return nil
+		}
 
 		channels, err := app.ChannelService.GetAllChannels(ctx)
 		if err != nil {
@@ -78,6 +89,7 @@ func CheckBotAdminHandlerTelego(app Deps) telegohandler.Handler {
 		var foundChannels []FoundChannel
 		var mu sync.Mutex
 		count := 0
+		unknownCount := 0
 
 		chQueue := make(chan *userModes.Channel, len(channels))
 		for i := range channels {
@@ -101,7 +113,11 @@ func CheckBotAdminHandlerTelego(app Deps) telegohandler.Handler {
 						UserID: targetBotID,
 					})
 
-					if err == nil {
+					if err != nil {
+						mu.Lock()
+						unknownCount++
+						mu.Unlock()
+					} else {
 						status := member.MemberStatus()
 						if status == telego.MemberStatusAdministrator || status == telego.MemberStatusCreator {
 							info := fmt.Sprintf(
@@ -125,12 +141,29 @@ func CheckBotAdminHandlerTelego(app Deps) telegohandler.Handler {
 		}
 		wg.Wait()
 
-		if count == 0 {
+		unknownNote := ""
+		if unknownCount > 0 {
+			unknownNote = fmt.Sprintf("\n⚠️ %d canais inconclusivos (erro ao verificar).", unknownCount)
+		}
+		editStatus := func(text string) {
+			if statusMsg == nil {
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+					ChatID:    update.Message.Chat.ChatID(),
+					Text:      text,
+					ParseMode: telego.ModeHTML,
+				})
+				return
+			}
 			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				MessageID: statusMsg.MessageID,
-				Text:      fmt.Sprintf("✅ O bot %s não foi encontrado como admin em nenhum canal.", targetBotUser),
+				Text:      text,
+				ParseMode: telego.ModeHTML,
 			})
+		}
+
+		if count == 0 {
+			editStatus(fmt.Sprintf("✅ O bot %s não foi encontrado como admin em nenhum canal.%s", targetBotUser, unknownNote))
 			return nil
 		}
 
@@ -144,12 +177,7 @@ func CheckBotAdminHandlerTelego(app Deps) telegohandler.Handler {
 			userGroups[fc.OwnerID] = append(userGroups[fc.OwnerID], fc.Info)
 		}
 
-		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
-			ChatID:    update.Message.Chat.ChatID(),
-			MessageID: statusMsg.MessageID,
-			Text:      fmt.Sprintf("🤖 <b>Bot %s encontrado em %d canais!</b>\nListando resultados por usuário:", targetBotUser, count),
-			ParseMode: telego.ModeHTML,
-		})
+		editStatus(fmt.Sprintf("🤖 <b>Bot %s encontrado em %d canais!</b>\nListando resultados por usuário:%s", targetBotUser, count, unknownNote))
 
 		for _, ownerID := range userOrder {
 			owner, _ := app.UserService.GetUserByID(ctx, ownerID)

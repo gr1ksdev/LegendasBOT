@@ -20,6 +20,9 @@ func GetAllChannelsHandlerTelego(app Deps) telegohandler.Handler {
 		const chunkSize = 50
 		offset := 0
 		bot := ctx.Bot()
+		if update.Message == nil {
+			return nil
+		}
 
 		for {
 			channels, total, err := app.ChannelService.GetAllChannelsPaginated(ctx, chunkSize, offset)
@@ -71,12 +74,15 @@ func GetAllChannelsHandlerTelego(app Deps) telegohandler.Handler {
 func GetInfoChannelHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
-		channelIDStr := strings.TrimSpace(update.Message.Text[len("/info"):])
+		if update.Message == nil || update.Message.From == nil {
+			return nil
+		}
+		channelIDStr := commandArgs(update.Message.Text, "info")
 		channelID, err := strconv.ParseInt(channelIDStr, 10, 64)
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   fmt.Sprintf("❌ ID inválido: %v", err),
+				Text:   "❌ ID inválido.",
 			})
 			return nil
 		}
@@ -85,7 +91,7 @@ func GetInfoChannelHandlerTelego(app Deps) telegohandler.Handler {
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   fmt.Sprintf("❌ Canal não encontrado!: %v", err),
+				Text:   "❌ Canal não encontrado!",
 			})
 			return nil
 		}
@@ -144,7 +150,19 @@ func GetInfoChannelHandlerTelego(app Deps) telegohandler.Handler {
 func AddChannelCommandHandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
-		botInfo, _ := bot.GetMe(ctx)
+		if update.Message == nil {
+			return nil
+		}
+		// B7: GetMe pode falhar — sem checar, botInfo.Username panicava.
+		botInfo, err := bot.GetMe(ctx)
+		if err != nil || botInfo == nil {
+			logger.ErrorCtx(ctx.Context(), "ADMIN", "Erro ao buscar dados do bot no /add: %v", err)
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "❌ Não foi possível buscar os dados do bot.",
+			})
+			return nil
+		}
 
 		msgText := strings.TrimSpace(update.Message.Text)
 		args := strings.SplitN(msgText, " ", 3)
@@ -179,14 +197,14 @@ func AddChannelCommandHandlerTelego(c Deps) telegohandler.Handler {
 
 		channelInfo, err := bot.GetChat(ctx, &telego.GetChatParams{ChatID: telego.ChatID{ID: channelID}})
 		if err != nil {
-			logger.Error("ADMIN", "Erro ao buscar canal: %v", err)
+			logger.ErrorCtx(ctx.Context(), "ADMIN", "Erro ao buscar canal: %v", err)
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{ChatID: update.Message.Chat.ChatID(), Text: "❌ Erro ao buscar informações do canal."})
 			return nil
 		}
 
 		ownerInfo, err := bot.GetChat(ctx, &telego.GetChatParams{ChatID: telego.ChatID{ID: ownerID}})
 		if err != nil {
-			logger.Error("ADMIN", "Erro ao buscar usuário: %v", err)
+			logger.ErrorCtx(ctx.Context(), "ADMIN", "Erro ao buscar usuário: %v", err)
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{ChatID: update.Message.Chat.ChatID(), Text: "❌ Erro ao buscar informações do usuário."})
 			return nil
 		}
@@ -215,11 +233,13 @@ func AddChannelCommandHandlerTelego(c Deps) telegohandler.Handler {
 
 		channel, err := c.ChannelService.CreateChannelWithDefaults(ctx, channelID, channelInfo.Title, inviteURL, newPackCaption, defaultCaption, ownerID)
 		if err != nil {
-			logger.Error("ADMIN", "Erro ao criar canal: %v", err)
+			logger.ErrorCtx(ctx.Context(), "ADMIN", "Erro ao criar canal: %v", err)
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{ChatID: update.Message.Chat.ChatID(), Text: "❌ Erro ao salvar canal."})
 			return nil
 		}
 
+		c.audit(ctx, update, "add_channel", fmt.Sprintf("channel:%d", channelID),
+			map[string]any{"owner_id": ownerID, "via": "telegram"})
 		miniApp := miniapp.GenerateMiniAppUrl(fmt.Sprintf("%d", ownerID), fmt.Sprintf("%d", channelID))
 		msg := fmt.Sprintf("✅ Canal salvo com sucesso - (%s - %d)\n\n%s", channel.Title, channel.ID, miniApp)
 
@@ -235,12 +255,15 @@ func AddChannelCommandHandlerTelego(c Deps) telegohandler.Handler {
 func RemoveChannelHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
-		channelIDStr := strings.TrimSpace(update.Message.Text[len("/remove"):])
+		if update.Message == nil {
+			return nil
+		}
+		channelIDStr := commandArgs(update.Message.Text, "remove")
 		channelID, err := strconv.ParseInt(channelIDStr, 10, 64)
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   fmt.Sprintf("❌ ID inválido: %v", err),
+				Text:   "❌ ID inválido.",
 			})
 			return nil
 		}
@@ -249,7 +272,7 @@ func RemoveChannelHandlerTelego(app Deps) telegohandler.Handler {
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   fmt.Sprintf("❌ Canal não encontrado!: %v", err),
+				Text:   "❌ Canal não encontrado!",
 			})
 			return nil
 		}
@@ -257,11 +280,13 @@ func RemoveChannelHandlerTelego(app Deps) telegohandler.Handler {
 		if err = app.ChannelService.DisconnectChannel(ctx, channel.OwnerID, channelID); err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   fmt.Sprintf("❌ Não foi possivel deletar o canal: %v", err),
+				Text:   "❌ Não foi possivel deletar o canal.",
 			})
 			return nil
 		}
 
+		app.audit(ctx, update, "remove_channel", fmt.Sprintf("channel:%d", channelID),
+			map[string]any{"owner_id": channel.OwnerID, "via": "telegram"})
 		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      "✅ Canal excluído com sucesso!",
@@ -277,7 +302,10 @@ func RemoveChannelHandlerTelego(app Deps) telegohandler.Handler {
 func RegisterTransferHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
-		input := strings.TrimSpace(update.Message.Text[len("/transfer"):])
+		if update.Message == nil {
+			return nil
+		}
+		input := commandArgs(update.Message.Text, "transfer")
 		parts := strings.Fields(input)
 		if len(parts) < 2 {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
@@ -287,20 +315,27 @@ func RegisterTransferHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
-		channelID, _ := strconv.ParseInt(parts[0], 10, 64)
-		newOwnerID, _ := strconv.ParseInt(parts[1], 10, 64)
+		channelID, errCh := strconv.ParseInt(parts[0], 10, 64)
+		newOwnerID, errOwn := strconv.ParseInt(parts[1], 10, 64)
+		if errCh != nil || errOwn != nil {
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID: update.Message.Chat.ChatID(),
+				Text:   "❌ IDs inválidos.",
+			})
+			return nil
+		}
 
 		channel, err := app.ChannelService.GetChannelByID(ctx, channelID)
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   fmt.Sprintf("❌ Canal não encontrado!: %v", err),
+				Text:   "❌ Canal não encontrado!",
 			})
 			return nil
 		}
 
 		tgUser, err := bot.GetChat(ctx, &telego.GetChatParams{ChatID: telego.ChatID{ID: newOwnerID}})
-		if err != nil || tgUser.FirstName == "" {
+		if err != nil || tgUser == nil || tgUser.FirstName == "" {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   fmt.Sprintf("❌ ID de usuário inválido: %d", newOwnerID),
@@ -317,6 +352,8 @@ func RegisterTransferHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
+		app.audit(ctx, update, "transfer_channel", fmt.Sprintf("channel:%d", channelID),
+			map[string]any{"from_owner_id": channel.OwnerID, "to_owner_id": newOwnerID, "via": "telegram"})
 		msg := fmt.Sprintf(
 			"✅ <b>Transferência realizada com sucesso!</b>\n<b>Canal:</b> %s\n<b>ID:</b> %d\n<b>Novo Dono:</b> %s (%d)\n\n🔗 <a href=\"%s\">Abrir painel do canal</a>",
 			html.EscapeString(channel.Title),

@@ -21,6 +21,19 @@ func NewUserCaptionTemplateService(repo *repositories.UserCaptionTemplateReposit
 }
 
 func (s *UserCaptionTemplateService) Create(ctx context.Context, userID int64, code, caption, reactions string) (*models.UserCaptionTemplate, error) {
+	if err := validateCode(code); err != nil {
+		return nil, err
+	}
+	if err := validateCaptionText(caption); err != nil {
+		return nil, err
+	}
+	count, err := s.repo.CountByUser(ctx, userID)
+	if err != nil {
+		return nil, errors.Internal(err)
+	}
+	if count >= maxCaptionTemplatesPerUser {
+		return nil, errors.BadRequest("Limite de templates por usuário atingido")
+	}
 	id := fmt.Sprintf("uct_%d_%d", time.Now().UnixNano(), userID)
 	tpl := &models.UserCaptionTemplate{
 		ID:        id,
@@ -56,6 +69,12 @@ func (s *UserCaptionTemplateService) GetByUserAndCode(ctx context.Context, userI
 }
 
 func (s *UserCaptionTemplateService) Update(ctx context.Context, userID int64, id, code, caption, reactions string) error {
+	if err := validateCode(code); err != nil {
+		return err
+	}
+	if err := validateCaptionText(caption); err != nil {
+		return err
+	}
 	tpl, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return errors.ErrNotFound
@@ -72,6 +91,9 @@ func (s *UserCaptionTemplateService) Update(ctx context.Context, userID int64, i
 }
 
 func (s *UserCaptionTemplateService) UpdateLayout(ctx context.Context, userID int64, id string, layout [][]types.ButtonLayoutItem) error {
+	if layoutButtonCount(layout) > maxButtonsPerTemplate {
+		return errors.BadRequest("Layout com botões demais")
+	}
 	tpl, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return errors.ErrNotFound
@@ -109,6 +131,16 @@ func (s *UserCaptionTemplateService) Delete(ctx context.Context, id string, user
 }
 
 func (s *UserCaptionTemplateService) CreateButton(ctx context.Context, input types.UserCaptionTemplateButtonInput) (*models.UserCaptionTemplateButton, error) {
+	if err := validateButtonFields(input.NameButton, input.ButtonURL, input.Style); err != nil {
+		return nil, err
+	}
+	count, err := s.repo.CountButtons(ctx, input.OwnerTemplateID)
+	if err != nil {
+		return nil, errors.Internal(err)
+	}
+	if count >= maxButtonsPerTemplate {
+		return nil, errors.BadRequest("Limite de botões por template atingido")
+	}
 	button := &models.UserCaptionTemplateButton{
 		ButtonID:        input.ButtonID,
 		NameButton:      input.NameButton,
@@ -118,7 +150,7 @@ func (s *UserCaptionTemplateService) CreateButton(ctx context.Context, input typ
 		PositionY:       input.PositionY,
 		OwnerTemplateID: input.OwnerTemplateID,
 	}
-	err := s.repo.WithTransaction(ctx, func(tx *gorm.DB) error {
+	err = s.repo.WithTransaction(ctx, func(tx *gorm.DB) error {
 		return tx.Create(button).Error
 	})
 	if err != nil {
@@ -128,6 +160,9 @@ func (s *UserCaptionTemplateService) CreateButton(ctx context.Context, input typ
 }
 
 func (s *UserCaptionTemplateService) UpdateButton(ctx context.Context, templateID, buttonID, name, url, style string) error {
+	if err := validateButtonFields(name, url, style); err != nil {
+		return err
+	}
 	return s.repo.WithTransaction(ctx, func(tx *gorm.DB) error {
 		updates := map[string]interface{}{
 			"name_button": name,

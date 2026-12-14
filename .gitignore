@@ -70,3 +70,6 @@ Release
 CHANGELOG.md
 docs/*
 !docs/*.md
+
+# Token de scrape do Prometheus (segredo local, ver docs/MONITORAMENTO.md)
+monitoring/prometheus/metrics_token.txt

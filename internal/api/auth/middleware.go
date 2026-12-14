@@ -13,25 +13,31 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 )
 
 func AuthMiddlewareJWT(v Deps, tokens *TokenService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		tokenStr, err := c.Cookie("token")
-		if err != nil {
-			// Fallback para header Authorization se o cookie falhar
-			authHeader := c.GetHeader("Authorization")
-			if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
-				tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
-			} else {
+		// Bearer tem prioridade: cookie velho/expirado não pode
+		// sombrear um Bearer válido (auditoria Pacote 2).
+		tokenStr := ""
+		if authHeader := c.GetHeader("Authorization"); strings.HasPrefix(authHeader, "Bearer ") {
+			tokenStr = strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+		}
+		if tokenStr == "" {
+			cookieToken, err := c.Cookie("token")
+			if err != nil || cookieToken == "" {
+				metrics.RecordAuthFailure("jwt", "missing_token")
 				c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Acesso não autorizado"))
 				return
 			}
+			tokenStr = cookieToken
 		}
 
 		claims, err := tokens.ValidateToken(tokenStr)
 		if err != nil {
+			metrics.RecordAuthFailure("jwt", "invalid_token")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Sessão expirada ou inválida"))
 			return
 		}
@@ -40,12 +46,27 @@ func AuthMiddlewareJWT(v Deps, tokens *TokenService) gin.HandlerFunc {
 		user, err := v.UserService.GetUserByID(c.Request.Context(), claims.UserID)
 		if err != nil {
 			// Se o usuário não existir no banco, invalidamos o acesso
+			metrics.RecordAuthFailure("jwt", "user_not_found")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Usuário não encontrado ou inativo"))
 			return
 		}
 
 		if user.IsBlacklisted {
+			metrics.RecordAuthFailure("jwt", "blacklisted")
 			c.AbortWithStatusJSON(http.StatusForbidden, types.NewErrorResponse("Você está na blacklist e seu acesso foi bloqueado."))
+			return
+		}
+
+		// Revogação: o `tv` do token precisa ser a versão atual do
+		// usuário. Logout, blacklist e toggle de admin incrementam a
+		// versão no banco e derrubam todos os tokens anteriores.
+		currentTV := user.TokenVersion
+		if currentTV <= 0 {
+			currentTV = 1 // legado pré-0004
+		}
+		if claims.TV != currentTV {
+			metrics.RecordAuthFailure("jwt", "revoked_token")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Sessão expirada ou inválida"))
 			return
 		}
 
@@ -69,12 +90,14 @@ func RequireRole(roles ...Role) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userRole, exists := c.Get("role")
 		if !exists {
+			metrics.RecordAuthFailure("role", "missing_role")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Cargo não identificado"))
 			return
 		}
 
 		role, ok := userRole.(Role)
 		if !ok {
+			metrics.RecordAuthFailure("role", "invalid_role")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Cargo com formato inválido"))
 			return
 		}
@@ -92,6 +115,7 @@ func RequireRole(roles ...Role) gin.HandlerFunc {
 			return
 		}
 
+		metrics.RecordAuthFailure("role", "forbidden")
 		c.AbortWithStatusJSON(http.StatusForbidden, types.NewErrorResponse("Você não tem permissão para esta ação"))
 	}
 }
@@ -141,6 +165,7 @@ func AuthorizeChannel(v Deps) gin.HandlerFunc {
 		}
 
 		if channel.OwnerID != userID {
+			metrics.RecordAuthFailure("channel", "forbidden")
 			c.AbortWithStatusJSON(http.StatusForbidden, types.NewErrorResponse("Você não tem permissão para gerenciar este canal"))
 			return
 		}

@@ -51,6 +51,9 @@ func InitDB() (*gorm.DB, error) {
 		return nil, err
 	}
 	db.Config.Logger = logger.Default.LogMode(logger.Silent)
+	if err := db.Use(metricsPlugin{}); err != nil {
+		customLogger.Warn("DATABASE", "Plugin de metricas do banco nao registrado: %v", err)
+	}
 
 	// Habilitar Foreign Keys no SQLite
 	if isSQLite {

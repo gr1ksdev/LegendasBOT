@@ -4,8 +4,16 @@ services:
     image: redis:alpine
     container_name: redis_freddybot
     restart: always
-    # AOF: fila de broadcast/dedup sobrevivem a restart do container
-    command: ["redis-server", "--appendonly", "yes"]
+    # AOF: fila de broadcast/dedup sobrevivem a restart do container.
+    # maxmemory com noeviction: cheio, escrita nova falha (cache é
+    # best-effort e fila tem teto próprio) em vez de evictar fila
+    # durável sem TTL. REDIS_PASSWORD (opcional, recomendado em prod):
+    # inclua a mesma senha na URL do REDIS_HOST do app
+    # (redis://:SENHA@redis:6379).
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction $${REDIS_PASSWORD:+--requirepass \"$$REDIS_PASSWORD\"}"]
+    mem_limit: 640m
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
@@ -17,6 +25,7 @@ services:
     image: postgres:17
     container_name: postgres_freddybot
     restart: always
+    mem_limit: 1g
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD é obrigatória (defina no .env)}

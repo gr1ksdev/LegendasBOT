@@ -30,7 +30,7 @@ func renderDraftsList(ctx context.Context, c Deps, bot *telego.Bot, update teleg
 
 	templates, err := c.PostTemplateService.ListTemplates(ctx, userID)
 	if err != nil {
-		logger.Error("BOT", "Erro ao buscar rascunhos do usuário: %v", err)
+		logger.ErrorCtx(ctx, "BOT", "Erro ao buscar rascunhos do usuário: %v", err)
 		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "❌ Erro ao buscar rascunhos.",

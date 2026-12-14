@@ -14,6 +14,12 @@ func CheckBlacklistMiddlewareTelego(c Deps) telegohandler.Handler {
 		if upt.ChannelPost != nil || upt.EditedChannelPost != nil {
 			return ctx.Next(upt)
 		}
+		// Eventos de membro (bot adicionado/removido) não são
+		// interação do usuário e o autor pode não estar cadastrado;
+		// o vínculo em si reautoriza no add-yes.
+		if upt.MyChatMember != nil || upt.ChatMember != nil {
+			return ctx.Next(upt)
+		}
 
 		userID := GetUpdateUserIDTelego(upt)
 		if userID == 0 {
@@ -27,7 +33,21 @@ func CheckBlacklistMiddlewareTelego(c Deps) telegohandler.Handler {
 
 		user, err := c.UserService.GetUserByID(ctx, userID)
 		if err != nil || user == nil {
-			return ctx.Next(upt)
+			// Fail-closed: erro de banco não libera quem pode estar
+			// na blacklist. Usuário novo (não cadastrado) também é
+			// barrado aqui — o saveUser roda antes e cadastra quem
+			// interage; /start e /ouvidoria continuam liberados abaixo.
+			if upt.Message != nil && (strings.HasPrefix(upt.Message.Text, "/start") || strings.HasPrefix(upt.Message.Text, "/ouvidoria")) {
+				return ctx.Next(upt)
+			}
+			if upt.CallbackQuery != nil {
+				_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
+					CallbackQueryID: upt.CallbackQuery.ID,
+					Text:            "⚠️ Não foi possível verificar seu acesso agora. Tente novamente em instantes.",
+					ShowAlert:       true,
+				})
+			}
+			return nil
 		}
 
 		if !user.IsBlacklisted {

@@ -25,6 +25,16 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 		}
 		opts.ScheduleTime = fmt.Sprintf("%02d:%02d", h, m)
 	}
+	if opts.ScheduleType == "weekly" {
+		if len(opts.ScheduleDays) == 0 {
+			return nil, apperrors.BadRequest("selecione ao menos um dia da semana")
+		}
+		for _, day := range opts.ScheduleDays {
+			if day < 0 || day > 6 {
+				return nil, apperrors.BadRequest("dia da semana inválido")
+			}
+		}
+	}
 	if opts.ScheduleType == "interval" {
 		if opts.IntervalMin < 5 {
 			return nil, apperrors.BadRequest("intervalo mínimo é 5 minutos")
@@ -46,6 +56,9 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 			}
 			opts.WindowStart = fmt.Sprintf("%02d:%02d", sh, sm)
 			opts.WindowEnd = fmt.Sprintf("%02d:%02d", eh, em)
+			if opts.WindowStart == opts.WindowEnd {
+				return nil, apperrors.BadRequest("início e fim da janela não podem ser iguais")
+			}
 		}
 	}
 
@@ -69,18 +82,11 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 		}
 		nextRunAt = nextRun
 	} else if opts.ScheduleType == "interval" {
+		nextRunAt = time.Now().Add(time.Duration(opts.IntervalMin) * time.Minute).UTC()
 		if opts.WindowStart != "" {
-			brazilTZ := utils.BrazilTZ()
-			now := time.Now().In(brazilTZ)
-			startH, startM := parseHHMM(opts.WindowStart)
-			windowStart := time.Date(now.Year(), now.Month(), now.Day(), startH, startM, 0, 0, brazilTZ)
-			if now.Before(windowStart) {
-				nextRunAt = windowStart.UTC()
-			} else {
-				nextRunAt = time.Now().Add(time.Duration(opts.IntervalMin) * time.Minute).UTC()
-			}
-		} else {
-			nextRunAt = time.Now().Add(time.Duration(opts.IntervalMin) * time.Minute).UTC()
+			// Primeira execução também respeita a janela (inclusive
+			// overnight), não só as seguintes.
+			nextRunAt = adjustToWindow(nextRunAt, opts.WindowStart, opts.WindowEnd).UTC()
 		}
 	}
 

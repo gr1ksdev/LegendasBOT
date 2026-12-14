@@ -21,7 +21,7 @@ func ChosenInlineResultHandlerTelego(c Deps) telegohandler.ChosenInlineResultHan
 			key := fmt.Sprintf("pb_inline_map:%s", inlineMessageID)
 			err := c.CacheService.Set(ctx, key, sessionID, 24*time.Hour)
 			if err != nil {
-				logger.Error("BOT", "❌ Erro ao salvar mapeamento inline no Redis: %v", err)
+				logger.ErrorCtx(ctx.Context(), "BOT", "❌ Erro ao salvar mapeamento inline no Redis: %v", err)
 			}
 		}
 
@@ -44,7 +44,7 @@ func InlineHandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 
 		state, err := c.CacheService.GetPostBuilderSession(ctx, id)
 		if err != nil || state == nil {
-			logger.Warn("BOT", "InlineHandler: Sessão %s não encontrada ou expirada", id)
+			logger.WarnCtx(ctx.Context(), "BOT", "InlineHandler: Sessão %s não encontrada ou expirada", id)
 			_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 				InlineQueryID: inlineQuery.ID,
 				Results: []telego.InlineQueryResult{
@@ -219,7 +219,7 @@ func InlineHandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 			CacheTime:     0,
 			IsPersonal:    true,
 		}); err != nil {
-			logger.Error("BOT", "Erro ao responder Inline Query: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao responder Inline Query: %v", err)
 		}
 
 		return nil

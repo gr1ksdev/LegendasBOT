@@ -21,14 +21,14 @@ func StagePreflightTelego(c Deps) StageTelego {
 		// 1. Basic Filters
 		botInfo, err := pCtx.Bot.GetMe(pCtx.Ctx)
 		if err != nil || botInfo == nil {
-			logger.Error("PIPELINE", "❌ Falha ao obter dados do Bot em GetMe: %v", err)
+			logger.ErrorCtx(pCtx.Ctx, "PIPELINE", "❌ Falha ao obter dados do Bot em GetMe: %v", err)
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusError, map[string]any{"reason": "get_me_failed"}, err)
 			pCtx.StopPipeline = true
 			return nil
 		}
 
 		if post.ViaBot != nil && post.ViaBot.ID == botInfo.ID {
-			logger.Bot("⏭️ Ignoring inline message.")
+			logger.BotCtx(pCtx.Ctx, "⏭️ Ignoring inline message.")
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "via_bot"}, nil)
 			pCtx.StopPipeline = true
 			return nil
@@ -37,21 +37,19 @@ func StagePreflightTelego(c Deps) StageTelego {
 		// Evita loop infinito: ignora mensagens enviadas pelo proprio bot
 		// (ex: separador sticker/emoji enviado pelo bot ao canal)
 		if post.From != nil && post.From.ID == botInfo.ID {
-			logger.Bot("⏭️ Ignorando mensagem do proprio bot (ID: %d)", post.MessageID)
+			logger.BotCtx(pCtx.Ctx, "⏭️ Ignorando mensagem do proprio bot (ID: %d)", post.MessageID)
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "bot_own_message"}, nil)
 			pCtx.StopPipeline = true
 			return nil
 		}
-		// Verificacao adicional: se o bot acabou de enviar um separador para este canal
-		// (ChannelPost de canais tem From=nil, entao o check acima nao pega)
-		if lastTime, ok := BotLastSeparatorSent.Load(post.Chat.ID); ok {
-			elapsed := time.Since(lastTime.(time.Time))
-			if elapsed < 3*time.Second {
-				logger.Bot("⏭️ Ignorando ChannelPost do proprio separador (canal %d, ha %.1fs)", post.Chat.ID, elapsed.Seconds())
-				recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "bot_separator_message"}, nil)
-				pCtx.StopPipeline = true
-				return nil
-			}
+		// Anti-loop do separador: só ignora o post que É o separador
+		// enviado pelo bot (ID rastreado). Post legítimo logo após o
+		// separador NÃO é mais descartado pela janela de tempo.
+		if isBotSeparatorPost(post, nil, time.Now()) {
+			logger.BotCtx(pCtx.Ctx, "⏭️ Ignorando ChannelPost do proprio separador (canal %d)", post.Chat.ID)
+			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "bot_separator_message"}, nil)
+			pCtx.StopPipeline = true
+			return nil
 		}
 
 		maintenance, _ := c.ServerService.GetMaintenance(pCtx.Ctx)
@@ -64,17 +62,27 @@ func StagePreflightTelego(c Deps) StageTelego {
 		// 2. Load Channel
 		channel, err := c.ChannelService.GetChannelWithRelations(pCtx.Ctx, post.Chat.ID)
 		if err != nil {
-			logger.Error("PIPELINE", "❌ Canal %d não encontrado no banco: %v", post.Chat.ID, err)
+			logger.ErrorCtx(pCtx.Ctx, "PIPELINE", "❌ Canal %d não encontrado no banco: %v", post.Chat.ID, err)
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "channel_not_found"}, err)
 			pCtx.StopPipeline = true
 			return nil
 		}
 		pCtx.Channel = channel
-		logger.Bot("📁 Canal carregado: %s (%d)", channel.Title, channel.ID)
+		logger.BotCtx(pCtx.Ctx, "📁 Canal carregado: %s (%d)", channel.Title, channel.ID)
+
+		// Separador de outra instância (sem ID rastreado aqui):
+		// conteúdo idêntico ao separador dentro da janela também é
+		// o próprio separador, não post legítimo.
+		if isBotSeparatorPost(post, channel, time.Now()) {
+			logger.BotCtx(pCtx.Ctx, "⏭️ Ignorando ChannelPost do proprio separador (canal %d, conteúdo)", post.Chat.ID)
+			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "bot_separator_message"}, nil)
+			pCtx.StopPipeline = true
+			return nil
+		}
 
 		// 3. Blacklist Check
 		if channel.Owner != nil && channel.Owner.IsBlacklisted {
-			logger.Bot("🚫 Canal %d ignorado: Proprietário está na Blacklist", channel.ID)
+			logger.BotCtx(pCtx.Ctx, "🚫 Canal %d ignorado: Proprietário está na Blacklist", channel.ID)
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "owner_blacklisted", "owner_id": channel.OwnerID}, nil)
 			pCtx.StopPipeline = true
 			return nil
@@ -86,23 +94,23 @@ func StagePreflightTelego(c Deps) StageTelego {
 		// 5. Detect Message Type
 		pCtx.MessageType = GetMessageTypeTelego(post)
 		if pCtx.MessageType == "" {
-			logger.Bot("⏭️ Tipo de mensagem não suportado ignorado")
+			logger.BotCtx(pCtx.Ctx, "⏭️ Tipo de mensagem não suportado ignorado")
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "unsupported_message_type"}, nil)
 			pCtx.StopPipeline = true
 			return nil
 		}
-		logger.Bot("📝 Tipo detectado: %s", pCtx.MessageType)
+		logger.BotCtx(pCtx.Ctx, "📝 Tipo detectado: %s", pCtx.MessageType)
 
 		// 6. Check Permissions
 		pm := GetPermissionManager()
 		pCtx.Permissions = pm.CheckPermissions(channel, pCtx.MessageType)
 		if !pCtx.Permissions.CanEdit && !pCtx.Permissions.CanAddButtons {
-			logger.Error("PIPELINE", "❌ Sem permissões de Edição ou Botões para o canal %d (Tipo: %s)", channel.ID, pCtx.MessageType)
+			logger.ErrorCtx(pCtx.Ctx, "PIPELINE", "❌ Sem permissões de Edição ou Botões para o canal %d (Tipo: %s)", channel.ID, pCtx.MessageType)
 			recordChannelPostEvent(c, pCtx, "permission_missing", services.ChannelEventStatusSkipped, map[string]any{"can_edit": false, "can_add_buttons": false}, nil)
 			pCtx.StopPipeline = true
 			return nil
 		}
-		logger.Bot("⚖️ Permissões: Edit=%v, Buttons=%v", pCtx.Permissions.CanEdit, pCtx.Permissions.CanAddButtons)
+		logger.BotCtx(pCtx.Ctx, "⚖️ Permissões: Edit=%v, Buttons=%v", pCtx.Permissions.CanEdit, pCtx.Permissions.CanAddButtons)
 
 		return nil
 	}
@@ -137,7 +145,7 @@ func syncMetadataTelego(pCtx *ProcessingContextTelego, c Deps) {
 
 		if hasChanges {
 			if err := c.ChannelService.UpdateChannelBasicInfoAndFirstButton(updateCtx, updatedChannel); err != nil {
-				logger.Error("PIPELINE", "❌ Error saving metadata for %d: %v", post.Chat.ID, err)
+				logger.ErrorCtx(pCtx.Ctx, "PIPELINE", "❌ Error saving metadata for %d: %v", post.Chat.ID, err)
 				recordChannelPostEvent(c, pCtx, "metadata_updated", services.ChannelEventStatusError, map[string]any{"title_changed": titleChanged, "username_changed": usernameChanged}, err)
 			} else {
 				recordChannelPostEvent(c, pCtx, "metadata_updated", services.ChannelEventStatusInfo, map[string]any{"title_changed": titleChanged, "username_changed": usernameChanged}, nil)

@@ -41,14 +41,14 @@ func HandlerTelego(c Deps) telegohandler.Handler {
 		}
 
 		if chatID == 0 && messageID == 0 && inlineMessageID == "" {
-			logger.Warn("VOTE", "Recebido callback de voto sem identificador de mensagem: %v", update.CallbackQuery.ID)
+			logger.WarnCtx(ctx.Context(), "VOTE", "Recebido callback de voto sem identificador de mensagem: %v", update.CallbackQuery.ID)
 			return nil
 		}
 
 		// 1. Registrar/Alternar voto no banco de dados
 		added, _, err := c.VoteService.ToggleVote(ctx, chatID, messageID, inlineMessageID, update.CallbackQuery.From.ID, votedEmoji)
 		if err != nil {
-			logger.Error("VOTE", "Erro ao processar voto no banco: %v", err)
+			logger.ErrorCtx(ctx.Context(), "VOTE", "Erro ao processar voto no banco: %v", err)
 			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "Erro ao computar voto.",
@@ -69,7 +69,7 @@ func HandlerTelego(c Deps) telegohandler.Handler {
 		// 2. Buscar contagens atualizadas para todos os emojis desta mensagem
 		counts, err := c.VoteService.GetVoteCounts(ctx, chatID, messageID, inlineMessageID)
 		if err != nil {
-			logger.Error("VOTE", "Erro ao buscar contagens: %v", err)
+			logger.ErrorCtx(ctx.Context(), "VOTE", "Erro ao buscar contagens: %v", err)
 			return nil
 		}
 
@@ -162,7 +162,7 @@ func HandlerTelego(c Deps) telegohandler.Handler {
 			if err != nil {
 				errStr := err.Error()
 				if !strings.Contains(errStr, "message is not modified") {
-					logger.Error("VOTE", "Erro ao editar teclado: %v", err)
+					logger.ErrorCtx(ctx.Context(), "VOTE", "Erro ao editar teclado: %v", err)
 				}
 			}
 		}

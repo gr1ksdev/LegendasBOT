@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -84,22 +85,28 @@ func (s *Service) Get(ctx context.Context, key string, dest interface{}) error {
 	// 1. Tenta L1 (Local)
 	if val, found := localCache.Get(key); found {
 		if data, ok := val.([]byte); ok {
+			metrics.RecordCache("generic", "l1", "hit")
 			return json.Unmarshal(data, dest)
 		}
 	}
+	metrics.RecordCache("generic", "l1", "miss")
 
 	client := GetRedisClient()
 	if client == nil {
+		metrics.RecordCache("generic", "l2", "error")
 		return fmt.Errorf("redis unavailable")
 	}
 
 	data, err := client.Get(ctx, key).Result()
 	if err != nil {
 		if err == redis.Nil {
+			metrics.RecordCache("generic", "l2", "miss")
 			return fmt.Errorf("cache miss")
 		}
+		metrics.RecordCache("generic", "l2", "error")
 		return fmt.Errorf("failed to get from cache: %w", err)
 	}
+	metrics.RecordCache("generic", "l2", "hit")
 
 	// Salva no L1 para a próxima (serializado para manter consistência no Get genérico)
 	localCache.Set(key, []byte(data), 5*time.Minute)
@@ -132,8 +139,15 @@ func (s *Service) Set(ctx context.Context, key string, value interface{}, expira
 		return fmt.Errorf("failed to marshal value: %w", err)
 	}
 
-	// Salva no L1 também para consistência
-	localCache.Set(key, data, expiration)
+	// L1 com TTL curto e teto: antes o Set gravava no L1 com o TTL
+	// cheio do Redis (foto 24h em RAM, sobrescrevendo o TTL de 30min
+	// pretendido pelo chamador). Quem quer objeto tipado no L1 grava
+	// explicitamente; aqui só o JSON por até 5min.
+	l1TTL := expiration
+	if l1TTL <= 0 || l1TTL > 5*time.Minute {
+		l1TTL = 5 * time.Minute
+	}
+	localCache.Set(key, data, l1TTL)
 
 	return client.Set(ctx, key, data, expiration).Err()
 }

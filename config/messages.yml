@@ -353,7 +353,7 @@
   text: "<b>🔑 Assumir Controle do Canal</b>\n<blockquote>📌 Canal: <i>{channelName}</i>\n🔗 ID do Canal: <code>{channelId}</code>\n👤 Cadastrado por: <i>{ownerName}\n             - ID: {ownerId})</i></blockquote>\n<b>🔹 Se você for o administrador principal deste canal e deseja assumir o controle, clique em 'Assumir Controle'. Após a confirmação, você será o único responsável pelas configurações do bot neste canal.</b>"
   buttons:
     - - text: "✅ Aceitar"
-        callback_data: "accept.claim:{sessionKey}"
+        callback_data: "accept-claim:{sessionKey}"
       - text: "❌ Cancelar"
         callback_data: "config:{channelId}"
 

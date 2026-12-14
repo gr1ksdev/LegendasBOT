@@ -11,6 +11,9 @@ import (
 func AdminHelpHandlerTelego(app Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
+		if update.Message == nil {
+			return nil
+		}
 		msg := `👨‍💻 <b>Painel de Administração</b>
 
 <b>Comandos de Listagem:</b>

@@ -94,7 +94,10 @@ func (s *Service) SavePostBuilderSession(ctx context.Context, state PostBuilderS
 }
 
 func (s *Service) SetPostBuilderSession(ctx context.Context, id string, state PostBuilderState, expiration time.Duration) error {
-	client := GetRedisClient()
+	client := s.client()
+	if client == nil {
+		return redis.Nil
+	}
 	key := fmt.Sprintf("pb_session:%s", id)
 
 	data, err := json.Marshal(state)
@@ -106,13 +109,19 @@ func (s *Service) SetPostBuilderSession(ctx context.Context, id string, state Po
 }
 
 func (s *Service) DeletePostBuilderSession(ctx context.Context, id string) error {
-	client := GetRedisClient()
+	client := s.client()
+	if client == nil {
+		return redis.Nil
+	}
 	key := fmt.Sprintf("pb_session:%s", id)
 	return client.Del(ctx, key).Err()
 }
 
 func (s *Service) GetPostBuilderSession(ctx context.Context, id string) (*PostBuilderState, error) {
-	client := GetRedisClient()
+	client := s.client()
+	if client == nil {
+		return nil, redis.Nil
+	}
 
 	key := fmt.Sprintf("pb_session:%s", id)
 	data, err := client.Get(ctx, key).Result()

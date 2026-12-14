@@ -9,12 +9,18 @@ import (
 	"github.com/google/uuid"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
 const (
 	ChannelEventSourceChannelPost = "channel_post"
 	ChannelEventSourcePostBuilder = "post_builder"
+	// ChannelEventSourceAdminAudit registra ações administrativas
+	// (auditoria S1): quem fez, o quê e sobre qual alvo. Não passa
+	// pelo toggle LogsEnabled — auditoria não pode ser desligada
+	// pela própria superfície que ela vigia.
+	ChannelEventSourceAdminAudit = "admin_audit"
 
 	ChannelEventStatusSuccess = "success"
 	ChannelEventStatusError   = "error"
@@ -71,13 +77,41 @@ func (s *ChannelEventService) SetLogsEnabledFunc(fn func(ctx context.Context) bo
 }
 
 func (s *ChannelEventService) Record(ctx context.Context, input ChannelEventRecordInput) {
+	s.record(ctx, input, false)
+}
+
+// RecordAdminAudit registra uma ação administrativa (S1) no log
+// estruturado e, se o serviço estiver disponível, na tabela de
+// eventos com source=admin_audit. target descreve o alvo (ex.:
+// "user:123", "channel:-100...", "config"); metadata leva detalhes
+// não sensíveis (nunca segredos, links de backup ou conteúdo de
+// broadcast). Falha ao gravar não bloqueia a ação, mas fica logada.
+func (s *ChannelEventService) RecordAdminAudit(ctx context.Context, actorID int64, action, target string, metadata map[string]any) {
+	logger.WarnCtx(ctx, "AUDIT", "actor=%d action=%s target=%s", actorID, action, target)
+	if s == nil {
+		return
+	}
+	md := map[string]any{"target": target}
+	for k, v := range metadata {
+		md[k] = v
+	}
+	s.record(ctx, ChannelEventRecordInput{
+		ActorID:   actorID,
+		Source:    ChannelEventSourceAdminAudit,
+		EventType: action,
+		Status:    ChannelEventStatusInfo,
+		Metadata:  md,
+	}, true)
+}
+
+func (s *ChannelEventService) record(ctx context.Context, input ChannelEventRecordInput, force bool) {
 	if ctx == nil {
 		ctx = context.Background() // defensivo: chamador sem ctx
 	}
 	if s == nil || s.repo == nil {
 		return
 	}
-	if s.isLogsEnabled != nil && !s.isLogsEnabled(ctx) {
+	if !force && s.isLogsEnabled != nil && !s.isLogsEnabled(ctx) {
 		return
 	}
 	if strings.TrimSpace(input.Source) == "" || strings.TrimSpace(input.EventType) == "" {
@@ -85,6 +119,27 @@ func (s *ChannelEventService) Record(ctx context.Context, input ChannelEventReco
 	}
 	if input.Status == "" {
 		input.Status = ChannelEventStatusInfo
+	}
+
+	// Negócio: eventos por fonte/status (listas fechadas) e posts do
+	// PostBuilder (o channel_post conta no pipeline, o scheduler no
+	// executor — aqui só o que nasce como evento).
+	source := input.Source
+	if source != ChannelEventSourceChannelPost && source != ChannelEventSourcePostBuilder {
+		source = "other"
+	}
+	status := input.Status
+	switch status {
+	case ChannelEventStatusSuccess, ChannelEventStatusError, ChannelEventStatusSkipped, ChannelEventStatusInfo:
+	default:
+		status = "other"
+	}
+	metrics.Inc("business_channel_events_total", "Eventos de canal por fonte e status.",
+		metrics.Labels{"source": source, "status": status})
+	if input.EventType == "postbuilder_sent_to_channel" {
+		metrics.RecordPost("post_builder", "sent")
+	} else if input.EventType == "postbuilder_failed" {
+		metrics.RecordPost("post_builder", "failed")
 	}
 
 	metadata := ""
@@ -130,7 +185,7 @@ func (s *ChannelEventService) Record(ctx context.Context, input ChannelEventReco
 	logCtx, cancel := context.WithTimeout(baseCtx, 3*time.Second)
 	defer cancel()
 	if err := s.repo.Create(logCtx, event); err != nil {
-		logger.Warn("CHANNEL_EVENTS", "Falha ao registrar evento %s/%s: %v", input.Source, input.EventType, err)
+		logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Falha ao registrar evento %s/%s: %v", input.Source, input.EventType, err)
 	}
 }
 
@@ -160,11 +215,11 @@ func (s *ChannelEventService) CleanupOld(ctx context.Context, retentionDays int)
 	cutoff := time.Now().AddDate(0, 0, -retentionDays)
 	deleted, err := s.repo.DeleteOlderThan(ctx, cutoff)
 	if err != nil {
-		logger.Warn("CHANNEL_EVENTS", "Falha ao limpar eventos antigos: %v", err)
+		logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Falha ao limpar eventos antigos: %v", err)
 		return
 	}
 	if deleted > 0 {
-		logger.Info("CHANNEL_EVENTS", "Eventos antigos removidos: %d", deleted)
+		logger.InfoCtx(ctx, "CHANNEL_EVENTS", "Eventos antigos removidos: %d", deleted)
 	}
 }
 
@@ -174,10 +229,10 @@ func (s *ChannelEventService) DeleteAll(ctx context.Context) (int64, error) {
 	}
 	deleted, err := s.repo.DeleteAll(ctx)
 	if err != nil {
-		logger.Warn("CHANNEL_EVENTS", "Falha ao excluir todos os eventos: %v", err)
+		logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Falha ao excluir todos os eventos: %v", err)
 		return 0, err
 	}
-	logger.Info("CHANNEL_EVENTS", "Todos os eventos foram excluídos: %d registros", deleted)
+	logger.InfoCtx(ctx, "CHANNEL_EVENTS", "Todos os eventos foram excluídos: %d registros", deleted)
 	return deleted, nil
 }
 
@@ -192,9 +247,9 @@ func (s *ChannelEventService) StartCleanupScheduler(ctx context.Context, getRete
 	cleanup := func() {
 		claimed, err := claimChannelEventsCleanup(ctx)
 		if err != nil {
-			logger.Warn("CHANNEL_EVENTS", "Claim de limpeza indisponível (%v), limpando sem coordenação (fail-open)", err)
+			logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Claim de limpeza indisponível (%v), limpando sem coordenação (fail-open)", err)
 		} else if !claimed {
-			logger.Info("CHANNEL_EVENTS", "Limpeza já reivindicada por outra instância nesta janela, pulando")
+			logger.InfoCtx(ctx, "CHANNEL_EVENTS", "Limpeza já reivindicada por outra instância nesta janela, pulando")
 			return
 		}
 		retention := ChannelEventRetentionDays

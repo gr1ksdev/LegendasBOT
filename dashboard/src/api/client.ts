@@ -7,12 +7,21 @@ export class ApiError extends Error {
     }
 }
 
+const csrfToken = (): string => {
+    const match = document.cookie.match(/(?:^|; )csrf_token=([^;]*)/);
+    return match ? decodeURIComponent(match[1]) : '';
+};
+
 export const apiFetch = async (url: string, options: RequestInit = {}) => {
+    const method = (options.method || 'GET').toUpperCase();
     const response = await fetch(url, {
         ...options,
         credentials: 'include',
         headers: {
             'Content-Type': 'application/json',
+            // Double-submit CSRF: o servidor exige header == cookie
+            // nas mutações autenticadas por cookie.
+            ...(method !== 'GET' && method !== 'HEAD' ? { 'X-CSRF-Token': csrfToken() } : {}),
             ...(options.headers || {}),
         },
     });

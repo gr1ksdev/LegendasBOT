@@ -9,7 +9,7 @@ COPY dashboard/ ./
 RUN npm run build
 
 # Estagio 2: build do servidor (Go)
-FROM golang:1.25.7-alpine AS builder
+FROM golang:1.26-alpine AS builder
 WORKDIR /app
 
 RUN apk add --no-cache git

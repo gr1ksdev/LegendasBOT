@@ -30,7 +30,7 @@ func HandlerTelego(c Deps) telegohandler.Handler {
 				})
 				return nil
 			}
-			logger.Error("BOT", "Erro ao buscar usuário: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao buscar usuário: %v", err)
 			return nil
 		}
 
@@ -44,7 +44,7 @@ func HandlerTelego(c Deps) telegohandler.Handler {
 				})
 				return nil
 			}
-			logger.Error("BOT", "Erro ao buscar countChannel: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao buscar countChannel: %v", err)
 			return nil
 		}
 

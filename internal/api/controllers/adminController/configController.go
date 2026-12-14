@@ -24,16 +24,20 @@ func NewConfigController(container Deps) *ConfigController {
 func (ctrl *ConfigController) GetConfig(ctx *gin.Context) {
 	config, err := ctrl.container.ServerService.GetConfig(ctx)
 	if err != nil {
-		logger.Error("API", "Erro ao buscar configurações no ServerService: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao buscar configurações no ServerService: %v", err)
 		ctx.Error(errors.New(http.StatusInternalServerError, "Erro ao buscar configurações"))
 		return
 	}
 
-	logger.Bot("Configuração recuperada com sucesso")
+	logger.BotCtx(ctx.Request.Context(), "Configuração recuperada com sucesso")
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToServerConfigDTO(config)))
 }
 
 func (ctrl *ConfigController) UpdateConfig(ctx *gin.Context) {
+	// Config global é tier owner-only (auditoria S1).
+	if !requireOwner(ctx, ctrl.container, "update_config") {
+		return
+	}
 	var body struct {
 		Maintenance             bool   `json:"maintence"`
 		ForceJoin               bool   `json:"forceJoin"`
@@ -47,12 +51,12 @@ func (ctrl *ConfigController) UpdateConfig(ctx *gin.Context) {
 	}
 
 	if err := ctx.ShouldBindJSON(&body); err != nil {
-		logger.Error("API", "Erro ao fazer bind do JSON no UpdateConfig: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao fazer bind do JSON no UpdateConfig: %v", err)
 		ctx.Error(errors.BadRequest("Dados inválidos"))
 		return
 	}
 
-	logger.Bot("Recebendo atualização de configuração: %+v", body)
+	logger.BotCtx(ctx.Request.Context(), "Recebendo atualização de configuração: %+v", body)
 
 	fixedKey := strings.TrimSpace(body.FixedPostBuilderKey)
 	if fixedKey == "" {
@@ -88,7 +92,7 @@ func (ctrl *ConfigController) UpdateConfig(ctx *gin.Context) {
 
 	config, err := ctrl.container.ServerService.UpdateConfig(ctx, body.Maintenance, body.ForceJoin, body.GlobalDefaultCaption, body.GlobalNewPackCaption, body.FixedPostBuilderEnabled, fixedKey, fixedPayload, body.LogRetentionDays, logsEnabled)
 	if err != nil {
-		logger.Error("API", "Erro ao atualizar configuração no ServerService: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao atualizar configuração no ServerService: %v", err)
 		ctx.Error(errors.New(http.StatusInternalServerError, "Erro ao atualizar configurações"))
 		return
 	}
@@ -99,15 +103,20 @@ func (ctrl *ConfigController) UpdateConfig(ctx *gin.Context) {
 
 	if config.FixedPostBuilderEnabled {
 		if err := ctrl.container.CacheService.SetPostBuilderSession(ctx, config.FixedPostBuilderKey, fixedState, 0); err != nil {
-			logger.Error("API", "Erro ao sincronizar PostBuilder fixo no Redis: %v", err)
+			logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao sincronizar PostBuilder fixo no Redis: %v", err)
 			ctx.Error(errors.New(http.StatusInternalServerError, "Configuração salva, mas falhou ao sincronizar PostBuilder fixo"))
 			return
 		}
 	} else {
 		if err := ctrl.container.CacheService.DeletePostBuilderSession(ctx, config.FixedPostBuilderKey); err != nil {
-			logger.Error("API", "Erro ao remover PostBuilder fixo do Redis: %v", err)
+			logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao remover PostBuilder fixo do Redis: %v", err)
 		}
 	}
 
+	ctrl.container.ChannelEventService.RecordAdminAudit(ctx.Request.Context(), actorID(ctx),
+		"update_config", "config", map[string]any{
+			"maintenance": body.Maintenance,
+			"force_join":  body.ForceJoin,
+		})
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToServerConfigDTO(config), "Configurações atualizadas com sucesso"))
 }

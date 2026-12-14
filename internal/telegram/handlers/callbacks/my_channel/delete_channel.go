@@ -19,7 +19,7 @@ func AskDeleteChannelHandlerTelego(c Deps) telegohandler.Handler {
 		userId := update.CallbackQuery.From.ID
 		session, err := c.CacheService.GetSelectedChannel(ctx, userId)
 		if err != nil {
-			logger.Error("BOT", "Erro ao pegar sessão: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao pegar sessão: %v", err)
 			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Seção Expirada. Selecione o canal novamente!",
@@ -30,7 +30,7 @@ func AskDeleteChannelHandlerTelego(c Deps) telegohandler.Handler {
 
 		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, session)
 		if err != nil {
-			logger.Error("BOT", "Erro ao buscar canal: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao buscar canal: %v", err)
 			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
@@ -76,7 +76,7 @@ func ConfirmDeleteChannelHandlerTelego(c Deps) telegohandler.Handler {
 		userId := update.CallbackQuery.From.ID
 		session, err := c.CacheService.GetDeleteChannel(ctx, userId)
 		if err != nil {
-			logger.Error("BOT", "Erro ao criar sessão: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao criar sessão: %v", err)
 			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Seção Expirada. Selecione o canal novamente!",
@@ -87,7 +87,7 @@ func ConfirmDeleteChannelHandlerTelego(c Deps) telegohandler.Handler {
 
 		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, session)
 		if err != nil {
-			logger.Error("BOT", "Erro ao buscar canal: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao buscar canal: %v", err)
 			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
@@ -98,7 +98,7 @@ func ConfirmDeleteChannelHandlerTelego(c Deps) telegohandler.Handler {
 
 		err = c.ChannelService.DisconnectChannel(ctx, userId, session)
 		if err != nil {
-			logger.Error("BOT", "Erro ao excluir canal: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao excluir canal: %v", err)
 			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao excluir canal. Tente novamente!",

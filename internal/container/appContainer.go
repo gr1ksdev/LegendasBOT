@@ -11,6 +11,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/internal/database"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
+	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -24,6 +25,10 @@ type BroadcastButton struct {
 }
 
 type BroadcastJob struct {
+	// ID único do job: torna ack/claim não-ambíguos entre jobs
+	// idênticos para o mesmo chat (auditoria Pacote 2). Jobs legados
+	// na fila sem ID continuam processáveis (claim pela hash do raw).
+	ID        string            `json:"id,omitempty"`
 	ChatID    int64             `json:"chat_id"`
 	Text      string            `json:"text"`
 	ImageUrl  string            `json:"image_url,omitempty"`
@@ -34,6 +39,12 @@ type BroadcastJob struct {
 	// RateLimitWaits conta esperas por flood control (429) já feitas.
 	// Não queima Attempts; só existe como trava contra loop infinito.
 	RateLimitWaits int `json:"rate_limit_waits,omitempty"`
+	// EnqueuedAt é o instante do primeiro enqueue (preservado em
+	// retry): marca a entrada na fila (idade na dead-letter) e
+	// alimenta a idade do job mais antigo no /metrics. Jobs antigos
+	// sem o campo reportam idade desconhecida (série ausente),
+	// nunca zero.
+	EnqueuedAt time.Time `json:"enqueued_at,omitempty"`
 }
 
 type AppContainer struct {
@@ -54,6 +65,7 @@ type AppContainer struct {
 	ServerService        *services.ServerService
 	ChannelEventService  *services.ChannelEventService
 	EmojiService         *services.EmojiService
+	RetentionService     *services.RetentionService
 
 	// ## SCHEDULER & AUTODELETE ## \\
 	SchedulerService           *services.SchedulerService
@@ -157,6 +169,7 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 		VoteService:          voteService,
 		ServerService:        serverService,
 		ChannelEventService:  channelEventService,
+		RetentionService:     services.NewRetentionService(repositories.NewRetentionRepository(db)),
 
 		// Emoji
 		EmojiService: emojiService,
@@ -184,15 +197,16 @@ func (c *AppContainer) StartBackground(ctx context.Context) {
 	c.startOnce.Do(func() {
 		c.syncFixedPostBuilderSession(ctx)
 		go c.ChannelEventService.StartCleanupScheduler(ctx, c.ServerService.GetLogRetentionDays)
+		go c.RetentionService.StartCleanupScheduler(ctx)
 		c.startBroadcastWorkers(ctx, 5)
 
 		// Reconstruir filas Redis no startup a partir dos registros pendentes no PostgreSQL
 		if err := c.SchedulerService.RebuildQueue(ctx); err != nil {
-			logger.Error("APP", "Erro ao reconstruir fila do scheduler: %v", err)
+			logger.ErrorCtx(ctx, "APP", "Erro ao reconstruir fila do scheduler: %v", err)
 		}
 
 		if err := c.AutoDeleteService.RebuildQueue(ctx); err != nil {
-			logger.Error("APP", "Erro ao reconstruir fila do autodelete: %v", err)
+			logger.ErrorCtx(ctx, "APP", "Erro ao reconstruir fila do autodelete: %v", err)
 		}
 
 		go c.SchedulerService.Start(ctx)
@@ -203,7 +217,7 @@ func (c *AppContainer) StartBackground(ctx context.Context) {
 func (c *AppContainer) syncFixedPostBuilderSession(ctx context.Context) {
 	config, err := c.ServerService.GetConfig(ctx)
 	if err != nil {
-		logger.Error("APP", "Erro ao carregar PostBuilder fixo: %v", err)
+		logger.ErrorCtx(ctx, "APP", "Erro ao carregar PostBuilder fixo: %v", err)
 		return
 	}
 
@@ -218,21 +232,21 @@ func (c *AppContainer) syncFixedPostBuilderSession(ctx context.Context) {
 
 	var state cache.PostBuilderState
 	if err := json.Unmarshal([]byte(config.FixedPostBuilderPayload), &state); err != nil {
-		logger.Warn("APP", "Payload do PostBuilder fixo inválida, restaurando padrão: %v", err)
+		logger.WarnCtx(ctx, "APP", "Payload do PostBuilder fixo inválida, restaurando padrão: %v", err)
 		config.FixedPostBuilderPayload = database.DefaultFixedPostBuilderPayload()
 		config.FixedPostBuilderEnabled = true
 		if err := c.ServerService.SaveConfig(ctx, config); err != nil {
-			logger.Error("APP", "Erro ao salvar reparo do PostBuilder fixo: %v", err)
+			logger.ErrorCtx(ctx, "APP", "Erro ao salvar reparo do PostBuilder fixo: %v", err)
 			return
 		}
 		if err := json.Unmarshal([]byte(config.FixedPostBuilderPayload), &state); err != nil {
-			logger.Error("APP", "Payload padrão do PostBuilder fixo inválida: %v", err)
+			logger.ErrorCtx(ctx, "APP", "Payload padrão do PostBuilder fixo inválida: %v", err)
 			return
 		}
 	}
 
 	if err := c.CacheService.SetPostBuilderSession(ctx, config.FixedPostBuilderKey, state, 0); err != nil {
-		logger.Error("APP", "Erro ao sincronizar PostBuilder fixo no Redis: %v", err)
+		logger.ErrorCtx(ctx, "APP", "Erro ao sincronizar PostBuilder fixo no Redis: %v", err)
 	}
 }
 
@@ -247,20 +261,21 @@ func (c *AppContainer) sendBroadcast(ctx context.Context, job BroadcastJob) erro
 
 	if len(job.Buttons) > 0 {
 		for _, btn := range job.Buttons {
-			button := telego.InlineKeyboardButton{
+			// Só botão URL válido: callback de broadcast dispararia
+			// ação no clique do usuário (jobs legados na fila também
+			// são filtrados aqui).
+			if btn.Type != "url" || btn.Text == "" || !utils.IsValidButtonURL(btn.Value) {
+				continue
+			}
+			keyboard = append(keyboard, []telego.InlineKeyboardButton{{
 				Text: btn.Text,
-			}
-
-			if btn.Type == "url" {
-				button.URL = btn.Value
-			} else if btn.Type == "callback" {
-				button.CallbackData = btn.Value
-			}
-
-			keyboard = append(keyboard, []telego.InlineKeyboardButton{button})
+				URL:  btn.Value,
+			}})
 		}
-		replyMarkup = &telego.InlineKeyboardMarkup{
-			InlineKeyboard: keyboard,
+		if len(keyboard) > 0 {
+			replyMarkup = &telego.InlineKeyboardMarkup{
+				InlineKeyboard: keyboard,
+			}
 		}
 	}
 

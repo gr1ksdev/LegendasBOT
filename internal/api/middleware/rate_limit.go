@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -63,6 +64,43 @@ func checkMemoryRateLimit(key string, limit int, window time.Duration) bool {
 	return globalMemoryLimiter.Allow(key, limit, window)
 }
 
+// rateLimitExceeded responde 429 no formato padrão da API.
+func rateLimitExceeded(c *gin.Context) {
+	c.AbortWithStatusJSON(http.StatusTooManyRequests, types.NewErrorResponse("Muitas requisições. Tente novamente mais tarde."))
+}
+
+// checkRateLimit conta uma requisição na chave dada (Redis, com
+// fallback em memória quando strictMemoryFallback). Retorna false se
+// o limite estourou. Sem Redis e sem strict, é fail-open (comportamento
+// histórico do limite global; rotas sensíveis usam strict).
+func checkRateLimit(c *gin.Context, key string, limit int, window time.Duration, strictMemoryFallback bool) bool {
+	client := cache.GetRedisClient()
+	if client == nil {
+		if strictMemoryFallback {
+			logger.WarnCtx(c.Request.Context(), "RATELIMIT", "⚠️ Redis indisponível — usando rate limiter em memória para %s", c.FullPath())
+			return checkMemoryRateLimit(key, limit, window)
+		}
+		return true
+	}
+
+	count, err := client.Incr(c.Request.Context(), key).Result()
+	if err != nil {
+		if strictMemoryFallback {
+			logger.WarnCtx(c.Request.Context(), "RATELIMIT", "⚠️ Erro no Redis — usando rate limiter em memória para %s: %v", c.FullPath(), err)
+			return checkMemoryRateLimit(key, limit, window)
+		}
+		return true
+	}
+
+	if count == 1 {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		_ = client.Expire(ctx, key, window).Err()
+		cancel()
+	}
+
+	return count <= int64(limit)
+}
+
 // RateLimit limita a taxa de requisições por IP usando o Redis, com fallback em memória para rotas sensíveis.
 func RateLimit(limit int, window time.Duration) gin.HandlerFunc {
 	return RateLimitStrict(limit, window, false)
@@ -71,46 +109,39 @@ func RateLimit(limit int, window time.Duration) gin.HandlerFunc {
 // RateLimitStrict permite forçar o uso do rate limiter em memória caso o Redis esteja fora.
 func RateLimitStrict(limit int, window time.Duration, strictMemoryFallback bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		client := cache.GetRedisClient()
 		ip := c.ClientIP()
 		key := fmt.Sprintf("rl:%s:%s", c.FullPath(), ip)
+		strict := strictMemoryFallback || c.FullPath() == "/api/login"
+		if !checkRateLimit(c, key, limit, window, strict) {
+			rateLimitExceeded(c)
+			return
+		}
+		c.Next()
+	}
+}
 
-		if client == nil {
-			if strictMemoryFallback || c.FullPath() == "/api/login" {
-				logger.Warn("RATELIMIT", "⚠️ Redis indisponível — usando rate limiter em memória para %s (IP: %s)", c.FullPath(), ip)
-				if !checkMemoryRateLimit(key, limit, window) {
-					c.AbortWithStatusJSON(http.StatusTooManyRequests, types.NewErrorResponse("Muitas requisições. Tente novamente mais tarde."))
-					return
-				}
-			}
+// RateLimitUser limita por usuário autenticado (userID injetado pelo
+// JWT), além do limite por IP: trocar de IP/XFF não anula o teto de
+// uma conta nas rotas sensíveis (auditoria S2). Sem userID no
+// contexto (rota pública), não limita — o limite por IP cobre.
+// Sempre strict: sem Redis, cai para o limiter em memória.
+func RateLimitUser(limit int, window time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		raw, exists := c.Get("userID")
+		if !exists {
 			c.Next()
 			return
 		}
-
-		count, err := client.Incr(c.Request.Context(), key).Result()
-		if err != nil {
-			if strictMemoryFallback || c.FullPath() == "/api/login" {
-				logger.Warn("RATELIMIT", "⚠️ Erro no Redis — usando rate limiter em memória para %s: %v", c.FullPath(), err)
-				if !checkMemoryRateLimit(key, limit, window) {
-					c.AbortWithStatusJSON(http.StatusTooManyRequests, types.NewErrorResponse("Muitas requisições. Tente novamente mais tarde."))
-					return
-				}
-			}
+		userID, ok := raw.(int64)
+		if !ok || userID == 0 {
 			c.Next()
 			return
 		}
-
-		if count == 1 {
-			ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-			_ = client.Expire(ctx, key, window).Err()
-			cancel()
-		}
-
-		if count > int64(limit) {
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, types.NewErrorResponse("Muitas requisições. Tente novamente mais tarde."))
+		key := "rl:user:" + c.FullPath() + ":" + strconv.FormatInt(userID, 10)
+		if !checkRateLimit(c, key, limit, window, true) {
+			rateLimitExceeded(c)
 			return
 		}
-
 		c.Next()
 	}
 }

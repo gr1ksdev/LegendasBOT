@@ -225,9 +225,14 @@ func TestSchedulerEventDrivenExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
-	// Como bot é nil no teste, o buildAndSend tenta enviar e falha ou o post é marcado como sent/failed
-	if p.Status == "pending" {
-		t.Fatalf("Post status ainda é pending após execução, esperado sent ou failed")
+	// Como bot é nil no teste, o envio panica/falha: desde a
+	// auditoria B4 isso agenda retry (pending com backoff e
+	// retry_count), em vez de failed terminal ou preso em processing.
+	if p.Status != "pending" || p.RetryCount != 1 {
+		t.Fatalf("Post status = %q retry = %d, esperado pending com retry 1", p.Status, p.RetryCount)
+	}
+	if !p.NextRunAt.After(pastTime) {
+		t.Fatalf("next_run_at = %v, esperado backoff após %v", p.NextRunAt, pastTime)
 	}
 
 	// Encerra loop

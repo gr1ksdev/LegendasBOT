@@ -43,20 +43,12 @@ func StageMediaGroupingTelego(c Deps) StageTelego {
 			// accumulated == false: grupo já processado, ignora.
 			return nil
 		}
-		logger.Warn("BOT", "MediaGroup %s: acúmulo no Redis falhou (%v), usando acúmulo local", mediaGroupID, err)
+		logger.WarnCtx(pCtx.Ctx, "BOT", "MediaGroup %s: acúmulo no Redis falhou (%v), usando acúmulo local", mediaGroupID, err)
 
-		// Fallback local (comportamento anterior).
+		// Fallback local: acúmulo atômico por grupo (LoadOrStore) —
+		// mensagens paralelas do mesmo álbum não se sobrescrevem.
 		mgm := GetMediaGroupManagerTelego()
-		group, loaded := mgm.GetMediaGroup(mediaGroupID)
-		if !loaded {
-			group = &MediaGroupTelego{
-				Messages:           make([]MediaMessageTelego, 0, 10),
-				Processed:          false,
-				MessageEditAllowed: true,
-				ChatID:             post.Chat.ID,
-			}
-			mgm.SetMediaGroup(mediaGroupID, group)
-		}
+		group := mgm.GetOrCreateMediaGroup(mediaGroupID, post.Chat.ID)
 
 		group.mu.Lock()
 		defer group.mu.Unlock()
@@ -66,34 +58,16 @@ func StageMediaGroupingTelego(c Deps) StageTelego {
 		}
 
 		group.Messages = append(group.Messages, msg)
+		group.update = pCtx.Update
+		group.messageType = pCtx.MessageType
+		group.lastAppend = time.Now()
 
 		if group.Timer != nil {
 			group.Timer.Stop()
 		}
-
 		timeout := mediaGroupDebounce(len(group.Messages))
 		group.Timer = time.AfterFunc(timeout, func() {
-			group.mu.Lock()
-			if group.Processed {
-				group.mu.Unlock()
-				return
-			}
-			group.Processed = true
-			msgs := group.Messages
-			group.mu.Unlock()
-
-			mgm.MarkProcessed(mediaGroupID)
-			mgm.DeleteMediaGroup(mediaGroupID)
-
-			logger.Bot("📸 Media group ready Telego: %s (%d messages)", mediaGroupID, len(msgs))
-
-			messageQueue.enqueueJob(context.Background(), channelPostJob{
-				Update:        pCtx.Update,
-				MessageType:   pCtx.MessageType,
-				IsMediaGroup:  true,
-				MediaGroupID:  mediaGroupID,
-				GroupMessages: msgs,
-			})
+			flushLocalMediaGroup(mgm, mediaGroupID, group)
 		})
 
 		return nil
@@ -117,4 +91,50 @@ func getFileIDTelego(post *telego.Message) string {
 		return post.Photo[len(post.Photo)-1].FileID
 	}
 	return ""
+}
+
+// flushLocalMediaGroup fecha o álbum local. Só marca processado
+// DEPOIS do enqueue confirmar; fila cheia agenda retry limitado em
+// vez de perder o álbum.
+func flushLocalMediaGroup(mgm *MediaGroupManagerTelego, groupID string, group *MediaGroupTelego) {
+	group.mu.Lock()
+	if group.Processed {
+		group.mu.Unlock()
+		return
+	}
+	msgs := append([]MediaMessageTelego(nil), group.Messages...)
+	update := group.update
+	messageType := group.messageType
+	group.mu.Unlock()
+
+	logCtx := logger.WithUpdateID(context.Background(), int64(update.UpdateID))
+	logger.BotCtx(logCtx, "📸 Media group ready Telego: %s (%d messages)", groupID, len(msgs))
+	enqueued := messageQueue.enqueueJob(context.Background(), channelPostJob{
+		Update:        update,
+		MessageType:   messageType,
+		IsMediaGroup:  true,
+		MediaGroupID:  groupID,
+		GroupMessages: msgs,
+	})
+
+	group.mu.Lock()
+	defer group.mu.Unlock()
+	if enqueued {
+		group.Processed = true
+		mgm.MarkProcessed(groupID)
+		mgm.DeleteMediaGroup(groupID)
+		return
+	}
+	group.flushTries++
+	if group.flushTries > 30 {
+		logger.ErrorCtx(logCtx, "BOT", "MediaGroup %s: fila cheia após %d tentativas de flush, álbum descartado", groupID, group.flushTries)
+		group.Processed = true
+		mgm.MarkProcessed(groupID)
+		mgm.DeleteMediaGroup(groupID)
+		return
+	}
+	logger.WarnCtx(logCtx, "BOT", "MediaGroup %s: fila cheia no flush local, retry %d", groupID, group.flushTries)
+	group.Timer = time.AfterFunc(2*time.Second, func() {
+		flushLocalMediaGroup(mgm, groupID, group)
+	})
 }

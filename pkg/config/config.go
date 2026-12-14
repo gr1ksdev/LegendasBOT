@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -22,6 +23,14 @@ func isTestMode() bool {
 	}
 	return false
 }
+
+// Bot-alvo da auditoria /checkbot (Telegram) e GET /api/admin/audit:
+// os dois checam o MESMO bot. Antes a API checava o próprio bot
+// (GetMe) e o Telegram o @XavolaBot — resultados divergentes.
+const (
+	AuditTargetBotID   int64 = 5986082367
+	AuditTargetBotUser       = "@XavolaBot"
+)
 
 // Modos de transporte de updates do Telegram (variavel MODE).
 const (
@@ -56,8 +65,17 @@ var (
 	AppEnv               string
 	JWTIssuer            string
 	CORSAllowOrigins     []string
-	DBMaxOpenConns       int // pool do banco (DB_MAX_OPEN_CONNS, default 10)
-	DBMaxIdleConns       int // pool do banco (DB_MAX_IDLE_CONNS, default 3)
+	// TrustedProxies são os IPs/CIDRs de proxy reverso cujo
+	// X-Forwarded-For o Gin pode confiar (TRUSTED_PROXIES, separados
+	// por vírgula). Default: loopback + redes privadas (o nginx do
+	// compose e um eventual proxy na mesma rede). Sem isso o Gin
+	// confia em qualquer XFF e o rate limit por IP é anulável (S2).
+	TrustedProxies []string
+	DBMaxOpenConns int // pool do banco (DB_MAX_OPEN_CONNS, default 10)
+	DBMaxIdleConns int // pool do banco (DB_MAX_IDLE_CONNS, default 3)
+	// MetricsScrapeToken: token dedicado do Prometheus para GET /metrics
+	// (METRICS_SCRAPE_TOKEN). Vazio = só JWT admin/owner, como antes.
+	MetricsScrapeToken string
 
 	// Cloudflare R2 & Backup PostgreSQL
 	DatabaseURL         string
@@ -79,6 +97,8 @@ func Load() {
 	if err := godotenv.Load(); err != nil {
 		logger.Warn("CONFIG", "⚠️  .env não encontrado — usando variáveis de ambiente do container")
 	}
+	// LOG_LEVEL/LOG_FORMAT/LOG_COLOR podem vir do .env recém-carregado.
+	logger.ConfigureFromEnv()
 
 	TelegramBotToken = os.Getenv("TELEGRAM_BOT_TOKEN")
 	if TelegramBotToken == "" && isTestMode() {
@@ -159,6 +179,7 @@ func Load() {
 
 	JWTIssuer = defaultJWTIssuer
 	CORSAllowOrigins = parseOrigins(os.Getenv("CORS_ALLOW_ORIGINS"), AppURL)
+	TrustedProxies = parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
 
 	DBMaxOpenConns = parsePositiveIntEnv("DB_MAX_OPEN_CONNS", defaultDBMaxOpen)
 	DBMaxIdleConns = parsePositiveIntEnv("DB_MAX_IDLE_CONNS", defaultDBMaxIdle)
@@ -167,6 +188,8 @@ func Load() {
 		// normaliza aqui para o log do pool refletir o valor real.
 		DBMaxIdleConns = DBMaxOpenConns
 	}
+
+	MetricsScrapeToken = strings.TrimSpace(os.Getenv("METRICS_SCRAPE_TOKEN"))
 
 	DatabaseURL = os.Getenv("DATABASE_URL")
 	if DatabaseURL == "" {
@@ -194,6 +217,32 @@ func parsePositiveIntEnv(key string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+// defaultTrustedProxies cobre o deploy atual (nginx no compose, na
+// rede privada do Docker, e acesso local em dev) sem confiar em XFF
+// vindo direto da internet.
+var defaultTrustedProxies = []string{
+	"127.0.0.0/8",
+	"::1/128",
+	"10.0.0.0/8",
+	"172.16.0.0/12",
+	"192.168.0.0/16",
+	"fc00::/7",
+}
+
+func parseTrustedProxies(raw string) []string {
+	var proxies []string
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry != "" {
+			proxies = append(proxies, entry)
+		}
+	}
+	if len(proxies) == 0 {
+		return append([]string(nil), defaultTrustedProxies...)
+	}
+	return proxies
 }
 
 func getEnvDefault(key, fallback string) string {
@@ -289,11 +338,29 @@ func Validate() error {
 		}
 	}
 	if TelegramWebhookSecret != "" {
-		if len(TelegramWebhookSecret) < 8 || len(TelegramWebhookSecret) > 256 {
-			missing = append(missing, "TELEGRAM_WEBHOOK_SECRET (deve ter entre 8 e 256 caracteres)")
+		if len(TelegramWebhookSecret) < 32 || len(TelegramWebhookSecret) > 256 {
+			missing = append(missing, "TELEGRAM_WEBHOOK_SECRET (deve ter entre 32 e 256 caracteres)")
 		} else if !isValidWebhookSecret(TelegramWebhookSecret) {
 			missing = append(missing, "TELEGRAM_WEBHOOK_SECRET (deve conter apenas caracteres permitidos A-Z, a-z, 0-9, _ ou -)")
 		}
+	}
+
+	for _, proxy := range TrustedProxies {
+		if net.ParseIP(proxy) == nil {
+			if _, _, err := net.ParseCIDR(proxy); err != nil {
+				missing = append(missing, fmt.Sprintf("TRUSTED_PROXIES (entrada inválida %q: esperado IP ou CIDR)", proxy))
+			}
+		}
+	}
+	// CORS com credenciais nunca pode ser curinga: cookie de sessão
+	// vazaria para qualquer origem.
+	for _, origin := range CORSAllowOrigins {
+		if origin == "*" {
+			missing = append(missing, "CORS_ALLOW_ORIGINS (não pode conter '*' com credenciais; liste as origens)")
+		}
+	}
+	if MetricsScrapeToken != "" && len(MetricsScrapeToken) < 16 {
+		missing = append(missing, "METRICS_SCRAPE_TOKEN (deve ter pelo menos 16 caracteres — gere com: openssl rand -hex 32)")
 	}
 
 	if len(missing) > 0 {

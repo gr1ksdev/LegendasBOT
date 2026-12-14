@@ -76,3 +76,29 @@ func TestMetricsMiddlewareRecords(t *testing.T) {
 		t.Errorf("histograma HTTP não registrado:\n%s", out)
 	}
 }
+
+func TestNormalizeMethodClosedList(t *testing.T) {
+	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
+		if got := NormalizeMethod(m); got != m {
+			t.Errorf("NormalizeMethod(%q) = %q", m, got)
+		}
+	}
+	for _, m := range []string{"BREW", "get", "", "X-CUSTOM-METHOD-123"} {
+		if got := NormalizeMethod(m); got != "OTHER" {
+			t.Errorf("NormalizeMethod(%q) = %q, esperava OTHER", m, got)
+		}
+	}
+}
+
+func TestMetricsMiddlewareNormalizesArbitraryMethod(t *testing.T) {
+	r := setupObservabilityRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("BREW", "/ping/9", nil))
+	out := metrics.Default.Render()
+	if strings.Contains(out, `method="BREW"`) {
+		t.Errorf("método arbitrário não pode virar label:\n%s", out)
+	}
+	if !strings.Contains(out, `http_requests_total{method="OTHER",route="unmatched",status="404"}`) {
+		t.Errorf("esperava série method=OTHER:\n%s", out)
+	}
+}

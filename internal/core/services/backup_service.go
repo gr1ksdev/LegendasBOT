@@ -19,6 +19,8 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/leirbagxis/FreddyBot/internal/cache"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
@@ -93,7 +95,7 @@ func (d *PostgresDumper) Dump(ctx context.Context, destFile string) error {
 
 	if err := cmd.Run(); err != nil {
 		// Log seguro sem vazar a connection string
-		logger.Error("BACKUP", "Falha na execução do pg_dump: %v", err)
+		logger.ErrorCtx(ctx, "BACKUP", "Falha na execução do pg_dump: %v", err)
 		return fmt.Errorf("%w: %v", ErrPgDumpFailed, err)
 	}
 
@@ -116,7 +118,7 @@ func (d *PostgresDumper) Validate(ctx context.Context, dumpFile string) error {
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		logger.Error("BACKUP", "Falha na validação do pg_restore: %v", err)
+		logger.ErrorCtx(ctx, "BACKUP", "Falha na validação do pg_restore: %v", err)
 		return fmt.Errorf("%w: pg_restore --list falhou: %v", ErrValidationFailed, err)
 	}
 
@@ -124,7 +126,7 @@ func (d *PostgresDumper) Validate(ctx context.Context, dumpFile string) error {
 	for _, line := range strings.Split(toc, "\n") {
 		lower := strings.ToLower(line)
 		if strings.Contains(lower, "table data") && strings.Contains(lower, "channel_events") {
-			logger.Error("BACKUP", "Validação falhou: dump contém dados proibidos de channel_events: %s", line)
+			logger.ErrorCtx(ctx, "BACKUP", "Validação falhou: dump contém dados proibidos de channel_events: %s", line)
 			return fmt.Errorf("%w: dump contém dados da tabela channel_events", ErrValidationFailed)
 		}
 	}
@@ -250,7 +252,37 @@ func (s *BackupService) GetURLExpirationString() string {
 	return "15m"
 }
 
-func (s *BackupService) PerformBackup(ctx context.Context) (*BackupResult, error) {
+// PerformBackup executa o backup e registra métricas (resultado,
+// duração, tamanho, idade do último sucesso persistida no Redis
+// para sobreviver a restart e valer entre instâncias).
+func (s *BackupService) PerformBackup(ctx context.Context) (result *BackupResult, err error) {
+	start := time.Now()
+	defer func() {
+		outcome := "success"
+		if err != nil {
+			outcome = "failed"
+			if errors.Is(err, ErrBackupInProgress) {
+				outcome = "in_progress"
+			}
+		}
+		metrics.Inc("backup_runs_total", "Execucoes de backup por resultado.", metrics.Labels{"result": outcome})
+		metrics.ObserveJob("backup_duration_seconds", "Duracao do backup.", time.Since(start).Seconds(), metrics.Labels{"result": outcome})
+		if err == nil && result != nil {
+			metrics.SetGauge("backup_last_size_bytes", "Tamanho do ultimo backup com sucesso.", float64(result.Size), nil)
+			now := time.Now().UTC()
+			metrics.SetGauge("backup_last_success_timestamp_seconds", "Timestamp Unix do ultimo backup com sucesso.", float64(now.Unix()), nil)
+			metrics.SetGauge("backup_last_success_age_seconds", "Idade em segundos do ultimo backup com sucesso.", 0, nil)
+			if client := cache.PeekRedisClient(); client != nil {
+				setCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				_ = client.Set(setCtx, "backup:last_success:v1", now.Format(time.RFC3339), 0).Err()
+				cancel()
+			}
+		}
+	}()
+	return s.performBackup(ctx)
+}
+
+func (s *BackupService) performBackup(ctx context.Context) (*BackupResult, error) {
 	if !s.isRunning.CompareAndSwap(false, true) {
 		return nil, ErrBackupInProgress
 	}
@@ -264,7 +296,7 @@ func (s *BackupService) PerformBackup(ctx context.Context) (*BackupResult, error
 		release, acquired, err := s.lockFn(ctx)
 		switch {
 		case err != nil:
-			logger.Warn("BACKUP", "Lock distribuído indisponível (%v), seguindo com guard local (fail-open)", err)
+			logger.WarnCtx(ctx, "BACKUP", "Lock distribuído indisponível (%v), seguindo com guard local (fail-open)", err)
 		case !acquired:
 			return nil, ErrBackupInProgress
 		default:
@@ -280,7 +312,7 @@ func (s *BackupService) PerformBackup(ctx context.Context) (*BackupResult, error
 
 	tempDir, err := os.MkdirTemp("", "freddybot-backup-*")
 	if err != nil {
-		logger.Error("BACKUP", "Erro ao criar diretório temporário: %v", err)
+		logger.ErrorCtx(ctx, "BACKUP", "Erro ao criar diretório temporário: %v", err)
 		return nil, fmt.Errorf("criar diretório temporário: %w", err)
 	}
 	defer func() {
@@ -298,17 +330,17 @@ func (s *BackupService) PerformBackup(ctx context.Context) (*BackupResult, error
 	backupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	logger.Info("BACKUP", "Iniciando geração de backup: %s", filename)
+	logger.InfoCtx(ctx, "BACKUP", "Iniciando geração de backup: %s", filename)
 
 	// 1. Executar pg_dump
 	if err := s.dumper.Dump(backupCtx, filePath); err != nil {
-		logger.Error("BACKUP", "Falha na etapa pg_dump: %v", err)
+		logger.ErrorCtx(ctx, "BACKUP", "Falha na etapa pg_dump: %v", err)
 		return nil, err
 	}
 
 	// 2. Validar dump
 	if err := s.dumper.Validate(backupCtx, filePath); err != nil {
-		logger.Error("BACKUP", "Falha na validação do dump: %v", err)
+		logger.ErrorCtx(ctx, "BACKUP", "Falha na validação do dump: %v", err)
 		return nil, err
 	}
 
@@ -344,9 +376,9 @@ func (s *BackupService) PerformBackup(ctx context.Context) (*BackupResult, error
 		objectKey = filename
 	}
 
-	logger.Info("BACKUP", "Enviando backup para Cloudflare R2: %s (%d bytes)", objectKey, size)
+	logger.InfoCtx(ctx, "BACKUP", "Enviando backup para Cloudflare R2: %s (%d bytes)", objectKey, size)
 	if err := s.storage.Upload(backupCtx, objectKey, file, size); err != nil {
-		logger.Error("BACKUP", "Falha no upload para R2: %v", err)
+		logger.ErrorCtx(ctx, "BACKUP", "Falha no upload para R2: %v", err)
 		return nil, err
 	}
 
@@ -357,12 +389,12 @@ func (s *BackupService) PerformBackup(ctx context.Context) (*BackupResult, error
 	}
 	presignedURL, err := s.storage.PresignGet(backupCtx, objectKey, expiration)
 	if err != nil {
-		logger.Error("BACKUP", "Falha ao gerar presigned URL: %v", err)
+		logger.ErrorCtx(ctx, "BACKUP", "Falha ao gerar presigned URL: %v", err)
 		return nil, err
 	}
 
 	duration := time.Since(startTime)
-	logger.Info("BACKUP", "Backup concluído com sucesso em %v. SHA256: %s", duration, sha256Hex)
+	logger.InfoCtx(ctx, "BACKUP", "Backup concluído com sucesso em %v. SHA256: %s", duration, sha256Hex)
 
 	return &BackupResult{
 		Filename:    filename,

@@ -76,3 +76,46 @@ func TestRateLimitStrictFallbackMiddleware(t *testing.T) {
 		t.Errorf("Expected 429 Too Many Requests on req 3, got %d", w3.Code)
 	}
 }
+
+// S2: limite por usuário autenticado — trocar de IP não anula o teto
+// da conta; outro usuário não é afetado.
+func TestRateLimitUser(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		// Simula o JWT injetando o userID.
+		var id int64 = 111
+		if c.GetHeader("X-Test-User") == "222" {
+			id = 222
+		}
+		c.Set("userID", id)
+		c.Next()
+	})
+	r.POST("/api/admin/notice", RateLimitUser(2, time.Minute), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+
+	do := func(ip, user string) int {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("POST", "/api/admin/notice", nil)
+		req.RemoteAddr = ip + ":12345"
+		req.Header.Set("X-Test-User", user)
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	if code := do("192.0.2.1", "111"); code != http.StatusOK {
+		t.Fatalf("req1 = %d", code)
+	}
+	// Mesmo usuário, outro IP: continua contando.
+	if code := do("198.51.100.9", "111"); code != http.StatusOK {
+		t.Fatalf("req2 = %d", code)
+	}
+	if code := do("203.0.113.7", "111"); code != http.StatusTooManyRequests {
+		t.Fatalf("req3 (mesmo usuário, 3º IP) = %d, esperado 429", code)
+	}
+	// Outro usuário não compartilha o teto.
+	if code := do("192.0.2.1", "222"); code != http.StatusOK {
+		t.Fatalf("outro usuário = %d, esperado 200", code)
+	}
+}

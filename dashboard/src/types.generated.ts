@@ -209,7 +209,7 @@ export interface NoticeButton {
 
 export interface NoticeRequest {
   message?: string;
-  /** Alvo desconhecido não envia nada (sem erro). */
+  /** Alvo desconhecido é rejeitado com 400 antes de enfileirar. */
   target?: 'single' | 'user_ids' | 'channel_ids' | 'users' | 'channels' | 'all';
   targetId?: number;
   targetIds?: number[];

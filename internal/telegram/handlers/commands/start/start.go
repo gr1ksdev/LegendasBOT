@@ -124,7 +124,7 @@ func HandlerTelego(c Deps) telegohandler.Handler {
 		}
 
 		if _, err := bot.SendMessage(ctx, params); err != nil {
-			logger.Error("BOT", "erro ao enviar /start para %d: %v", userID, err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "erro ao enviar /start para %d: %v", userID, err)
 		}
 
 		return nil

@@ -11,9 +11,12 @@ info:
   description: 'API HTTP do LegendasBOT (FreddyBot V2, tag v2.0.0) usada pelo dashboard/Mini App.
 
 
-    Autenticação: JWT emitido em `POST /api/login` no cookie HttpOnly `token`; o middleware aceita o cookie
-    `token` ou o header `Authorization: Bearer <jwt>` (cookie tem prioridade). Roles derivadas do banco
-    a cada request: `user`, `admin`, `owner`. Usuário na blacklist recebe 403 em qualquer rota autenticada.
+    Autenticação: JWT emitido em `POST /api/login` no cookie HttpOnly `token`; o middleware aceita o header
+    `Authorization: Bearer <jwt>` (prioridade) ou o cookie `token`. O claim `tv` precisa casar com a versão
+    de token do usuário no banco: logout e toggle de admin/blacklist revogam sessões anteriores. Roles
+    derivadas do banco a cada request: `user`, `admin`, `owner`. Usuário na blacklist recebe 403 em qualquer
+    rota autenticada. Mutações autenticadas por cookie exigem CSRF double-submit (header `X-CSRF-Token` igual
+    ao cookie `csrf_token`) ou Origin/Referer da mesma origem/allowlist; Bearer é isento.
 
 
     Envelope padrão: `{success, message, data}` (`message`/`data` omitidos quando vazios); erros usam
@@ -102,7 +105,7 @@ paths:
       tags:
       - Observability
       operationId: getMetrics
-      summary: Métricas Prometheus
+      summary: Métricas Prometheus (JWT admin/owner ou token de scrape METRICS_SCRAPE_TOKEN)
       responses:
         '200':
           description: Exposição de métricas em texto (formato Prometheus)
@@ -169,6 +172,31 @@ paths:
             schema:
               $ref: '#/components/schemas/LoginRequest'
       security: []
+  /api/logout:
+    post:
+      tags:
+      - Auth
+      operationId: logout
+      summary: Logout com revogação de sessões
+      responses:
+        '200':
+          description: Sessões revogadas e cookies limpos
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '401': &id012
+          $ref: '#/components/responses/Unauthorized'
+      description: 'Incrementa a versão de token do usuário (claim `tv`): todos os JWTs já emitidos param de
+        valer, inclusive o desta request. Limpa os cookies `token` e `csrf_token`.'
   /api/log/client-error:
     post:
       tags:
@@ -191,8 +219,8 @@ paths:
             schema:
               type: object
               additionalProperties: true
-              description: Payload livre do frontend; o corpo bruto (máx. 16 KiB) e apenas logado, sem
-                validação de campos.
+              description: Payload livre do frontend (máx. 16 KiB); só message/source/line truncados são
+                logados, nunca o corpo bruto.
       security: []
   /api/ping:
     get:
@@ -2161,7 +2189,7 @@ paths:
       summary: Broadcast (aviso) assíncrono
       responses:
         '200':
-          description: Broadcast iniciado
+          description: Broadcast enfileirado (data.enqueued = destinatários na fila)
           content:
             application/json:
               schema:
@@ -2174,11 +2202,29 @@ paths:
                     example: true
                   message:
                     type: string
+                  data:
+                    type: object
+                    properties:
+                      enqueued:
+                        type: integer
+                      duplicate:
+                        type: boolean
+                        description: true quando a Idempotency-Key já tinha sido processada
         '400':
           $ref: '#/components/responses/BadRequest'
         '401': *id009
         '403': *id010
-      description: Responde de imediato e enfileira o envio em background (fila durável no Redis).
+      description: 'Valida antes de enfileirar (target/mensagem/botões inválidos = 400, nada é
+        enfileirado), resolve os destinatários, enfileira na fila durável e responde a contagem.
+        Header opcional Idempotency-Key: repetir o POST com a mesma chave não duplica o broadcast
+        (responde duplicate=true).'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Chave de idempotência do broadcast (deduplicada por 24h)
+        schema:
+          type: string
       requestBody:
         required: true
         content:
@@ -2218,7 +2264,7 @@ paths:
       tags:
       - Admin
       operationId: adminUpdateConfig
-      summary: Atualizar configuração global
+      summary: Atualizar configuração global (somente owner)
       responses:
         '200':
           description: Configurações atualizadas
@@ -2432,7 +2478,7 @@ paths:
       tags:
       - Admin
       operationId: adminDeleteLogs
-      summary: Apagar todos os logs
+      summary: Apagar todos os logs (somente owner)
       responses:
         '200':
           description: Sucesso
@@ -2508,7 +2554,7 @@ paths:
       tags:
       - Admin
       operationId: adminToggleUserAdmin
-      summary: Alternar flag de admin do usuário
+      summary: Alternar flag de admin do usuário (somente owner)
       responses:
         '200':
           description: Sucesso
@@ -2535,7 +2581,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401': *id009
         '403': *id010
-      description: Sem corpo; alterna (toggle) o valor atual e devolve o novo.
+      description: 'Sem corpo; alterna (toggle) o valor atual e devolve o novo. Somente o owner;
+        alvo não pode ser o owner nem o próprio ator (403).'
       parameters:
       - $ref: '#/components/parameters/UserId'
       x-required-role: *id011
@@ -2544,7 +2591,7 @@ paths:
       tags:
       - Admin
       operationId: adminToggleUserBlacklist
-      summary: Alternar blacklist do usuário
+      summary: Alternar blacklist do usuário (somente owner)
       responses:
         '200':
           description: Sucesso
@@ -2574,6 +2621,166 @@ paths:
       description: Sem corpo; alterna (toggle) o valor atual e devolve o novo.
       parameters:
       - $ref: '#/components/parameters/UserId'
+      x-required-role: *id011
+  /api/admin/dead-letters:
+    get:
+      tags:
+      - Admin
+      operationId: adminListDeadLetters
+      summary: Inspecionar dead-letter de uma fila
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                    - queue
+                    - total
+                    - items
+                    properties:
+                      queue:
+                        type: string
+                        enum:
+                        - broadcast
+                        - channelpost
+                      total:
+                        type: integer
+                        format: int64
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id009
+        '403': *id010
+      description: 'Jobs mortos (tentativas esgotadas) da fila `broadcast` (default) ou `channelpost`.
+        A lista tem teto de 1000 itens e TTL de 30 dias.'
+      parameters:
+      - name: queue
+        in: query
+        schema:
+          type: string
+          enum:
+          - broadcast
+          - channelpost
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      x-required-role: *id011
+    delete:
+      tags:
+      - Admin
+      operationId: adminClearDeadLetters
+      summary: Limpar dead-letter de uma fila
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                    - queue
+                    - cleared
+                    properties:
+                      queue:
+                        type: string
+                      cleared:
+                        type: integer
+                        format: int64
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id009
+        '403': *id010
+      parameters:
+      - name: queue
+        in: query
+        schema:
+          type: string
+          enum:
+          - broadcast
+          - channelpost
+      x-required-role: *id011
+  /api/admin/dead-letters/replay:
+    post:
+      tags:
+      - Admin
+      operationId: adminReplayDeadLetters
+      summary: Replayar dead-letter de volta para a fila
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                    - queue
+                    - replayed
+                    properties:
+                      queue:
+                        type: string
+                      replayed:
+                        type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id009
+        '403': *id010
+      description: 'Devolve até `limit` jobs mortos (default 100, máx. 1000) para a fila com tentativas
+        zeradas e ID novo.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                queue:
+                  type: string
+                  enum:
+                  - broadcast
+                  - channelpost
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
       x-required-role: *id011
 components:
   securitySchemes:
@@ -3132,7 +3339,7 @@ components:
           - users
           - channels
           - all
-          description: Alvo desconhecido não envia nada (sem erro).
+          description: Alvo desconhecido é rejeitado com 400 antes de enfileirar.
         targetId: *id013
         targetIds:
           type: array

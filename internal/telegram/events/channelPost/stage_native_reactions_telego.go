@@ -79,11 +79,11 @@ func StageNativeReactionsTelego(c Deps) StageTelego {
 		})
 
 		if err != nil {
-			logger.Warn("NATIVE_REACTIONS", "Erro ao reagir à mensagem %d: %v", messageID, err)
+			logger.WarnCtx(pCtx.Ctx, "NATIVE_REACTIONS", "Erro ao reagir à mensagem %d: %v", messageID, err)
 			return nil // tolerante a falha — não bloquear pipeline
 		}
 
-		logger.Bot("🎯 Reação nativa aplicada: %s na mensagem %d (modo: %s)", selectedEmoji, messageID, mode)
+		logger.BotCtx(pCtx.Ctx, "🎯 Reação nativa aplicada: %s na mensagem %d (modo: %s)", selectedEmoji, messageID, mode)
 		return nil
 	}
 }

@@ -49,9 +49,11 @@ func Routes(c *container.AppContainer, tokens *auth.TokenService) []routedef.Rou
 
 		// Protegidas (JWT)
 		routedef.GET(protected, "/ping", handlers.PingHandler()),
+		routedef.POST(protected, "/logout", authController.Logout),
 		routedef.GET(protected, "/me/channels", userController.GetUserChannelsController),
-		routedef.GET(protected, "/user/info/:userParams", userController.GetUserInfo),
-		routedef.POST(protected, "/channel/transfer", userController.TransferChannelController),
+		routedef.GET(protected, "/user/info/:userParams",
+			middleware.RateLimitStrict(30, time.Minute, true), userController.GetUserInfo),
+		routedef.POST(protected, "/channel/transfer", middleware.RateLimitUser(30, time.Minute), userController.TransferChannelController),
 		routedef.GET(protected, "/emoji/history", emojiController.ListEmojiHistory),
 		routedef.GET(protected, "/emoji/:id", emojiController.ServeEmoji),
 

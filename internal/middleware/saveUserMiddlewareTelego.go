@@ -28,6 +28,14 @@ func SaveUserMiddlewareTelego(c Deps) telegohandler.Handler {
 			userId = update.InlineQuery.From.ID
 			firstName = update.InlineQuery.From.FirstName
 			username = fmt.Sprintf("@%s", update.InlineQuery.From.Username)
+		} else if update.MyChatMember != nil {
+			userId = update.MyChatMember.From.ID
+			firstName = update.MyChatMember.From.FirstName
+			username = fmt.Sprintf("@%s", update.MyChatMember.From.Username)
+		} else if update.ChosenInlineResult != nil {
+			userId = update.ChosenInlineResult.From.ID
+			firstName = update.ChosenInlineResult.From.FirstName
+			username = fmt.Sprintf("@%s", update.ChosenInlineResult.From.Username)
 		}
 
 		if userId != 0 {
@@ -37,7 +45,7 @@ func SaveUserMiddlewareTelego(c Deps) telegohandler.Handler {
 				Username:  username,
 			})
 			if err != nil {
-				logger.Error("DB", "Erro ao upsert do usuário: %v", err)
+				logger.ErrorCtx(ctx.Context(), "DB", "Erro ao upsert do usuário: %v", err)
 			}
 		}
 

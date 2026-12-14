@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,10 +105,16 @@ func TestBroadcastRecoverProcessingOnStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Simula crash anterior: job preso na lista de processamento.
-	raw, _ := json.Marshal(BroadcastJob{ChatID: 99, Text: "recuperado", Attempts: 1})
+	// Simula crash anterior: job preso em processamento com claim
+	// expirado (dono morreu há mais que o lease).
+	q.claimLease = time.Minute
+	raw, _ := json.Marshal(BroadcastJob{ID: "job-crash", ChatID: 99, Text: "recuperado", Attempts: 1})
 	if err := client.RPush(ctx, BroadcastProcessingKey, raw).Err(); err != nil {
 		t.Fatalf("rpush processing: %v", err)
+	}
+	stale := "outra-instancia:" + strconv.FormatInt(time.Now().Add(-10*time.Minute).Unix(), 10)
+	if err := client.HSet(ctx, BroadcastClaimsKey, "job-crash", stale).Err(); err != nil {
+		t.Fatalf("hset claim: %v", err)
 	}
 
 	var sent atomic.Int64
@@ -246,5 +253,96 @@ func TestBroadcastRateLimitWaitsExhaustedBurnsAttempt(t *testing.T) {
 	}
 	if deadJob.Attempts != broadcastMaxAttempts {
 		t.Fatalf("esperava Attempts=%d, veio %d", broadcastMaxAttempts, deadJob.Attempts)
+	}
+}
+
+// B3: falha com ctx já cancelado (shutdown durante o backoff) ainda
+// grava o destino antes do ack — o job volta para a fila em vez de
+// sumir.
+func TestBroadcastFailureWithCancelledCtxRequeues(t *testing.T) {
+	client, q := setupBroadcastTest(t)
+	ctx := context.Background()
+
+	job := BroadcastJob{ChatID: 55, Text: "shutdown", Attempts: 0}
+	rawBytes, _ := json.Marshal(job)
+	raw := string(rawBytes)
+	if err := client.RPush(ctx, BroadcastProcessingKey, raw).Err(); err != nil {
+		t.Fatalf("rpush processing: %v", err)
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	q.handleFailure(cancelled, client, raw, job, errors.New("telegram fora do ar"))
+
+	if n, _ := client.LLen(ctx, BroadcastQueueKey).Result(); n != 1 {
+		t.Fatalf("fila = %d, esperado 1 (job reenfileirado apesar do shutdown)", n)
+	}
+	if n, _ := client.LLen(ctx, BroadcastProcessingKey).Result(); n != 0 {
+		t.Fatalf("processing = %d, esperado 0 (ack após gravar destino)", n)
+	}
+}
+
+// B3: esgotadas as tentativas com ctx cancelado, o job vai para a
+// dead-letter (destino gravado) e só então sai de processing.
+func TestBroadcastDeadLetterWithCancelledCtx(t *testing.T) {
+	client, q := setupBroadcastTest(t)
+	ctx := context.Background()
+
+	job := BroadcastJob{ChatID: 56, Text: "morto", Attempts: broadcastMaxAttempts - 1}
+	rawBytes, _ := json.Marshal(job)
+	raw := string(rawBytes)
+	if err := client.RPush(ctx, BroadcastProcessingKey, raw).Err(); err != nil {
+		t.Fatalf("rpush processing: %v", err)
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	q.handleFailure(cancelled, client, raw, job, errors.New("falha definitiva"))
+
+	if n, _ := client.LLen(ctx, BroadcastDeadKey).Result(); n != 1 {
+		t.Fatalf("dead = %d, esperado 1", n)
+	}
+	if n, _ := client.LLen(ctx, BroadcastProcessingKey).Result(); n != 0 {
+		t.Fatalf("processing = %d, esperado 0", n)
+	}
+}
+
+func TestBroadcastSnapshotDepthAndAge(t *testing.T) {
+	client, q := setupBroadcastTest(t)
+	ctx := context.Background()
+	old := BroadcastJob{ChatID: 1, Text: "velho", EnqueuedAt: time.Now().Add(-10 * time.Minute)}
+	raw, _ := json.Marshal(old)
+	if err := client.RPush(ctx, BroadcastQueueKey, raw).Err(); err != nil {
+		t.Fatal(err)
+	}
+	depths, ages, err := q.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if depths["queue"] != 1 || depths["dead"] != 0 {
+		t.Errorf("profundidades inesperadas: %v", depths)
+	}
+	if ages["queue"] < 590 || ages["queue"] > 620 {
+		t.Errorf("idade do job mais antigo ~600s esperada, veio %v", ages["queue"])
+	}
+	if ages["dead"] != 0 {
+		t.Errorf("fila vazia tem idade 0 conhecida, veio %v", ages["dead"])
+	}
+}
+
+func TestBroadcastSnapshotRedisErrorIsNotZero(t *testing.T) {
+	// Cliente apontando para porta morta: erro, sem profundidades Redis.
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: 100 * time.Millisecond, MaxRetries: 0})
+	defer client.Close()
+	q := newBroadcastQueueWithClient(client)
+	depths, _, err := q.Snapshot(context.Background())
+	if err == nil {
+		t.Fatal("snapshot com Redis fora deveria retornar erro")
+	}
+	if _, ok := depths["queue"]; ok {
+		t.Errorf("profundidade Redis desconhecida não pode virar 0: %v", depths)
+	}
+	if _, ok := depths["fallback"]; !ok {
+		t.Errorf("fallback em memória é sempre conhecido: %v", depths)
 	}
 }

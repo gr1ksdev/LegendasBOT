@@ -28,7 +28,7 @@ func renderScheduleList(ctx context.Context, c Deps, bot *telego.Bot, update tel
 
 	schedules, err := c.SchedulerService.GetUserSchedules(ctx, userID)
 	if err != nil {
-		logger.Error("BOT", "Erro ao buscar agendamentos: %v", err)
+		logger.ErrorCtx(ctx, "BOT", "Erro ao buscar agendamentos: %v", err)
 		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "❌ Erro ao buscar agendamentos.",

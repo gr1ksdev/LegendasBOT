@@ -1,0 +1,17 @@
+# Receiver padrão é nulo de propósito: alertas aparecem na UI do
+# Alertmanager/Prometheus, mas ninguém é notificado até configurar um
+# canal real (Telegram/e-mail/webhook). Exemplo de webhook comentado —
+# NÃO coloque token de bot aqui sem tratar este arquivo como segredo.
+route:
+  receiver: "null"
+  group_by: ["alertname", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: "null"
+  # - name: "webhook"
+  #   webhook_configs:
+  #     - url: "https://exemplo.invalid/alertas"
+  #       send_resolved: true

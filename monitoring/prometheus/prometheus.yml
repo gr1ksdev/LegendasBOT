@@ -1,0 +1,25 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: legendasbot
+    metrics_path: /metrics
+    scheme: http
+    # Token dedicado de scrape (METRICS_SCRAPE_TOKEN no bot).
+    # Arquivo gitignored; ver metrics_token.txt.example.
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics_token.txt
+    static_configs:
+      # Bot no host. Em container na mesma rede: troque por
+      # "<servico-do-bot>:7000" e junte as redes dos composes.
+      - targets: ["host.docker.internal:7000"]

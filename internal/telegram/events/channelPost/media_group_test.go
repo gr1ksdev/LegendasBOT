@@ -155,3 +155,52 @@ func TestNewPackStoreLocalFallbackWithoutRedis(t *testing.T) {
 		t.Fatal("fallback local não apagou")
 	}
 }
+
+// Fila cheia no flush: o álbum volta para a lista (não é marcado
+// processado nem perdido) e fecha quando a fila drena.
+func TestMediaGroupFlushRestoresWhenQueueFull(t *testing.T) {
+	client := setupMediaGroupTest(t)
+	ctx := context.Background()
+	groupID := "album-cheio"
+
+	pipe := client.Pipeline()
+	for i := 0; i < channelPostQueueCap; i++ {
+		pipe.RPush(ctx, ChannelPostQueueKey, "{}")
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		t.Fatalf("encher fila: %v", err)
+	}
+
+	for _, messageID := range []int{20, 21} {
+		_, accumulated, err := appendMediaGroupRedis(ctx, groupID,
+			MediaMessageTelego{MessageID: messageID, FileID: "f"},
+			mediaGroupContext{Update: mediaGroupUpdate(-3003, messageID, groupID), MessageType: MessageTypePhoto})
+		if err != nil || !accumulated {
+			t.Fatalf("append %d: accumulated=%v err=%v", messageID, accumulated, err)
+		}
+	}
+	scheduleMediaGroupFlush(groupID)
+
+	// Flush tenta, fila cheia: mensagens continuam acumuladas e o
+	// grupo não é marcado processado.
+	time.Sleep(400 * time.Millisecond)
+	if n, _ := client.LLen(ctx, mediaGroupMsgsKey(groupID)).Result(); n != 2 {
+		t.Fatalf("álbum deveria ter voltado para a lista, msgs=%d", n)
+	}
+	if done, _ := client.Exists(ctx, mediaGroupDoneKey(groupID)).Result(); done != 0 {
+		t.Fatal("grupo marcado processado sem enfileirar")
+	}
+
+	// Drena a fila: o loop retenta e fecha o álbum.
+	if err := client.Del(ctx, ChannelPostQueueKey).Err(); err != nil {
+		t.Fatalf("drenar fila: %v", err)
+	}
+	waitForQueue(t, "álbum enfileirado após drenar", func() bool {
+		n, _ := client.LLen(ctx, ChannelPostQueueKey).Result()
+		return n == 1
+	})
+	waitForQueue(t, "grupo marcado processado", func() bool {
+		done, _ := client.Exists(ctx, mediaGroupDoneKey(groupID)).Result()
+		return done > 0
+	})
+}

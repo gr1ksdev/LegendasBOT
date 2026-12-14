@@ -1,12 +1,16 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
+	"github.com/redis/go-redis/v9"
 )
 
 // A chave é versionada porque o payload é o JSON do model Channel:
@@ -70,65 +74,90 @@ func (s *Service) InvalidateChannel(ctx context.Context, channelID int64) error 
 }
 
 type CachedChannelPhoto struct {
-	Data        []byte `json:"data"`
-	ContentType string `json:"content_type"`
-	ETag        string `json:"etag"`
+	Data        []byte
+	ContentType string
+	ETag        string
+}
+
+// Foto de canal fora do JSON/base64 (M2): Redis guarda bytes crus com
+// header de 2 linhas (content-type, etag) na chave v2; L1 é LRU com
+// teto em bytes. Entradas v1 (JSON/base64) são ignoradas e expiram.
+const (
+	channelPhotoL1MaxBytes = 32 << 20
+	channelPhotoL1TTL      = 30 * time.Minute
+)
+
+var channelPhotoL1 = NewByteLRU(channelPhotoL1MaxBytes, channelPhotoL1TTL)
+
+func channelPhotoKey(channelID int64) string {
+	return fmt.Sprintf("channel:photo:v2:%d", channelID)
+}
+
+func encodeChannelPhoto(photo *CachedChannelPhoto) []byte {
+	header := photo.ContentType + "\n" + photo.ETag + "\n"
+	return append([]byte(header), photo.Data...)
+}
+
+func decodeChannelPhoto(raw []byte) (*CachedChannelPhoto, bool) {
+	parts := bytes.SplitN(raw, []byte("\n"), 3)
+	if len(parts) != 3 || len(parts[2]) == 0 {
+		return nil, false
+	}
+	return &CachedChannelPhoto{
+		ContentType: string(parts[0]),
+		ETag:        string(parts[1]),
+		Data:        parts[2],
+	}, true
 }
 
 func (s *Service) GetChannelPhoto(ctx context.Context, channelID int64) (*CachedChannelPhoto, error) {
-	key := fmt.Sprintf("channel:photo:v1:%d", channelID)
+	key := channelPhotoKey(channelID)
 
-	// 1. Tenta L1 (Memória local)
-	if val, found := localCache.Get(key); found {
-		if photo, ok := val.(*CachedChannelPhoto); ok {
-			return photo, nil
-		}
+	if cached, ok := channelPhotoL1.Get(key); ok {
+		return &CachedChannelPhoto{Data: cached.Data, ContentType: cached.ContentType, ETag: cached.ETag}, nil
 	}
 
-	// 2. Tenta L2 (Redis)
-	client := GetRedisClient()
+	client := s.client()
 	if client == nil {
 		return nil, fmt.Errorf("cache miss")
 	}
-
-	var photo CachedChannelPhoto
-	err := s.Get(ctx, key, &photo)
-	if err == nil {
-		localCache.Set(key, &photo, 30*time.Minute)
-		return &photo, nil
+	raw, err := client.Get(ctx, key).Bytes()
+	if err != nil {
+		return nil, err
 	}
-
-	return nil, err
+	photo, ok := decodeChannelPhoto(raw)
+	if !ok {
+		return nil, fmt.Errorf("cache miss")
+	}
+	channelPhotoL1.Put(key, photo.ContentType, photo.ETag, photo.Data)
+	return photo, nil
 }
 
 func (s *Service) SetChannelPhoto(ctx context.Context, channelID int64, photo *CachedChannelPhoto, ttl time.Duration) error {
 	if photo == nil {
 		return nil
 	}
-	key := fmt.Sprintf("channel:photo:v1:%d", channelID)
+	key := channelPhotoKey(channelID)
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
+	channelPhotoL1.Put(key, photo.ContentType, photo.ETag, photo.Data)
 
-	// Salva no L1
-	localCache.Set(key, photo, 30*time.Minute)
-
-	// Salva no L2 (Redis) se disponível
-	client := GetRedisClient()
+	client := s.client()
 	if client == nil {
 		return nil
 	}
-	return s.Set(ctx, key, photo, ttl)
+	return client.Set(ctx, key, encodeChannelPhoto(photo), ttl).Err()
 }
 
 func (s *Service) InvalidateChannelPhoto(ctx context.Context, channelID int64) error {
-	key := fmt.Sprintf("channel:photo:v1:%d", channelID)
-	localCache.Delete(key)
+	key := channelPhotoKey(channelID)
+	channelPhotoL1.Delete(key)
 	// O file_id da foto vive também na info do chat: invalida junto
 	// para não servir foto antiga pelo caminho do GetChat cacheado.
 	localCache.Delete(chatInfoKey(channelID))
 
-	client := GetRedisClient()
+	client := s.client()
 	if client != nil {
 		return client.Del(ctx, key, chatInfoKey(channelID)).Err()
 	}
@@ -186,18 +215,27 @@ func (s *Service) GetChatInfo(ctx context.Context, channelID int64) (*CachedChat
 
 	if val, found := localCache.Get(key); found {
 		if info, ok := val.(*CachedChatInfo); ok {
+			metrics.RecordCache("chat_info", "l1", "hit")
 			return info, nil
 		}
 	}
+	metrics.RecordCache("chat_info", "l1", "miss")
 
 	client := s.client()
 	if client == nil {
+		metrics.RecordCache("chat_info", "l2", "error")
 		return nil, fmt.Errorf("cache miss")
 	}
 	raw, err := client.Get(ctx, key).Result()
 	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			metrics.RecordCache("chat_info", "l2", "miss")
+		} else {
+			metrics.RecordCache("chat_info", "l2", "error")
+		}
 		return nil, err
 	}
+	metrics.RecordCache("chat_info", "l2", "hit")
 	var info CachedChatInfo
 	if err := json.Unmarshal([]byte(raw), &info); err != nil {
 		return nil, err

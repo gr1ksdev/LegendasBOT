@@ -218,3 +218,42 @@ func TestAutoDeleteQueueIsolation(t *testing.T) {
 		t.Fatalf("esperado items corretos em cada fila, obtido sched=%s, autodel=%s", schedNext.ScheduleID, autoDelNext.ScheduleID)
 	}
 }
+
+// B5: reconciliação sem Clear preserva item que já estava na fila
+// (criado por outra instância) e recupera claim stale.
+func TestAutoDeleteReconcileWithoutClear(t *testing.T) {
+	mr, svc, repo, queue, db := setupAutoDeleteTest(t)
+	defer mr.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	pending := &models.AutoDeletePost{ChannelID: 100, MessageID: 2001, DeleteAt: now.Add(time.Hour), Status: "pending"}
+	stale := &models.AutoDeletePost{ChannelID: 100, MessageID: 2002, DeleteAt: now.Add(-time.Hour), Status: "processing"}
+	for _, item := range []*models.AutoDeletePost{pending, stale} {
+		if err := repo.Create(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Claim velho: updated_at antigo.
+	if err := db.Model(&models.AutoDeletePost{}).Where("id = ?", stale.ID).
+		Update("updated_at", now.Add(-10*time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Add(ctx, "externo-1", now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.RebuildQueue(ctx); err != nil {
+		t.Fatalf("RebuildQueue: %v", err)
+	}
+	if size, _ := queue.Size(ctx); size != 3 {
+		t.Fatalf("fila = %d, esperado 3 (pendente + stale recuperado + externo preservado)", size)
+	}
+	var got models.AutoDeletePost
+	if err := db.First(&got, stale.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "pending" {
+		t.Fatalf("stale status = %q, esperado pending", got.Status)
+	}
+}

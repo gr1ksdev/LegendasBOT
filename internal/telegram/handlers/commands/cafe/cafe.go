@@ -40,6 +40,6 @@ func Send(ctx context.Context, bot *telego.Bot, chatID telego.ChatID, replyTo in
 	}
 
 	if _, err := bot.SendMessage(ctx, params); err != nil {
-		logger.Error("BOT", "erro ao enviar mensagem de doação: %v", err)
+		logger.ErrorCtx(ctx, "BOT", "erro ao enviar mensagem de doação: %v", err)
 	}
 }

@@ -125,7 +125,7 @@ func ProcessMediaGroupDispatchTelego(pCtx *ProcessingContextTelego) error {
 		return nil
 	}
 
-	logger.Bot("📦 MediaGroup dispatch: type=%s, messages=%d", pCtx.MessageType, len(pCtx.GroupMessages))
+	logger.BotCtx(pCtx.Ctx, "📦 MediaGroup dispatch: type=%s, messages=%d", pCtx.MessageType, len(pCtx.GroupMessages))
 
 	if pCtx.MessageType == MessageTypeAudio || pCtx.MessageType == MessageTypeDocument {
 		return dispatchReSendMediaGroupTelego(pCtx)
@@ -149,7 +149,7 @@ func ProcessMediaGroupDispatchTelego(pCtx *ProcessingContextTelego) error {
 		return err
 	}
 
-	logger.Bot("✅ Media Group %s (Photos/Videos) processed", pCtx.MediaGroupID)
+	logger.BotCtx(pCtx.Ctx, "✅ Media Group %s (Photos/Videos) processed", pCtx.MediaGroupID)
 	HandleSeparatorAfterDispatchTelego(pCtx)
 	return nil
 }
@@ -187,7 +187,7 @@ func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
 		}
 
 		if err != nil {
-			logger.Error("BOT", "❌ Failed to re-send media %d in group %s: %v", m.MessageID, pCtx.MediaGroupID, err)
+			logger.ErrorCtx(pCtx.Ctx, "BOT", "❌ Failed to re-send media %d in group %s: %v", m.MessageID, pCtx.MediaGroupID, err)
 			continue
 		}
 
@@ -198,7 +198,7 @@ func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
 		})
 	}
 
-	logger.Bot("✅ Media Group %s (Re-sent) processed", pCtx.MediaGroupID)
+	logger.BotCtx(pCtx.Ctx, "✅ Media Group %s (Re-sent) processed", pCtx.MediaGroupID)
 	HandleSeparatorAfterDispatchTelego(pCtx)
 	return nil
 }
@@ -207,26 +207,38 @@ func HandleSeparatorAfterDispatchTelego(pCtx *ProcessingContextTelego) {
 	if pCtx.Channel == nil || pCtx.Channel.Separator == nil {
 		hasChannel := pCtx.Channel != nil
 		hasSep := hasChannel && pCtx.Channel.Separator != nil
-		logger.Bot("🔹 Separator: nao configurado (channel=%v, separator=%v)", hasChannel, hasSep)
+		logger.BotCtx(pCtx.Ctx, "🔹 Separator: nao configurado (channel=%v, separator=%v)", hasChannel, hasSep)
 		return
 	}
 
 	sep := pCtx.Channel.Separator
-	logger.Bot("🔹 Separator: type=%s, agendando envio em 1s", sep.Type)
+	logger.BotCtx(pCtx.Ctx, "🔹 Separator: type=%s, agendando envio em 1s", sep.Type)
 
 	time.AfterFunc(1*time.Second, func() {
 		defer func() {
 			if r := recover(); r != nil {
-				logger.Error("SEPARATOR", "Panic recuperado no timer do separador: %v", r)
+				logger.ErrorCtx(pCtx.Ctx, "SEPARATOR", "Panic recuperado no timer do separador: %v", r)
 			}
 		}()
-		ctx, cancel := context.WithTimeout(pCtx.Ctx, 10*time.Second)
+		// Contexto desacoplado: o ctx do job é cancelado quando ele
+		// termina, e o timer de 1s derivava dele — o separador sumia
+		// sem retry. Prazo próprio cobre retry_after + 1 retentativa.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(pCtx.Ctx), 60*time.Second)
 		defer cancel()
 		err := ProcessSeparatorTelego(ctx, pCtx.Bot, pCtx.Channel, nil)
 		if err != nil {
-			logger.Warn("SEPARATOR", "erro ao enviar: %v", err)
+			logger.WarnCtx(pCtx.Ctx, "SEPARATOR", "erro ao enviar (%v), retentando uma vez", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			err = ProcessSeparatorTelego(ctx, pCtx.Bot, pCtx.Channel, nil)
+		}
+		if err != nil {
+			logger.WarnCtx(pCtx.Ctx, "SEPARATOR", "erro ao enviar: %v", err)
 		} else {
-			logger.Bot("🔹 Separator: enviado com sucesso")
+			logger.BotCtx(pCtx.Ctx, "🔹 Separator: enviado com sucesso")
 		}
 	})
 }
@@ -250,15 +262,13 @@ func ProcessSeparatorTelego(ctx context.Context, b *telego.Bot, channel *dbmodel
 	// ── Anti-loop: rate limit por canal ──
 	// Se enviou um separador para este canal nos ultimos 3 segundos, ignora.
 	// Isso evita que o ChannelPost do proprio separador dispare outro envio.
-	if lastTime, ok := BotLastSeparatorSent.Load(chatID); ok {
-		elapsed := time.Since(lastTime.(time.Time))
-		if elapsed < 3*time.Second {
-			logger.Bot("🔹 Separator: ignorado (rate limit, ultimo envio ha %.1fs para canal %d)", elapsed.Seconds(), chatID)
-			return nil
-		}
+	if separatorSentRecently(chatID, time.Now(), separatorRateLimit) {
+		logger.BotCtx(ctx, "🔹 Separator: ignorado (rate limit para canal %d)", chatID)
+		return nil
 	}
-	// Marca ANTES do envio para fechar a janela o mais cedo possivel
-	BotLastSeparatorSent.Store(chatID, time.Now())
+	// A marca só é gravada APÓS o envio confirmar: antes, falha de
+	// envio deixava a marca e o anti-loop descartava o próximo post
+	// legítimo do canal.
 
 	sep := channel.Separator
 
@@ -273,12 +283,17 @@ func ProcessSeparatorTelego(ctx context.Context, b *telego.Bot, channel *dbmodel
 			// Timeout por tentativa: um retry_after maior que o timeout
 			// total antigo (10s) condenava a retentativa antes dela sair.
 			sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			_, err := b.SendSticker(sendCtx, &telego.SendStickerParams{
+			sent, err := b.SendSticker(sendCtx, &telego.SendStickerParams{
 				ChatID:  telego.ChatID{ID: chatID},
 				Sticker: telego.InputFile{FileID: sep.SeparatorID},
 			})
 			cancel()
 			if err == nil {
+				messageID := 0
+				if sent != nil {
+					messageID = sent.MessageID
+				}
+				recordSeparatorSent(chatID, messageID, time.Now())
 				return nil
 			}
 			if !tgerr.IsRateLimit(err) || attempt == maxRetries-1 {
@@ -300,14 +315,20 @@ func ProcessSeparatorTelego(ctx context.Context, b *telego.Bot, channel *dbmodel
 		if sep.EmojiText == "" {
 			return nil
 		}
-		_, err := b.SendMessage(ctx, &telego.SendMessageParams{
+		sent, err := b.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID: telego.ChatID{ID: chatID},
 			Text:   sep.EmojiText,
 		})
 		if err != nil {
-			logger.Warn("SEPARATOR", "⚠️ Bot API custom emoji falhou: %v", err)
+			logger.WarnCtx(ctx, "SEPARATOR", "⚠️ Bot API custom emoji falhou: %v", err)
+			return err
 		}
-		return err
+		messageID := 0
+		if sent != nil {
+			messageID = sent.MessageID
+		}
+		recordSeparatorSent(chatID, messageID, time.Now())
+		return nil
 	}
 
 	return nil

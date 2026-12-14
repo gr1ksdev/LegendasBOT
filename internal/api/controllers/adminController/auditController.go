@@ -1,6 +1,7 @@
 package admincontroller
 
 import (
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -9,6 +10,8 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	userModes "github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/pkg/config"
+	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
 
@@ -29,15 +32,10 @@ type BulkDeleteRequest struct {
 
 func (c *AuditController) GetCheckBotAudit(ctx *gin.Context) {
 	bot := c.container.TelegoBot
-	targetBotID := int64(0)
-	if me, err := bot.GetMe(ctx.Request.Context()); err == nil && me != nil {
-		targetBotID = me.ID
-	}
-	if targetBotID == 0 {
-		targetBotID = 5986082367
-	}
+	// Mesmo alvo do /checkbot no Telegram (config.AuditTargetBotID).
+	targetBotID := config.AuditTargetBotID
 
-	channels, err := c.container.ChannelService.GetAllChannels(ctx)
+	channels, err := c.container.ChannelService.GetAllChannels(ctx.Request.Context())
 	if err != nil {
 		ctx.Error(err)
 		return
@@ -45,6 +43,7 @@ func (c *AuditController) GetCheckBotAudit(ctx *gin.Context) {
 
 	var foundChannels []userModes.Channel
 	var mu sync.Mutex
+	unknownCount := 0
 
 	chQueue := make(chan *userModes.Channel, len(channels))
 	for i := range channels {
@@ -76,7 +75,13 @@ func (c *AuditController) GetCheckBotAudit(ctx *gin.Context) {
 					UserID: targetBotID,
 				})
 
-				if err == nil {
+				if err != nil {
+					// Inconclusivo não é "não é admin": conta e
+					// expõe no header, sem mudar o JSON.
+					mu.Lock()
+					unknownCount++
+					mu.Unlock()
+				} else {
 					status := member.MemberStatus()
 					if status == telego.MemberStatusAdministrator || status == telego.MemberStatusCreator {
 						mu.Lock()
@@ -116,6 +121,10 @@ func (c *AuditController) GetCheckBotAudit(ctx *gin.Context) {
 		results = append(results, userGroups[id])
 	}
 
+	if unknownCount > 0 {
+		logger.WarnCtx(ctx.Request.Context(), "AUDIT", "checkbot: %d canais inconclusivos (erro no GetChatMember)", unknownCount)
+		ctx.Header("X-Audit-Unknown-Count", fmt.Sprintf("%d", unknownCount))
+	}
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(results))
 }
 
@@ -135,13 +144,17 @@ func (c *AuditController) BulkDeleteUserChannels(ctx *gin.Context) {
 	deletedCount := 0
 
 	for _, channelID := range req.ChannelIDs {
-		err := c.container.ChannelService.DisconnectChannel(ctx, req.UserID, channelID)
+		err := c.container.ChannelService.DisconnectChannel(ctx.Request.Context(), req.UserID, channelID)
 		if err != nil {
 			failedIDs = append(failedIDs, channelID)
 		} else {
 			deletedCount++
 		}
 	}
+
+	c.container.ChannelEventService.RecordAdminAudit(ctx.Request.Context(), actorID(ctx),
+		"bulk_delete_channels", fmt.Sprintf("user:%d", req.UserID),
+		map[string]any{"deleted": deletedCount, "failed": len(failedIDs), "requested": len(req.ChannelIDs)})
 
 	if len(failedIDs) > 0 {
 		ctx.JSON(http.StatusMultiStatus, types.NewSuccessResponse(dto.BulkDeleteResultDTO{

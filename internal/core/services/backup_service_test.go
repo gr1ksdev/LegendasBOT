@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 )
 
 type mockDBDumper struct {
@@ -459,5 +461,26 @@ func TestR2Storage_PresignedURLNoChecksumHeaders(t *testing.T) {
 
 	if !strings.Contains(url, "X-Amz-SignedHeaders=host") {
 		t.Errorf("URL presign deve assinar apenas o header host, obtido: %s", url)
+	}
+}
+
+func TestBackupMetricsRecorded(t *testing.T) {
+	svc := NewBackupServiceWithCustom(
+		BackupConfig{DatabaseURL: "postgres://u:p@localhost/db", R2BackupBucket: "b"},
+		&mockDBDumper{}, &mockObjectStorage{})
+	if _, err := svc.PerformBackup(context.Background()); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	out := metrics.Default.Render()
+	for _, want := range []string{
+		`backup_runs_total{result="success"}`,
+		`backup_duration_seconds_count{result="success"}`,
+		"backup_last_size_bytes ",
+		"backup_last_success_timestamp_seconds ",
+		"backup_last_success_age_seconds 0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("saída sem %q", want)
+		}
 	}
 }

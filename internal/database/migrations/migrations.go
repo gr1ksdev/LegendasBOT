@@ -239,6 +239,15 @@ func apply(db *gorm.DB, m migration) error {
 	err := db.Transaction(func(tx *gorm.DB) error {
 		for _, stmt := range statements {
 			if err := tx.Exec(stmt).Error; err != nil {
+				// SQLite não tem ADD COLUMN IF NOT EXISTS: em banco
+				// novo a baseline (AutoMigrate dos models atuais) já
+				// criou a coluna que a migração adiciona para bancos
+				// existentes. Só esse erro exato é tolerado; qualquer
+				// outro continua fatal. (No Postgres as migrações usam
+				// IF NOT EXISTS e nunca caem aqui.)
+				if strings.Contains(err.Error(), "duplicate column name") {
+					continue
+				}
 				return fmt.Errorf("migração %s: %w (statement: %.120s)", m.id, err, stmt)
 			}
 		}

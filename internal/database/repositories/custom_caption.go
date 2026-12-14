@@ -105,3 +105,11 @@ func (r *CustomCaptionRepository) UpdateCustomCaptionLayout(ctx context.Context,
 		return nil
 	})
 }
+
+// CountCustomCaptionsByChannel conta legendas customizadas do canal.
+func (r *CustomCaptionRepository) CountCustomCaptionsByChannel(ctx context.Context, channelID int64) (int64, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&models.CustomCaption{}).
+		Where("owner_channel_id = ?", channelID).Count(&count).Error
+	return count, err
+}

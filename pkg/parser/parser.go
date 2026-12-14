@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"html"
 	"os"
 	"regexp"
 	"strings"
@@ -80,12 +81,29 @@ func loadMessages() {
 	logger.Info("PARSER", "✅ %d mensagens carregadas com sucesso", len(messagesMap))
 }
 
+// ParseText substitui {var} no TEXTO da mensagem escapando HTML do
+// valor: título de canal/nome de usuário são entrada não confiável e
+// as mensagens vão com ParseMode HTML — sem escape, dono de canal
+// malicioso injetava link HTML na DM do owner (auditoria Pacote 2).
+// O template (messages.yml) continua sendo HTML confiável.
 func ParseText(text string, vars map[string]string, keys []string) string {
+	return parseVars(text, vars, keys, true)
+}
+
+// parseVarsRaw é para botões (texto/callback/url): não são HTML e
+// escapar quebraria URL com & (miniAppUrl).
+func parseVarsRaw(text string, vars map[string]string, keys []string) string {
+	return parseVars(text, vars, keys, false)
+}
+
+func parseVars(text string, vars map[string]string, keys []string, escape bool) string {
 	res := text
 	for _, key := range keys {
 		val, ok := vars[key]
 		if !ok {
 			val = fmt.Sprintf("{%s}", key)
+		} else if escape {
+			val = html.EscapeString(val)
 		}
 		res = strings.ReplaceAll(res, "{"+key+"}", val)
 	}
@@ -109,7 +127,7 @@ func parseButtons(rows [][]Button, vars map[string]string) [][]Button {
 				for _, m := range matches {
 					keys = append(keys, m[1])
 				}
-				newBtn.Text = ParseText(btn.Text, vars, keys)
+				newBtn.Text = parseVarsRaw(btn.Text, vars, keys)
 			}
 			// Parse callback_data
 			if btn.CallbackData != "" && varRegex.MatchString(btn.CallbackData) {
@@ -118,7 +136,7 @@ func parseButtons(rows [][]Button, vars map[string]string) [][]Button {
 				for _, m := range matches {
 					keys = append(keys, m[1])
 				}
-				newBtn.CallbackData = ParseText(btn.CallbackData, vars, keys)
+				newBtn.CallbackData = parseVarsRaw(btn.CallbackData, vars, keys)
 			}
 			// Parse URL
 			if btn.URL != "" && varRegex.MatchString(btn.URL) {
@@ -127,7 +145,7 @@ func parseButtons(rows [][]Button, vars map[string]string) [][]Button {
 				for _, m := range matches {
 					keys = append(keys, m[1])
 				}
-				newBtn.URL = ParseText(btn.URL, vars, keys)
+				newBtn.URL = parseVarsRaw(btn.URL, vars, keys)
 			}
 			// Parse switch_inline_query
 			if btn.SwitchInlineQuery != "" && varRegex.MatchString(btn.SwitchInlineQuery) {
@@ -136,7 +154,7 @@ func parseButtons(rows [][]Button, vars map[string]string) [][]Button {
 				for _, m := range matches {
 					keys = append(keys, m[1])
 				}
-				newBtn.SwitchInlineQuery = ParseText(btn.SwitchInlineQuery, vars, keys)
+				newBtn.SwitchInlineQuery = parseVarsRaw(btn.SwitchInlineQuery, vars, keys)
 			}
 			// Parse WebApp
 			if btn.WebApp != "" && varRegex.MatchString(btn.WebApp) {
@@ -145,7 +163,7 @@ func parseButtons(rows [][]Button, vars map[string]string) [][]Button {
 				for _, m := range matches {
 					keys = append(keys, m[1])
 				}
-				newBtn.WebApp = ParseText(btn.WebApp, vars, keys)
+				newBtn.WebApp = parseVarsRaw(btn.WebApp, vars, keys)
 			}
 
 			newRow[j] = newBtn

@@ -46,7 +46,7 @@ func (s *CaptionService) UpdateDefaultCaption(ctx context.Context, channelID int
 	}
 
 	s.cache.InvalidateChannel(ctx, channelID)
-	logger.Bot("✅ Legenda padrão atualizada com sucesso (Canal: %d)", channelID)
+	logger.BotCtx(ctx, "✅ Legenda padrão atualizada com sucesso (Canal: %d)", channelID)
 
 	return rowsAffected, nil
 }
@@ -60,7 +60,7 @@ func (s *CaptionService) SaveEntitiesCaption(ctx context.Context, channelID int6
 		return errors.Internal(err)
 	}
 	s.cache.InvalidateChannel(ctx, channelID)
-	logger.Bot("✅ Legenda com entities salva (Canal: %d, entities: %d bytes)", channelID, len(entitiesJSON))
+	logger.BotCtx(ctx, "✅ Legenda com entities salva (Canal: %d, entities: %d bytes)", channelID, len(entitiesJSON))
 	return nil
 }
 
@@ -87,7 +87,7 @@ func (s *CaptionService) UpdateNewPackCaption(ctx context.Context, channelID int
 	}
 
 	s.cache.InvalidateChannel(ctx, channelID)
-	logger.Bot("✅ NewPackCaption atualizada com sucesso (Canal: %d)", channelID)
+	logger.BotCtx(ctx, "✅ NewPackCaption atualizada com sucesso (Canal: %d)", channelID)
 
 	return rowsAffected, nil
 }

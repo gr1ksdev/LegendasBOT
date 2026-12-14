@@ -15,6 +15,10 @@ import (
 
 const EncryptedPrefix = "enc:v1:"
 
+// Teto do plaintext descomprimido (anti gzip-bomb em dado corrompido/
+// adulterado no banco). Templates/configs reais ficam muito abaixo.
+const maxDecompressedBytes = 4 << 20
+
 // deriveKey gera uma chave AES de 32 bytes (256 bits) a partir de qualquer segredo string.
 func deriveKey(secretKey string) []byte {
 	hash := sha256.Sum256([]byte(secretKey))
@@ -70,6 +74,9 @@ func DecryptAndDecompress(encodedStr string, secretKey string) ([]byte, error) {
 
 	// Se não possuir o prefixo "enc:v1:", trata como dado legado em texto claro (JSON antigo)
 	if !strings.HasPrefix(encodedStr, EncryptedPrefix) {
+		if len(encodedStr) > maxDecompressedBytes {
+			return nil, fmt.Errorf("dado legado acima do teto de %d bytes", maxDecompressedBytes)
+		}
 		return []byte(encodedStr), nil
 	}
 
@@ -108,9 +115,12 @@ func DecryptAndDecompress(encodedStr string, secretKey string) ([]byte, error) {
 	}
 	defer gzReader.Close()
 
-	decompressed, err := io.ReadAll(gzReader)
+	decompressed, err := io.ReadAll(io.LimitReader(gzReader, maxDecompressedBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("erro ao ler dados descomprimidos: %w", err)
+	}
+	if len(decompressed) > maxDecompressedBytes {
+		return nil, fmt.Errorf("dados descomprimidos acima do teto de %d bytes", maxDecompressedBytes)
 	}
 
 	return decompressed, nil

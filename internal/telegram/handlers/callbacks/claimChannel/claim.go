@@ -109,7 +109,7 @@ func HandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 
 		session, err := c.SessionManager.CreateClaimSession(ctx, channelID, channel.OwnerID, from.ID)
 		if err != nil {
-			logger.Error("BOT", "Erro ao criar cache: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao criar cache: %v", err)
 			return nil
 		}
 
@@ -157,7 +157,7 @@ func AcceptClaimHandlerTelego(c Deps) telegohandler.Handler {
 		callbackData := callback.Data
 		parts := strings.Split(callbackData, ":")
 		if len(parts) != 2 {
-			logger.Warn("BOT", "Callback invalido: %s", callbackData)
+			logger.WarnCtx(ctx.Context(), "BOT", "Callback invalido: %s", callbackData)
 			return nil
 		}
 
@@ -171,9 +171,42 @@ func AcceptClaimHandlerTelego(c Deps) telegohandler.Handler {
 			return nil
 		}
 
+		// Reautorização: só o criador que iniciou o claim aceita, e
+		// ele precisa continuar sendo o criador do canal. A mensagem
+		// inline é visível para terceiros com a sessionKey.
+		if from.ID != getSession.NewOwnerID {
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
+				CallbackQueryID: update.CallbackQuery.ID,
+				Text:            "❌ Este claim pertence a outro usuário.",
+				ShowAlert:       true,
+			})
+			return nil
+		}
+		admins, err := bot.GetChatAdministrators(ctx, &telego.GetChatAdministratorsParams{
+			ChatID: telego.ChatID{ID: getSession.ChannelID},
+		})
+		stillCreator := false
+		if err == nil {
+			for _, admin := range admins {
+				if admin.MemberStatus() == telego.MemberStatusCreator {
+					if owner, ok := admin.(*telego.ChatMemberOwner); ok && owner.User.ID == from.ID {
+						stillCreator = true
+					}
+				}
+			}
+		}
+		if !stillCreator {
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
+				CallbackQueryID: update.CallbackQuery.ID,
+				Text:            "❌ Você não é mais o criador deste canal.",
+				ShowAlert:       true,
+			})
+			return nil
+		}
+
 		channel, err := c.ChannelService.GetChannelByID(ctx, getSession.ChannelID)
 		if err != nil {
-			logger.Error("BOT", "Erro ao obter info do canal: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao obter info do canal: %v", err)
 			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao obter informações do canal!",
@@ -186,7 +219,7 @@ func AcceptClaimHandlerTelego(c Deps) telegohandler.Handler {
 
 		err = c.ChannelService.UpdateOwnerChannel(ctx, getSession.ChannelID, getSession.OwnerID, getSession.NewOwnerID)
 		if err != nil {
-			logger.Error("BOT", "Erro ao transferir posse do canal: %v", err)
+			logger.ErrorCtx(ctx.Context(), "BOT", "Erro ao transferir posse do canal: %v", err)
 			return nil
 		}
 

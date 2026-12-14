@@ -31,14 +31,17 @@ type ServerConfig struct {
 type User struct {
 	UserId        int64 `gorm:"primaryKey"` // ID do Telegram
 	FirstName     string
-	Username      string    `gorm:"index"`
-	IsAdmin       bool      `gorm:"default:false"`
-	IsBlacklisted bool      `gorm:"default:false"`
-	IsContribute  bool      `gorm:"default:false"`
-	Features      string    `gorm:"type:text;default:'{}'"` // legado (assinaturas removidas)
-	Channels      []Channel `gorm:"foreignKey:OwnerID"`
-	CreatedAt     time.Time `gorm:"autoCreateTime;index"`
-	UpdatedAt     time.Time `gorm:"autoUpdateTime"`
+	Username      string `gorm:"index"`
+	IsAdmin       bool   `gorm:"default:false"`
+	IsBlacklisted bool   `gorm:"default:false"`
+	IsContribute  bool   `gorm:"default:false"`
+	Features      string `gorm:"type:text;default:'{}'"` // legado (assinaturas removidas)
+	// TokenVersion é a versão de sessão do usuário (claim `tv` do JWT):
+	// logout/blacklist/toggle de admin incrementam e revogam tokens antigos.
+	TokenVersion int64     `gorm:"not null;default:1"`
+	Channels     []Channel `gorm:"foreignKey:OwnerID"`
+	CreatedAt    time.Time `gorm:"autoCreateTime;index"`
+	UpdatedAt    time.Time `gorm:"autoUpdateTime"`
 }
 
 type Channel struct {
@@ -179,11 +182,15 @@ type CustomCaptionButton struct {
 
 // ── Custom Emoji (cache global do arquivo) ──
 type CustomEmoji struct {
-	EmojiID   string    `gorm:"primaryKey;type:text"`
-	FileData  []byte    `gorm:"type:bytea"`              // BLOB do arquivo (bytea no PostgreSQL)
-	FileType  string    `gorm:"type:text;default:.webp"` // ".webp", ".webm" ou ".tgs"
-	CreatedAt time.Time `gorm:"autoCreateTime"`
-	UpdatedAt time.Time `gorm:"autoUpdateTime"`
+	EmojiID  string `gorm:"primaryKey;type:text"`
+	FileData []byte `gorm:"type:bytea"`              // BLOB do arquivo (bytea no PostgreSQL)
+	FileType string `gorm:"type:text;default:.webp"` // ".webp", ".webm" ou ".tgs"
+	// LastAccessedAt alimenta a eviction LRU do cache de emojis
+	// (retenção apaga os menos usados acima do teto). NULL = legado,
+	// tratado como o mais antigo.
+	LastAccessedAt *time.Time
+	CreatedAt      time.Time `gorm:"autoCreateTime"`
+	UpdatedAt      time.Time `gorm:"autoUpdateTime"`
 }
 
 // ── User → Emoji Access (controle de quem pode visualizar) ──

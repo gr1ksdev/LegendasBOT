@@ -41,3 +41,53 @@ func TestRenderEscapesLabelValues(t *testing.T) {
 		t.Errorf("escape de label incorreto:\n%s", out)
 	}
 }
+
+func TestObserveJobBucketsCoverMinutes(t *testing.T) {
+	r := NewRegistry()
+	r.ObserveJob("job_duration_seconds", "Job.", 90, Labels{"result": "ok"})
+	r.ObserveJob("job_duration_seconds", "Job.", 1500, Labels{"result": "ok"})
+	out := r.Render()
+	for _, want := range []string{
+		`job_duration_seconds_bucket{le="60",result="ok"} 0`,
+		`job_duration_seconds_bucket{le="120",result="ok"} 1`,
+		`job_duration_seconds_bucket{le="1800",result="ok"} 2`,
+		`job_duration_seconds_count{result="ok"} 2`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("saída sem %q\n---\n%s", want, out)
+		}
+	}
+}
+
+func TestDeleteGaugeRemovesSeries(t *testing.T) {
+	r := NewRegistry()
+	r.SetGauge("broadcast_queue_depth", "Profundidade.", 0, Labels{"queue": "queue"})
+	r.DeleteGauge("broadcast_queue_depth", Labels{"queue": "queue"})
+	if out := r.Render(); strings.Contains(out, `broadcast_queue_depth{queue="queue"}`) {
+		t.Errorf("série removida não deveria renderizar (falso-zero):\n%s", out)
+	}
+}
+
+func TestRecordHelpersAndProcessCollector(t *testing.T) {
+	RecordTelegramError("test", nil) // nil não conta nem panica
+	RecordAuthFailure("test_flow", "test_reason")
+	RecordPost("test_source", "ok")
+	RecordCache("test_cache", "l1", "hit")
+	Heartbeat("test_loop")
+	CollectProcess()
+	out := Default.Render()
+	for _, want := range []string{
+		`auth_failures_total{flow="test_flow",reason="test_reason"}`,
+		`posts_total{result="ok",source="test_source"}`,
+		`cache_requests_total{cache="test_cache",layer="l1",result="hit"}`,
+		`background_loop_last_iteration_timestamp_seconds{loop="test_loop"}`,
+		"process_goroutines ",
+		"go_heap_alloc_bytes ",
+		"go_gc_cycles_total ",
+		"process_uptime_seconds ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("saída sem %q", want)
+		}
+	}
+}

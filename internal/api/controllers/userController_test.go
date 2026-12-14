@@ -8,6 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/leirbagxis/FreddyBot/internal/api/auth"
+	"github.com/leirbagxis/FreddyBot/internal/api/middleware"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
@@ -35,10 +37,26 @@ func TestGetUserInfoReturnsOnlyLocalPublicProfile(t *testing.T) {
 		t.Fatalf("create user: %v", err)
 	}
 
+	// Terceiro não enumera usuário na blacklist: 404.
 	router := gin.New()
+	router.Use(middleware.ErrorHandler())
 	router.GET("/user/info/:userParams", controller.GetUserInfo)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/user/info/42421", nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("blacklist para terceiro: expected 404, got %d", response.Code)
+	}
+
+	// Admin enxerga, mas só o perfil público mínimo.
+	adminRouter := gin.New()
+	adminRouter.Use(middleware.ErrorHandler())
+	adminRouter.Use(func(c *gin.Context) {
+		c.Set("role", auth.RoleAdmin)
+		c.Next()
+	})
+	adminRouter.GET("/user/info/:userParams", controller.GetUserInfo)
+	response = httptest.NewRecorder()
+	adminRouter.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/user/info/42421", nil))
 
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d", http.StatusOK, response.Code)

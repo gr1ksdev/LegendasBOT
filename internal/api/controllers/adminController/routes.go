@@ -1,7 +1,10 @@
 package admincontroller
 
 import (
+	"time"
+
 	"github.com/leirbagxis/FreddyBot/internal/api/controllers"
+	"github.com/leirbagxis/FreddyBot/internal/api/middleware"
 	"github.com/leirbagxis/FreddyBot/internal/api/routedef"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 )
@@ -16,25 +19,33 @@ func Routes(c *container.AppContainer) []routedef.Route {
 	mediaController := NewMediaController(deps)
 	auditController := NewAuditController(deps)
 	channelEventsController := NewChannelEventsController(deps)
+	deadLetterController := NewDeadLetterController(deps)
 	channelController := controllers.NewChannelController(controllers.NewDeps(c))
 
 	admin := routedef.ScopeAdmin
+	// Rotas sensíveis também têm teto por usuário autenticado (S2):
+	// trocar de IP não anula o limite de uma conta admin.
+	userLimit := middleware.RateLimitUser(30, time.Minute)
 	return []routedef.Route{
 		routedef.GET(admin, "/overview", usersController.GetAdminOverview),
 		routedef.GET(admin, "/users", usersController.GetAllUsersAdminController),
 		routedef.GET(admin, "/channels", channelController.GetAllChannelsController),
-		routedef.POST(admin, "/notice", usersController.SendNoticeAdminController),
+		routedef.POST(admin, "/notice", userLimit, usersController.SendNoticeAdminController),
 
 		routedef.GET(admin, "/config", configController.GetConfig),
-		routedef.PUT(admin, "/config", configController.UpdateConfig),
+		routedef.PUT(admin, "/config", userLimit, configController.UpdateConfig),
 
 		routedef.GET(admin, "/media-proxy/:fileId", mediaController.GetMediaPreview),
 		routedef.GET(admin, "/audit/checkbot", auditController.GetCheckBotAudit),
 		routedef.GET(admin, "/logs", channelEventsController.List),
-		routedef.DELETE(admin, "/logs", channelEventsController.DeleteAll),
-		routedef.POST(admin, "/audit/bulk-delete", auditController.BulkDeleteUserChannels),
+		routedef.DELETE(admin, "/logs", userLimit, channelEventsController.DeleteAll),
+		routedef.POST(admin, "/audit/bulk-delete", userLimit, auditController.BulkDeleteUserChannels),
 
-		routedef.POST(admin, "/users/:userId/admin", usersController.UpdateUserAdminController),
-		routedef.POST(admin, "/users/:userId/blacklist", usersController.UpdateUserBlacklistController),
+		routedef.GET(admin, "/dead-letters", deadLetterController.List),
+		routedef.POST(admin, "/dead-letters/replay", deadLetterController.Replay),
+		routedef.DELETE(admin, "/dead-letters", deadLetterController.Clear),
+
+		routedef.POST(admin, "/users/:userId/admin", userLimit, usersController.UpdateUserAdminController),
+		routedef.POST(admin, "/users/:userId/blacklist", userLimit, usersController.UpdateUserBlacklistController),
 	}
 }

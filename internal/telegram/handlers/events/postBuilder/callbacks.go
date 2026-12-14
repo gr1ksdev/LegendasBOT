@@ -72,6 +72,13 @@ func CallbackHandlerTelego(c Deps) telegohandler.Handler {
 			channelIDStr := strings.TrimPrefix(data, "pb-import-apply:")
 			channelID, _ := strconv.ParseInt(channelIDStr, 10, 64)
 
+			if !userOwnsChannel(ctx, userID, channelID, c) {
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
+					ChatID: telego.ChatID{ID: chatID},
+					Text:   "❌ Este canal não pertence a você.",
+				})
+				return nil
+			}
 			channel, err := c.ChannelService.GetChannelWithRelations(ctx, channelID)
 			if err != nil {
 				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
@@ -490,7 +497,7 @@ func CallbackHandlerTelego(c Deps) telegohandler.Handler {
 		case "pb-save":
 			id, err := c.CacheService.SavePostBuilderSession(ctx, *state)
 			if err != nil {
-				logger.Error("BOT", "PostBuilder: Error saving session: %v", err)
+				logger.ErrorCtx(ctx.Context(), "BOT", "PostBuilder: Error saving session: %v", err)
 				recordPostBuilderEvent(ctx, c, "postbuilder_failed", services.ChannelEventStatusError, userID, 0, "", map[string]any{"action": "save"}, err)
 				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID: telego.ChatID{ID: chatID},
