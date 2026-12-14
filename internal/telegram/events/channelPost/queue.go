@@ -116,6 +116,7 @@ func newChannelPostJobID() string {
 // MessageQueue é a fila de jobs do pipeline (Redis durável + fallback).
 type MessageQueue struct {
 	clientFn    func() *redis.Client
+	blockingFn  func() *redis.Client
 	snapshotFn  func() *redis.Client
 	fallback    chan channelPostJob
 	workers     int
@@ -147,6 +148,7 @@ type MessageQueue struct {
 func NewMessageQueue() *MessageQueue {
 	return &MessageQueue{
 		clientFn:     cache.GetRedisClient,
+		blockingFn:   cache.GetRedisBlockingClient,
 		snapshotFn:   cache.PeekRedisClient,
 		fallback:     make(chan channelPostJob, channelPostQueueCap),
 		fallbackAges: make(map[int64]int),
@@ -161,6 +163,7 @@ func NewMessageQueue() *MessageQueue {
 func newMessageQueueWithClient(client *redis.Client) *MessageQueue {
 	q := NewMessageQueue()
 	q.clientFn = func() *redis.Client { return client }
+	q.blockingFn = q.clientFn
 	q.snapshotFn = q.clientFn
 	q.backoff = func(int) time.Duration { return 0 }
 	return q
@@ -171,6 +174,18 @@ func (q *MessageQueue) client() *redis.Client {
 		return nil
 	}
 	return q.clientFn()
+}
+
+// blockingClient é o cliente de pool dedicado para o BLMove; sem
+// ele (testes/montagens antigas), cai no cliente geral.
+func (q *MessageQueue) blockingClient() *redis.Client {
+	if q.clientFn == nil {
+		return nil
+	}
+	if q.blockingFn != nil {
+		return q.blockingFn()
+	}
+	return q.client()
 }
 
 // Configure registra as dependências de execução (deps + bot desta
@@ -384,7 +399,8 @@ func QueueSnapshot(ctx context.Context) (map[string]int64, map[string]float64, e
 func (q *MessageQueue) worker(ctx context.Context) {
 	for ctx.Err() == nil {
 		client := q.client()
-		if client == nil {
+		blocking := q.blockingClient()
+		if client == nil || blocking == nil {
 			select {
 			case <-ctx.Done():
 				return
@@ -394,7 +410,7 @@ func (q *MessageQueue) worker(ctx context.Context) {
 			continue
 		}
 
-		raw, err := client.BLMove(ctx, ChannelPostQueueKey, ChannelPostProcessingKey, "LEFT", "RIGHT", time.Second).Result()
+		raw, err := blocking.BLMove(ctx, ChannelPostQueueKey, ChannelPostProcessingKey, "LEFT", "RIGHT", time.Second).Result()
 		switch {
 		case err == nil:
 			q.processRedisJob(ctx, client, raw)

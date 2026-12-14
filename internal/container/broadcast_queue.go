@@ -59,7 +59,8 @@ type BroadcastSender func(ctx context.Context, job BroadcastJob) error
 var ErrBroadcastQueueFull = errors.New("broadcast: fila cheia")
 
 type BroadcastQueue struct {
-	clientFn func() *redis.Client
+	clientFn   func() *redis.Client
+	blockingFn func() *redis.Client
 	// snapshotFn lê sem discar (scrape não conecta no Redis).
 	snapshotFn func() *redis.Client
 	fallback   chan BroadcastJob
@@ -86,6 +87,7 @@ type BroadcastQueue struct {
 func NewBroadcastQueue() *BroadcastQueue {
 	return &BroadcastQueue{
 		clientFn:     cache.GetRedisClient,
+		blockingFn:   cache.GetRedisBlockingClient,
 		snapshotFn:   cache.PeekRedisClient,
 		fallback:     make(chan BroadcastJob, 10000),
 		fallbackAges: make(map[int64]int),
@@ -106,6 +108,7 @@ func NewBroadcastQueueWithClient(client *redis.Client) *BroadcastQueue {
 func newBroadcastQueueWithClient(client *redis.Client) *BroadcastQueue {
 	q := NewBroadcastQueue()
 	q.clientFn = func() *redis.Client { return client }
+	q.blockingFn = q.clientFn
 	q.snapshotFn = q.clientFn
 	q.rateLimit = 0
 	q.backoff = func(int) time.Duration { return 0 }
@@ -130,6 +133,18 @@ func (q *BroadcastQueue) client() *redis.Client {
 		return nil
 	}
 	return q.clientFn()
+}
+
+// blockingClient é o cliente de pool dedicado para o BLMove; sem
+// ele (testes/montagens antigas), cai no cliente geral.
+func (q *BroadcastQueue) blockingClient() *redis.Client {
+	if q.clientFn == nil {
+		return nil
+	}
+	if q.blockingFn != nil {
+		return q.blockingFn()
+	}
+	return q.client()
 }
 
 func (q *BroadcastQueue) trackFallback(job BroadcastJob) {
@@ -293,7 +308,8 @@ func (q *BroadcastQueue) Start(ctx context.Context, workers int, sender Broadcas
 func (q *BroadcastQueue) worker(ctx context.Context, sender BroadcastSender) {
 	for ctx.Err() == nil {
 		client := q.client()
-		if client == nil {
+		blocking := q.blockingClient()
+		if client == nil || blocking == nil {
 			select {
 			case <-ctx.Done():
 				return
@@ -303,7 +319,7 @@ func (q *BroadcastQueue) worker(ctx context.Context, sender BroadcastSender) {
 			continue
 		}
 
-		raw, err := client.BLMove(ctx, BroadcastQueueKey, BroadcastProcessingKey, "LEFT", "RIGHT", time.Second).Result()
+		raw, err := blocking.BLMove(ctx, BroadcastQueueKey, BroadcastProcessingKey, "LEFT", "RIGHT", time.Second).Result()
 		switch {
 		case err == nil:
 			q.processRedisJob(ctx, client, raw, sender)

@@ -2,6 +2,8 @@ package cache
 
 import (
 	"context"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -11,8 +13,9 @@ import (
 )
 
 var (
-	redisClient *redis.Client
-	redisMu     sync.Mutex
+	redisClient         *redis.Client
+	redisBlockingClient *redis.Client
+	redisMu             sync.Mutex
 	// redisLastFailure é o cache negativo da conexão: com o Redis fora,
 	// cada GetRedisClient tentava conectar de novo (ping de até 5s sob o
 	// mutex), travando quem chama em loop (workers de fila, locks). Com
@@ -22,6 +25,46 @@ var (
 )
 
 const redisRetryInterval = 2 * time.Second
+
+// Dimensionamento dos pools: 25 workers bloqueantes no total
+// (20 channelPost + 5 broadcast) presos em BLMove de 1s. Com um pool
+// único de 10, eles consumiam todas as conexões e o trabalho real
+// (enqueue, lock, ack, cache) esperava o PoolTimeout — sintomas
+// medidos: stage queue=2012ms cravado e cadência de 5s entre jobs.
+// Por isso dois clientes: geral para comandos rápidos e dedicado
+// (maior que os workers) só para comandos bloqueantes.
+const (
+	defaultRedisPoolSize         = 20
+	defaultRedisBlockingPoolSize = 40
+)
+
+func redisPoolSizeFromEnv(name string, def int) int {
+	if v := os.Getenv(name); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+		logger.Warn("REDIS", "%s inválido (%q), usando default %d", name, v, def)
+	}
+	return def
+}
+
+func newRedisClient(poolSize int, poolTimeout time.Duration) *redis.Client {
+	opt, err := redis.ParseURL(config.RedisAddr)
+	if err != nil {
+		logger.Error("REDIS", "URL do Redis inválida (%s): %v", config.RedisAddr, err)
+		return nil
+	}
+	opt.PoolSize = poolSize
+	opt.MinIdleConns = 5
+	opt.MaxRetries = 5
+	opt.DialTimeout = 5 * time.Second
+	opt.ReadTimeout = 5 * time.Second
+	opt.WriteTimeout = 3 * time.Second
+	opt.PoolTimeout = poolTimeout
+	client := redis.NewClient(opt)
+	client.AddHook(metricsHook{})
+	return client
+}
 
 func GetRedisClient() *redis.Client {
 	redisMu.Lock()
@@ -34,21 +77,11 @@ func GetRedisClient() *redis.Client {
 		return nil
 	}
 
-	opt, err := redis.ParseURL(config.RedisAddr)
-	if err != nil {
-		logger.Error("REDIS", "URL do Redis inválida (%s): %v", config.RedisAddr, err)
+	client := newRedisClient(redisPoolSizeFromEnv("REDIS_POOL_SIZE", defaultRedisPoolSize), 2*time.Second)
+	if client == nil {
 		redisLastFailure = time.Now()
 		return nil
 	}
-	opt.PoolSize = 10
-	opt.MinIdleConns = 5
-	opt.MaxRetries = 5
-	opt.DialTimeout = 5 * time.Second
-	opt.ReadTimeout = 5 * time.Second
-	opt.WriteTimeout = 3 * time.Second
-
-	client := redis.NewClient(opt)
-	client.AddHook(metricsHook{})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -66,6 +99,43 @@ func GetRedisClient() *redis.Client {
 	return redisClient
 }
 
+// GetRedisBlockingClient devolve o cliente dedicado a comandos
+// bloqueantes (BLMove das filas), com pool próprio maior que o total
+// de workers bloqueantes. Nunca use para comandos rápidos: é ele que
+// isola a espera dos workers do pool geral.
+func GetRedisBlockingClient() *redis.Client {
+	redisMu.Lock()
+	defer redisMu.Unlock()
+	if redisBlockingClient != nil {
+		return redisBlockingClient
+	}
+	// Garante que o Redis está de pé (e popula o cache negativo) sem
+	// duplicar a lógica de conexão: se o geral não conecta, o
+	// bloqueante também não vai.
+	redisMu.Unlock()
+	general := GetRedisClient()
+	redisMu.Lock()
+	if general == nil {
+		return nil
+	}
+	if redisBlockingClient != nil {
+		return redisBlockingClient
+	}
+	client := newRedisClient(redisPoolSizeFromEnv("REDIS_BLOCKING_POOL_SIZE", defaultRedisBlockingPoolSize), 5*time.Second)
+	if client == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.Ping(ctx).Err(); err != nil {
+		logger.Error("REDIS", "Falha ao conectar cliente bloqueante (%s): %v", config.RedisAddr, err)
+		_ = client.Close()
+		return nil
+	}
+	redisBlockingClient = client
+	return redisBlockingClient
+}
+
 // PeekRedisClient devolve o cliente já conectado, sem tentar conectar.
 // Para o scrape de /metrics: observar não pode disparar dial nem
 // envenenar o cache negativo de conexão.
@@ -80,12 +150,18 @@ func CloseRedis() error {
 	defer redisMu.Unlock()
 
 	redisLastFailure = time.Time{}
-	if redisClient != nil {
-		err := redisClient.Close()
-		redisClient = nil
-		return err
+	var err error
+	if redisBlockingClient != nil {
+		err = redisBlockingClient.Close()
+		redisBlockingClient = nil
 	}
-	return nil
+	if redisClient != nil {
+		if cerr := redisClient.Close(); err == nil {
+			err = cerr
+		}
+		redisClient = nil
+	}
+	return err
 }
 
 func HealthCheck(ctx context.Context) error {
