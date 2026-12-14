@@ -236,7 +236,7 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
   };
 
   const toolBtn =
-    "flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] active:scale-90 disabled:opacity-30";
+    "flex h-11 w-10 shrink-0 items-center justify-center rounded-full text-[var(--dim)] active:scale-90 disabled:opacity-30";
   const toolBtnActive = "bg-[var(--surface-soft)] text-[var(--accent)]";
 
   return (
@@ -244,7 +244,7 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
       <div
         role="toolbar"
         aria-label="Formatação"
-        className="flex flex-wrap items-center gap-0.5 border-b border-[var(--border)] px-1.5 py-1"
+        className="flex flex-wrap items-center gap-1 border-b border-[var(--border)] px-2.5 py-2"
       >
         {FORMATS.map((f) => (
           <button
@@ -294,7 +294,7 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
       </div>
 
       {showMore && (
-        <div role="toolbar" aria-label="Mais formatação" className="flex flex-wrap items-center gap-0.5 border-b border-[var(--border)] px-1.5 py-1">
+        <div role="toolbar" aria-label="Mais formatação" className="flex flex-wrap items-center gap-1 border-b border-[var(--border)] px-2.5 py-2">
           <button type="button" title="Lista" aria-label="Lista" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={insertList}>
             <List size={18} />
           </button>
@@ -326,11 +326,11 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
       )}
 
       {linkMode && (
-        <div className="flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 py-3">
+        <div className="flex flex-col gap-3.5 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-5">
           <p className="flex items-center gap-1.5 text-sm font-extrabold text-[var(--accent)]">
             <Link2 size={15} /> Inserir link
           </p>
-          <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
+          <label className="flex flex-col gap-2 text-xs font-bold text-[var(--dim)]">
             Texto
             <input
               value={linkText}
@@ -339,7 +339,7 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
               className="min-h-[48px] rounded-[14px] border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-base font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
           </label>
-          <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
+          <label className="flex flex-col gap-2 text-xs font-bold text-[var(--dim)]">
             URL
             <input
               value={linkUrl}
@@ -349,7 +349,7 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
               className="min-h-[48px] rounded-[14px] border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-base font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
           </label>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => setLinkMode(false)}
@@ -380,11 +380,11 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
         rows={rows}
         placeholder={placeholder}
         spellCheck={false}
-        className="block w-full resize-y bg-transparent px-4 py-3.5 font-mono text-base leading-relaxed text-[var(--text)] outline-none placeholder:text-[var(--dim)]"
+        className="block w-full resize-y bg-transparent px-5 py-4 font-mono text-base leading-[1.75] text-[var(--text)] outline-none placeholder:text-[var(--dim)]"
       />
 
       {recentEmojiIds.length > 0 && (
-        <div aria-label="Emojis recentes" className="flex max-h-[52px] flex-wrap gap-0.5 overflow-y-auto border-t border-[var(--border)] px-2 py-1.5">
+        <div aria-label="Emojis recentes" className="flex max-h-[60px] flex-wrap gap-1 overflow-y-auto border-t border-[var(--border)] px-3 py-2">
           {recentEmojiIds.slice(-30).map((id) => (
             <button
               key={id}

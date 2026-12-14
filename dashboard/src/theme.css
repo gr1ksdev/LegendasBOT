@@ -82,7 +82,7 @@ html, body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-weight: 600;
-  line-height: 1.55;
+  line-height: 1.7;
   color: var(--text);
 }
 .cp-bubble strong { font-weight: 900; }
