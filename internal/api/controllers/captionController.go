@@ -56,7 +56,10 @@ func (c *CaptionController) UpdateDefaultCaptionController(ctx *gin.Context) {
 	userID, _ := ctx.Get("userID")
 	if uid, ok := userID.(int64); ok && c.container.EmojiService.TextContainsEmoji(captionData.Caption) {
 		go func(uID int64, caption string) {
-			if err := c.container.EmojiService.EnsureEmojisForText(context.Background(), uID, caption); err != nil {
+			// Desacoplado da request (que ja respondeu), mas com prazo.
+			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := c.container.EmojiService.EnsureEmojisForText(bgCtx, uID, caption); err != nil {
 				// Apenas loga, não quebra o fluxo
 			}
 		}(uid, captionData.Caption)
@@ -90,7 +93,9 @@ func (c *CaptionController) UpdateNewPackCaptionController(ctx *gin.Context) {
 	userID, _ := ctx.Get("userID")
 	if uid, ok := userID.(int64); ok && c.container.EmojiService.TextContainsEmoji(captionText) {
 		go func(uID int64, caption string) {
-			_ = c.container.EmojiService.EnsureEmojisForText(context.Background(), uID, caption)
+			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = c.container.EmojiService.EnsureEmojisForText(bgCtx, uID, caption)
 		}(uid, captionText)
 	}
 
@@ -265,7 +270,9 @@ func (c *CaptionController) GetChannelPhotoController(ctx *gin.Context) {
 		return
 	}
 
-	chat, err := bot.GetChat(context.Background(), &telego.GetChatParams{
+	tgCtx, cancel := context.WithTimeout(ctx.Request.Context(), 15*time.Second)
+	defer cancel()
+	chat, err := bot.GetChat(tgCtx, &telego.GetChatParams{
 		ChatID: telego.ChatID{ID: channelId},
 	})
 	if err != nil || chat == nil {
@@ -278,7 +285,7 @@ func (c *CaptionController) GetChannelPhotoController(ctx *gin.Context) {
 		return
 	}
 
-	file, err := bot.GetFile(context.Background(), &telego.GetFileParams{
+	file, err := bot.GetFile(tgCtx, &telego.GetFileParams{
 		FileID: chat.Photo.BigFileID,
 	})
 	if err != nil || file == nil || file.FilePath == "" {

@@ -78,7 +78,9 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	}
 
 	bot := c.container.TelegoBot
-	file, err := bot.GetFile(context.Background(), &telego.GetFileParams{FileID: fileID})
+	tgCtx, cancel := context.WithTimeout(ctx.Request.Context(), 15*time.Second)
+	defer cancel()
+	file, err := bot.GetFile(tgCtx, &telego.GetFileParams{FileID: fileID})
 	if err != nil {
 		logger.Error("API", "Erro ao obter file do Telegram: %v", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get file info from Telegram"})

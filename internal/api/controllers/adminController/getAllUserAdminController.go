@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
@@ -120,7 +121,10 @@ func (c *UsersAdminController) dispatchNotice(notice NoticeRequest) {
 			logger.Error("ADMIN", "Panic recuperado em dispatchNotice: %v", r)
 		}
 	}()
-	ctx := context.Background()
+	// Desacoplado da request (o broadcast segue apos a resposta), mas as
+	// consultas de alvos tem prazo para nao prender a goroutine.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 
 	var buttons []container.BroadcastButton
 	for _, btn := range notice.Buttons {
