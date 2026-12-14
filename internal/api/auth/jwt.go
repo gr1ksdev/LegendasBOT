@@ -8,10 +8,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/leirbagxis/FreddyBot/pkg/config"
 )
 
-var secretKey = []byte(config.SecretKey)
+// TokenService emite e valida JWTs com a chave e o emissor recebidos na
+// construcao. Nenhum segredo e lido de variavel global nem capturado na
+// inicializacao do pacote: quem monta as rotas injeta os valores da config.
+type TokenService struct {
+	secret []byte
+	issuer string
+}
+
+func NewTokenService(secret, issuer string) *TokenService {
+	return &TokenService{secret: []byte(secret), issuer: issuer}
+}
 
 type Role string
 
@@ -42,14 +51,14 @@ func GetUserID(ctx *gin.Context) int64 {
 	return userID
 }
 
-func GenerateToken(userID int64, role Role, tv int64, ttl time.Duration) (string, error) {
+func (s *TokenService) GenerateToken(userID int64, role Role, tv int64, ttl time.Duration) (string, error) {
 	if userID == 0 {
 		return "", errors.New("userID is required")
 	}
 	if ttl <= 0 {
 		return "", errors.New("ttl must be > 0")
 	}
-	if len(secretKey) < 32 {
+	if len(s.secret) < 32 {
 		return "", fmt.Errorf("JWT secret too short")
 	}
 
@@ -60,7 +69,7 @@ func GenerateToken(userID int64, role Role, tv int64, ttl time.Duration) (string
 		Role:   role,
 		TV:     tv,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    config.JWTIssuer,
+			Issuer:    s.issuer,
 			Subject:   fmt.Sprintf("%d", userID),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now.Add(-10 * time.Second)),
@@ -70,15 +79,15 @@ func GenerateToken(userID int64, role Role, tv int64, ttl time.Duration) (string
 	}
 
 	t := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return t.SignedString(secretKey)
+	return t.SignedString(s.secret)
 }
 
-func ValidateToken(tokenStr string) (*Claims, error) {
+func (s *TokenService) ValidateToken(tokenStr string) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (any, error) {
 		if t.Method != jwt.SigningMethodHS256 {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
-		return secretKey, nil
+		return s.secret, nil
 	})
 	if err != nil {
 		return nil, err
@@ -89,7 +98,7 @@ func ValidateToken(tokenStr string) (*Claims, error) {
 		return nil, errors.New("invalid token")
 	}
 
-	if claims.Issuer != config.JWTIssuer {
+	if claims.Issuer != s.issuer {
 		return nil, errors.New("invalid issuer")
 	}
 

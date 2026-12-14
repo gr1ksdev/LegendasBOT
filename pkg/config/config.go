@@ -47,10 +47,13 @@ var (
 	Mode                  string // polling (default) | webhook
 	WebhookURL            string // derivada: AppURL + "/webhook" quando MODE=webhook
 	TelegramWebhookSecret string
-	AppPort               string
-	AppEnv                string
-	JWTIssuer             string
-	CORSAllowOrigins      []string
+	// webhookSecretFromEnv indica se o segredo veio de
+	// TELEGRAM_WEBHOOK_SECRET (true) ou foi auto-gerado no boot (false).
+	webhookSecretFromEnv bool
+	AppPort              string
+	AppEnv               string
+	JWTIssuer            string
+	CORSAllowOrigins     []string
 
 	// Cloudflare R2 & Backup PostgreSQL
 	DatabaseURL         string
@@ -132,9 +135,12 @@ func Load() {
 	}
 
 	TelegramWebhookSecret = os.Getenv("TELEGRAM_WEBHOOK_SECRET")
+	webhookSecretFromEnv = TelegramWebhookSecret != ""
 	if Mode == ModeWebhook && TelegramWebhookSecret == "" {
-		// Auto-gerado por boot: o bot registra o secret no SetWebhook a cada
-		// inicializacao, entao ele nao precisa ser persistido manualmente.
+		// Auto-gerado por boot (apenas dev): o bot registra o secret no
+		// SetWebhook a cada inicializacao. Em producao o Validate exige
+		// TELEGRAM_WEBHOOK_SECRET explicito, para o segredo ser estavel
+		// entre restarts e igual entre instancias.
 		raw := make([]byte, defaultWebhookBytes)
 		if _, err := rand.Read(raw); err == nil {
 			TelegramWebhookSecret = hex.EncodeToString(raw)
@@ -251,6 +257,8 @@ func Validate() error {
 		}
 		if TelegramWebhookSecret == "" {
 			missing = append(missing, "TELEGRAM_WEBHOOK_SECRET (vazio: a geração automática falhou ou o override foi esvaziado)")
+		} else if AppEnv == "prod" && !webhookSecretFromEnv {
+			missing = append(missing, "TELEGRAM_WEBHOOK_SECRET (obrigatória em produção no modo webhook: o segredo auto-gerado muda a cada boot e diverge entre instancias)")
 		}
 	}
 	if TelegramWebhookSecret != "" {
