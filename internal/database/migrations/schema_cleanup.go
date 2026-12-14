@@ -72,11 +72,91 @@ var jsonColumns = []jsonColumn{
 	{"server_configs", "fixed_post_builder_payload", "id", "{}"},
 }
 
+// pgCheckConstraints são os CHECKs da 0003 nas tabelas que a 0006
+// atualiza. No Postgres, CHECK NOT VALID tolera linha legada fora do
+// enum, mas qualquer UPDATE nessa linha revalida a linha inteira e
+// falha — ou seja, uma linha com status legado E JSON sujo travaria
+// o saneamento (e a subida). Por isso a 0006 derruba esses CHECKs
+// antes de sanear e os recria depois, na mesma transação: se algo
+// falhar no meio, o rollback restaura tudo.
+var pgCheckConstraints = []struct{ table, name, expr string }{
+	{"scheduled_posts", "chk_scheduled_posts_status",
+		"status IN ('pending','processing','sent','cancelled','paused','failed')"},
+	{"scheduled_posts", "chk_scheduled_posts_schedule_type",
+		"schedule_type IN ('once','daily','weekly','queue','interval','')"},
+	{"channel_events", "chk_channel_events_status",
+		"status IS NULL OR status IN ('success','error','skipped','info','')"},
+	{"separators", "chk_separators_type",
+		"type IS NULL OR type IN ('sticker','custom_emoji','')"},
+}
+
+// dropPGChecks derruba os CHECKs acima que existirem e devolve os
+// derrubados, para restorePGChecks recriar só esses.
+func dropPGChecks(tx *gorm.DB) ([]int, error) {
+	var dropped []int
+	for i, c := range pgCheckConstraints {
+		var exists bool
+		err := tx.Raw(
+			"SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = ?)", c.name,
+		).Scan(&exists).Error
+		if err != nil {
+			return nil, fmt.Errorf("checar constraint %s: %w", c.name, err)
+		}
+		if !exists {
+			continue
+		}
+		if err := tx.Exec(fmt.Sprintf(
+			"ALTER TABLE %s DROP CONSTRAINT %s", c.table, c.name)).Error; err != nil {
+			return nil, fmt.Errorf("derrubar constraint %s: %w", c.name, err)
+		}
+		dropped = append(dropped, i)
+	}
+	return dropped, nil
+}
+
+// restorePGChecks recria os CHECKs derrubados como NOT VALID e tenta
+// validar cada um. Validar pode falhar com dado legado fora do enum:
+// isso não é erro da migração (a constraint fica NOT VALID, como na
+// 0003), mas no Postgres um statement que falha aborta a transação —
+// daí o SAVEPOINT em volta de cada VALIDATE.
+func restorePGChecks(tx *gorm.DB, dropped []int) error {
+	for _, i := range dropped {
+		c := pgCheckConstraints[i]
+		if err := tx.Exec(fmt.Sprintf(
+			"ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s) NOT VALID",
+			c.table, c.name, c.expr)).Error; err != nil {
+			return fmt.Errorf("recriar constraint %s: %w", c.name, err)
+		}
+		if err := tx.Exec("SAVEPOINT validate_check").Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(fmt.Sprintf(
+			"ALTER TABLE %s VALIDATE CONSTRAINT %s", c.table, c.name)).Error; err != nil {
+			if rbErr := tx.Exec("ROLLBACK TO SAVEPOINT validate_check").Error; rbErr != nil {
+				return rbErr
+			}
+			customLogger.DB("Migração 0006: constraint %s ficou NOT VALID (dado legado fora do enum)", c.name)
+		}
+		if err := tx.Exec("RELEASE SAVEPOINT validate_check").Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // sanitizeJSONColumns corrige JSON inválido/vazio/nulo para o fallback
 // da coluna, contando correções por tabela em log. Dado válido não é
 // tocado. Sem isso, a conversão para jsonb (Postgres) falharia na
 // primeira linha suja.
 func sanitizeJSONColumns(tx *gorm.DB) error {
+	var dropped []int
+	if tx.Dialector.Name() == "postgres" {
+		var err error
+		dropped, err = dropPGChecks(tx)
+		if err != nil {
+			return err
+		}
+	}
 	for _, c := range jsonColumns {
 		if !tx.Migrator().HasTable(c.table) || !tx.Migrator().HasColumn(c.table, c.column) {
 			continue
@@ -110,6 +190,9 @@ func sanitizeJSONColumns(tx *gorm.DB) error {
 			customLogger.DB("Migração 0006: %s.%s — %d linha(s) com JSON inválido/vazio corrigidas para %s",
 				c.table, c.column, fixed, c.fallback)
 		}
+	}
+	if tx.Dialector.Name() == "postgres" {
+		return restorePGChecks(tx, dropped)
 	}
 	return nil
 }
