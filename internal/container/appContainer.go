@@ -18,24 +18,26 @@ import (
 )
 
 type BroadcastButton struct {
-	Text  string
-	Type  string
-	Value string
+	Text  string `json:"text"`
+	Type  string `json:"type"`
+	Value string `json:"value"`
 }
 
 type BroadcastJob struct {
-	ChatID    int64
-	Text      string
-	ImageUrl  string
-	MediaType string
-	Buttons   []BroadcastButton
+	ChatID    int64             `json:"chat_id"`
+	Text      string            `json:"text"`
+	ImageUrl  string            `json:"image_url,omitempty"`
+	MediaType string            `json:"media_type,omitempty"`
+	Buttons   []BroadcastButton `json:"buttons,omitempty"`
+	// Attempts conta as tentativas de envio já feitas (retry da fila durável).
+	Attempts int `json:"attempts,omitempty"`
 }
 
 type AppContainer struct {
 	DB        *gorm.DB
 	TelegoBot *telego.Bot
 
-	BroadcastQueue chan BroadcastJob
+	BroadcastQueue *BroadcastQueue
 
 	// ## SERVICES ## \\
 	UserService          *services.UserService
@@ -139,7 +141,7 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 		DB:        db,
 		TelegoBot: telegoClient,
 
-		BroadcastQueue: make(chan BroadcastJob, 10000),
+		BroadcastQueue: NewBroadcastQueue(),
 
 		// Services
 		UserService:          userService,
@@ -232,78 +234,62 @@ func (c *AppContainer) syncFixedPostBuilderSession(ctx context.Context) {
 }
 
 func (c *AppContainer) startBroadcastWorkers(ctx context.Context, workerCount int) {
-	for i := 0; i < workerCount; i++ {
-		go c.broadcastWorker(ctx)
-	}
+	c.BroadcastQueue.Start(ctx, workerCount, c.sendBroadcast)
 }
 
-func (c *AppContainer) broadcastWorker(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case job, ok := <-c.BroadcastQueue:
-			if !ok {
-				return
-			}
-			var keyboard [][]telego.InlineKeyboardButton
-			var replyMarkup *telego.InlineKeyboardMarkup
+// sendBroadcast envia um job de broadcast pelo Telegram (texto ou mídia com botões).
+func (c *AppContainer) sendBroadcast(ctx context.Context, job BroadcastJob) error {
+	var keyboard [][]telego.InlineKeyboardButton
+	var replyMarkup *telego.InlineKeyboardMarkup
 
-			if len(job.Buttons) > 0 {
-				for _, btn := range job.Buttons {
-					button := telego.InlineKeyboardButton{
-						Text: btn.Text,
-					}
-
-					if btn.Type == "url" {
-						button.URL = btn.Value
-					} else if btn.Type == "callback" {
-						button.CallbackData = btn.Value
-					}
-
-					keyboard = append(keyboard, []telego.InlineKeyboardButton{button})
-				}
-				replyMarkup = &telego.InlineKeyboardMarkup{
-					InlineKeyboard: keyboard,
-				}
+	if len(job.Buttons) > 0 {
+		for _, btn := range job.Buttons {
+			button := telego.InlineKeyboardButton{
+				Text: btn.Text,
 			}
 
-			var err error
-			if job.ImageUrl != "" {
-				media := telego.InputFile{FileID: job.ImageUrl}
-				if strings.HasPrefix(job.ImageUrl, "http://") || strings.HasPrefix(job.ImageUrl, "https://") {
-					media = telego.InputFile{URL: job.ImageUrl}
-				}
-				switch job.MediaType {
-				case "video":
-					params := &telego.SendVideoParams{ChatID: telego.ChatID{ID: job.ChatID}, Video: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
-					_, err = c.TelegoBot.SendVideo(ctx, params)
-				case "animation":
-					params := &telego.SendAnimationParams{ChatID: telego.ChatID{ID: job.ChatID}, Animation: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
-					_, err = c.TelegoBot.SendAnimation(ctx, params)
-				default:
-					params := &telego.SendPhotoParams{ChatID: telego.ChatID{ID: job.ChatID}, Photo: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
-					_, err = c.TelegoBot.SendPhoto(ctx, params)
-				}
-			} else {
-				params := &telego.SendMessageParams{
-					ChatID:    telego.ChatID{ID: job.ChatID},
-					Text:      job.Text,
-					ParseMode: telego.ModeHTML,
-				}
-				if replyMarkup != nil {
-					params.ReplyMarkup = replyMarkup
-				}
-				_, err = c.TelegoBot.SendMessage(ctx, params)
+			if btn.Type == "url" {
+				button.URL = btn.Value
+			} else if btn.Type == "callback" {
+				button.CallbackData = btn.Value
 			}
 
-			if err != nil {
-				logger.Error("APP", "Erro ao enviar para %d: %v", job.ChatID, err)
-				continue
-			}
-
-			// 🔥 Controle de rate limit global
-			time.Sleep(35 * time.Millisecond)
+			keyboard = append(keyboard, []telego.InlineKeyboardButton{button})
+		}
+		replyMarkup = &telego.InlineKeyboardMarkup{
+			InlineKeyboard: keyboard,
 		}
 	}
+
+	if job.ImageUrl != "" {
+		media := telego.InputFile{FileID: job.ImageUrl}
+		if strings.HasPrefix(job.ImageUrl, "http://") || strings.HasPrefix(job.ImageUrl, "https://") {
+			media = telego.InputFile{URL: job.ImageUrl}
+		}
+		switch job.MediaType {
+		case "video":
+			params := &telego.SendVideoParams{ChatID: telego.ChatID{ID: job.ChatID}, Video: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
+			_, err := c.TelegoBot.SendVideo(ctx, params)
+			return err
+		case "animation":
+			params := &telego.SendAnimationParams{ChatID: telego.ChatID{ID: job.ChatID}, Animation: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
+			_, err := c.TelegoBot.SendAnimation(ctx, params)
+			return err
+		default:
+			params := &telego.SendPhotoParams{ChatID: telego.ChatID{ID: job.ChatID}, Photo: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
+			_, err := c.TelegoBot.SendPhoto(ctx, params)
+			return err
+		}
+	}
+
+	params := &telego.SendMessageParams{
+		ChatID:    telego.ChatID{ID: job.ChatID},
+		Text:      job.Text,
+		ParseMode: telego.ModeHTML,
+	}
+	if replyMarkup != nil {
+		params.ReplyMarkup = replyMarkup
+	}
+	_, err := c.TelegoBot.SendMessage(ctx, params)
+	return err
 }

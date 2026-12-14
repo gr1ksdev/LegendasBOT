@@ -11,7 +11,7 @@ import (
 // handlers/controllers não recebem mais o AppContainer inteiro).
 type Deps struct {
 	TelegoBot           *telego.Bot
-	BroadcastQueue      chan container.BroadcastJob
+	BroadcastQueue      *container.BroadcastQueue
 	UserService         *services.UserService
 	ChannelService      *services.ChannelService
 	ServerService       *services.ServerService

@@ -115,6 +115,16 @@ func (c *UsersAdminController) SendNoticeAdminController(ctx *gin.Context) {
 	go c.dispatchNotice(notice)
 }
 
+// enqueueBroadcast coloca o job na fila durável (Redis, com fallback em
+// memória) com timeout curto pra não prender o dispatch.
+func (c *UsersAdminController) enqueueBroadcast(ctx context.Context, job container.BroadcastJob) {
+	enqueueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := c.container.BroadcastQueue.Enqueue(enqueueCtx, job); err != nil {
+		logger.Error("API", "Erro ao enfileirar broadcast para %d: %v", job.ChatID, err)
+	}
+}
+
 func (c *UsersAdminController) dispatchNotice(notice NoticeRequest) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -143,13 +153,13 @@ func (c *UsersAdminController) dispatchNotice(notice NoticeRequest) {
 			if id == 0 || sent[id] {
 				continue
 			}
-			c.container.BroadcastQueue <- container.BroadcastJob{
+			c.enqueueBroadcast(ctx, container.BroadcastJob{
 				ChatID:    id,
 				Text:      text,
 				ImageUrl:  notice.ImageUrl,
 				MediaType: notice.MediaType,
 				Buttons:   buttons,
-			}
+			})
 			sent[id] = true
 		}
 	}
@@ -188,13 +198,13 @@ func (c *UsersAdminController) dispatchNotice(notice NoticeRequest) {
 		}
 
 		for _, user := range users {
-			c.container.BroadcastQueue <- container.BroadcastJob{
+			c.enqueueBroadcast(ctx, container.BroadcastJob{
 				ChatID:    user.UserId,
 				Text:      baseText,
 				ImageUrl:  notice.ImageUrl,
 				MediaType: notice.MediaType,
 				Buttons:   buttons,
-			}
+			})
 		}
 
 	case "channels":
@@ -205,13 +215,13 @@ func (c *UsersAdminController) dispatchNotice(notice NoticeRequest) {
 		}
 
 		for _, channel := range channels {
-			c.container.BroadcastQueue <- container.BroadcastJob{
+			c.enqueueBroadcast(ctx, container.BroadcastJob{
 				ChatID:    channel.ID,
 				Text:      baseText,
 				ImageUrl:  notice.ImageUrl,
 				MediaType: notice.MediaType,
 				Buttons:   buttons,
-			}
+			})
 		}
 
 	case "all":
@@ -222,26 +232,26 @@ func (c *UsersAdminController) dispatchNotice(notice NoticeRequest) {
 
 		for _, user := range users {
 			if !sentMap[user.UserId] {
-				c.container.BroadcastQueue <- container.BroadcastJob{
+				c.enqueueBroadcast(ctx, container.BroadcastJob{
 					ChatID:    user.UserId,
 					Text:      baseText,
 					ImageUrl:  notice.ImageUrl,
 					MediaType: notice.MediaType,
 					Buttons:   buttons,
-				}
+				})
 				sentMap[user.UserId] = true
 			}
 		}
 
 		for _, channel := range channels {
 			if !sentMap[channel.ID] {
-				c.container.BroadcastQueue <- container.BroadcastJob{
+				c.enqueueBroadcast(ctx, container.BroadcastJob{
 					ChatID:    channel.ID,
 					Text:      baseText,
 					ImageUrl:  notice.ImageUrl,
 					MediaType: notice.MediaType,
 					Buttons:   buttons,
-				}
+				})
 				sentMap[channel.ID] = true
 			}
 		}

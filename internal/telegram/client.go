@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/container"
@@ -14,6 +15,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -44,7 +46,7 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	}
 
 	// Custom HTTP Handler for Webhook
-	webhookHandler := newWebhookHandler(config.TelegramWebhookSecret, updates)
+	webhookHandler := newWebhookHandler(config.TelegramWebhookSecret, updates, cache.GetRedisClient)
 
 	// Load Handlers
 	LoadHandlersTelegoWithBH(bh, app)
@@ -125,7 +127,10 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	return webhookHandler, tb, app, cleanupFunc, nil
 }
 
-func newWebhookHandler(secret string, updates chan<- telego.Update) http.Handler {
+// newWebhookHandler valida o secret, deduplica por update_id no Redis
+// (retry do Telegram não processa 2x) e enfileira o update. Dedup é
+// fail-open: sem Redis ou com erro, processa normalmente.
+func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func() *redis.Client) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if secret == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get(telego.WebhookSecretTokenHeader)), []byte(secret)) != 1 {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -151,10 +156,34 @@ func newWebhookHandler(secret string, updates chan<- telego.Update) http.Handler
 			return
 		}
 
+		// Dedup: SET NX com TTL de 24h por update_id.
+		var dedupClient *redis.Client
+		var dedupKey string
+		if redisFn != nil && update.UpdateID != 0 {
+			if client := redisFn(); client != nil {
+				key := fmt.Sprintf("webhook:seen:%d", update.UpdateID)
+				ok, err := client.SetNX(r.Context(), key, "1", 24*time.Hour).Result()
+				switch {
+				case err != nil:
+					logger.Warn("BOT", "Dedup de webhook indisponível (fail-open): %v", err)
+				case !ok:
+					// Retry do Telegram de update já aceito: confirma sem reprocessar.
+					w.WriteHeader(http.StatusOK)
+					return
+				default:
+					dedupClient, dedupKey = client, key
+				}
+			}
+		}
+
 		select {
 		case updates <- update:
 			w.WriteHeader(http.StatusOK)
 		default:
+			// Não aceitamos o update: libera o dedup pro retry do Telegram valer.
+			if dedupClient != nil {
+				_ = dedupClient.Del(context.WithoutCancel(r.Context()), dedupKey).Err()
+			}
 			logger.Warn("BOT", "Webhook recusado: fila de updates cheia")
 			http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 			return

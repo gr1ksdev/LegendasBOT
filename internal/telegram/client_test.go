@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/mymmrac/telego"
+	"github.com/redis/go-redis/v9"
 )
 
 func webhookRequest(body []byte, secret string) *http.Request {
@@ -19,7 +21,7 @@ func webhookRequest(body []byte, secret string) *http.Request {
 
 func TestWebhookHandlerRequiresSecretAndBoundsBody(t *testing.T) {
 	updates := make(chan telego.Update, 1)
-	handler := newWebhookHandler("expected-secret", updates)
+	handler := newWebhookHandler("expected-secret", updates, nil)
 
 	unauthorized := httptest.NewRecorder()
 	handler.ServeHTTP(unauthorized, webhookRequest([]byte(`{"update_id":1}`), "wrong-secret"))
@@ -48,11 +50,58 @@ func TestWebhookHandlerRequiresSecretAndBoundsBody(t *testing.T) {
 func TestWebhookHandlerRejectsWhenQueueIsFull(t *testing.T) {
 	updates := make(chan telego.Update, 1)
 	updates <- telego.Update{UpdateID: 1}
-	handler := newWebhookHandler("expected-secret", updates)
+	handler := newWebhookHandler("expected-secret", updates, nil)
 
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, webhookRequest([]byte(`{"update_id":2}`), "expected-secret"))
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("queue full status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+}
+
+func TestWebhookDedupBlocksSecondSameUpdate(t *testing.T) {
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatalf("miniredis: %v", err)
+	}
+	defer mr.Close()
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+
+	updates := make(chan telego.Update, 4)
+	handler := newWebhookHandler("expected-secret", updates, func() *redis.Client { return client })
+
+	for i := 0; i < 2; i++ {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, webhookRequest([]byte(`{"update_id":55}`), "expected-secret"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d status = %d, want 200", i, rec.Code)
+		}
+	}
+	if len(updates) != 1 {
+		t.Fatalf("updates enfileirados = %d, want 1 (segundo é retry duplicado)", len(updates))
+	}
+
+	// Update diferente passa normalmente.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, webhookRequest([]byte(`{"update_id":56}`), "expected-secret"))
+	if rec.Code != http.StatusOK || len(updates) != 2 {
+		t.Fatalf("update novo: status=%d fila=%d, want 200/2", rec.Code, len(updates))
+	}
+}
+
+func TestWebhookDedupFailOpenWithoutRedis(t *testing.T) {
+	updates := make(chan telego.Update, 4)
+	// redisFn nil e redisFn retornando nil: processa normalmente (fail-open).
+	for _, redisFn := range []func() *redis.Client{nil, func() *redis.Client { return nil }} {
+		handler := newWebhookHandler("expected-secret", updates, redisFn)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, webhookRequest([]byte(`{"update_id":77}`), "expected-secret"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("fail-open status = %d, want 200", rec.Code)
+		}
+	}
+	if len(updates) != 2 {
+		t.Fatalf("updates = %d, want 2 (sem dedup, os dois processam)", len(updates))
 	}
 }

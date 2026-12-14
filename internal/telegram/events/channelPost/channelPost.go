@@ -51,10 +51,9 @@ func (j PipelineJobTelego) GetChannelID() int64 {
 	return 0
 }
 
-var (
-	groupSeparators      = sync.Map{} // string -> bool
-	BotLastSeparatorSent = sync.Map{} // int64 (channelID) -> time.Time
-)
+// BotLastSeparatorSent é coordenação local do pipeline (último separador
+// enviado por canal); fica em memória de propósito (Camada 5).
+var BotLastSeparatorSent = sync.Map{} // int64 (channelID) -> time.Time
 
 var messageQueue *MessageQueue
 
