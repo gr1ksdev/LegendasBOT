@@ -30,3 +30,19 @@ func TestTelegramUserMatchesRequiresExactID(t *testing.T) {
 		t.Fatal("a Telegram ID prefix must not authenticate another user")
 	}
 }
+
+func TestValidTelegramPhotoURL(t *testing.T) {
+	ok := "https://t.me/i/userpic/320/abc.jpg"
+	if got := validTelegramPhotoURL(ok); got != ok {
+		t.Fatalf("photo_url do Telegram deveria passar, got %q", got)
+	}
+	for _, bad := range []string{
+		"", "http://t.me/i/userpic/320/abc.jpg",
+		"https://evil.example/x.jpg", "https://t.me.evil.example/x.jpg",
+		"https://user:pass@t.me/x.jpg", "javascript:alert(1)",
+	} {
+		if got := validTelegramPhotoURL(bad); got != "" {
+			t.Fatalf("photo_url inválida %q deveria ser descartada, got %q", bad, got)
+		}
+	}
+}

@@ -1,11 +1,11 @@
 import React, { useEffect } from 'react';
 import { Radio, FileText, Calendar, Headphones, ChevronRight, Sun, Moon, Send } from 'lucide-react';
-import { TelegramUser } from '../types';
+import { UserAvatar } from './UserAvatar';
 
 interface SideMenuProps {
   isOpen: boolean;
   onClose: () => void;
-  tgUser?: TelegramUser | null;
+  avatarUrl?: string;
   displayName: string;
   userId: number;
   channelsCount: number;
@@ -19,7 +19,7 @@ interface SideMenuProps {
 export const SideMenu: React.FC<SideMenuProps> = ({
   isOpen,
   onClose,
-  tgUser,
+  avatarUrl,
   displayName,
   userId,
   channelsCount,
@@ -41,8 +41,6 @@ export const SideMenu: React.FC<SideMenuProps> = ({
 
   if (!isOpen) return null;
 
-  const initials = displayName[0]?.toUpperCase() || '?';
-
   return (
     <div className="fixed inset-0 z-[20000] flex">
       {/* Backdrop overlay */}
@@ -60,11 +58,7 @@ export const SideMenu: React.FC<SideMenuProps> = ({
           {/* User Profile Header (Top Left): Circular photo + Name & ID centered */}
           <div className="flex items-center gap-3 pt-1 pb-2">
             <div className="w-12 h-12 rounded-full overflow-hidden shrink-0 bg-accent text-accent-foreground flex items-center justify-center font-bold text-lg shadow-sm">
-              {tgUser?.photo_url ? (
-                <img src={tgUser.photo_url} alt="" className="w-full h-full object-cover" />
-              ) : (
-                initials
-              )}
+              <UserAvatar photoUrl={avatarUrl} name={displayName} />
             </div>
             <div className="min-w-0 flex-1 flex flex-col justify-center">
               <h3 className="font-bold text-base text-foreground truncate leading-tight">{displayName}</h3>

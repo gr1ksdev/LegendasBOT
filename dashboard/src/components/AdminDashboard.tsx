@@ -8,6 +8,7 @@ const AdminAuditTab = lazy(() => import('./AdminAuditTab').then(m => ({ default:
 const AdminLogsTab = lazy(() => import('./AdminLogsTab').then(m => ({ default: m.AdminLogsTab })));
 import { Hash, ArrowLeft, ChevronRight, User as UserIcon, ShieldCheck, UserX, UserCheck, MessageSquare, Calendar, ExternalLink, Users, Radio, Info, Loader2, MoreVertical, Copy, Link2, SlidersHorizontal, ArrowUpDown } from 'lucide-react';
 import { useToast } from './Toast';
+import { UserAvatar } from './UserAvatar';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
@@ -463,7 +464,7 @@ export function AdminDashboard({
             )}
             {paginatedUsers.map(user => (
               <article key={user.id} className="admin-user-card" onClick={() => setAdminSelectedUser(user)}>
-                <div className="admin-user-avatar">{Array.from((user.first_name || user.username || '?').trim())[0]?.toLocaleUpperCase('pt-BR') || '?'}{!user.is_blacklisted && <i />}</div>
+                <div className="admin-user-avatar" style={user.photo_url ? { overflow: 'hidden', padding: 0 } : undefined}><UserAvatar photoUrl={user.photo_url} name={user.first_name || user.username} />{!user.is_blacklisted && <i />}</div>
                 <div className="admin-user-card-copy">
                   <strong>{user.first_name || user.username || 'Sem nome'}</strong>
                   <div className="admin-user-id"><span>ID: {user.id}</span><button type="button" aria-label={`Copiar ID de ${user.first_name || 'usuário'}`} onClick={(event) => { event.stopPropagation(); copyUserId(user); }}><Copy size={12} /></button></div>

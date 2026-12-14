@@ -29,8 +29,13 @@ type ServerConfig struct {
 }
 
 type User struct {
-	UserId        int64 `gorm:"primaryKey"` // ID do Telegram
-	FirstName     string
+	UserId    int64 `gorm:"primaryKey"` // ID do Telegram
+	FirstName string
+	LastName  string
+	// PhotoURL é a foto de perfil do Telegram (photo_url do InitData
+	// validado no login). Pode mudar/expirar: atualizada a cada login;
+	// vazia = dashboard cai nas iniciais.
+	PhotoURL      string
 	Username      string `gorm:"index"`
 	IsAdmin       bool   `gorm:"default:false"`
 	IsBlacklisted bool   `gorm:"default:false"`

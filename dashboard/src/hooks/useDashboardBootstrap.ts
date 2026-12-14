@@ -82,6 +82,8 @@ export function useDashboardBootstrap({ channelId, handleBlacklist, setLoading, 
             user: {
               id: userID,
               first_name: tg?.initDataUnsafe?.user?.first_name || 'Usuário',
+              last_name: tg?.initDataUnsafe?.user?.last_name,
+              photo_url: tg?.initDataUnsafe?.user?.photo_url,
               is_admin: false,
               is_blacklisted: false,
               isContribute: false,

@@ -243,6 +243,8 @@ export interface BulkDeleteRequest {
 export interface UserDTO {
   id: number;
   first_name: string;
+  last_name?: string;
+  photo_url?: string;
   username: string;
   is_admin: boolean;
   is_blacklisted: boolean;
@@ -329,6 +331,8 @@ export interface ChannelWithOwner {
 export interface User {
   id: number;
   first_name: string;
+  last_name?: string;
+  photo_url?: string;
   username: string;
   is_admin: boolean;
   is_blacklisted: boolean;

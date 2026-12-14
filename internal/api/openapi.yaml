@@ -3392,6 +3392,8 @@ components:
       properties:
         id: *id013
         first_name: *id012
+        last_name: *id012
+        photo_url: *id012
         username: *id012
         is_admin: *id015
         is_blacklisted: *id015
@@ -3561,6 +3563,8 @@ components:
       properties:
         id: *id013
         first_name: *id012
+        last_name: *id012
+        photo_url: *id012
         username: *id012
         is_admin: *id015
         is_blacklisted: *id015

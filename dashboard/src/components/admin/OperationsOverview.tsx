@@ -1,6 +1,7 @@
 import { memo, useMemo } from 'react';
 import { ArrowRight, ChartNoAxesColumnIncreasing, ChevronRight, Clock3, Info, Radio, Send, Settings, ShieldCheck, TrendingUp, UserRoundCheck, Users } from 'lucide-react';
 import { Channel, User } from '../../types';
+import { UserAvatar } from '../UserAvatar';
 import { getOverviewMetrics, OperationalAlertKind } from './crmSelectors';
 
 interface OperationsOverviewProps {
@@ -89,7 +90,7 @@ export const OperationsOverview = memo(function OperationsOverview({ users, chan
           <div className="operations-queue-list">
             {visibleReviewUsers.map((user) => (
               <button type="button" key={user.id} onClick={() => onOpenUser(user.id)} className="operations-queue-item">
-                <span className="operations-avatar">{Array.from((user.first_name || user.username || '?').trim())[0]?.toLocaleUpperCase('pt-BR') || '?'}</span>
+                <span className="operations-avatar" style={user.photo_url ? { overflow: 'hidden', padding: 0 } : undefined}><UserAvatar photoUrl={user.photo_url} name={user.first_name || user.username} /></span>
                 <span className="operations-user"><strong>{user.first_name || user.username || 'Sem nome'}</strong><small>ID {user.id} · {user.channels?.length || 0} {(user.channels?.length || 0) === 1 ? 'canal' : 'canais'}</small></span><ChevronRight size={15} />
               </button>
             ))}

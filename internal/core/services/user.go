@@ -24,6 +24,8 @@ func (s *UserService) UpsertUser(ctx context.Context, input types.UserUpsertInpu
 	user := &models.User{
 		UserId:    input.UserID,
 		FirstName: input.FirstName,
+		LastName:  input.LastName,
+		PhotoURL:  input.PhotoURL,
 		Username:  input.Username,
 	}
 	if err := s.userRepo.UpsertUser(ctx, user); err != nil {

@@ -5,6 +5,8 @@ import "time"
 type UserDTO struct {
 	ID            int64        `json:"id"`
 	FirstName     string       `json:"first_name"`
+	LastName      string       `json:"last_name,omitempty"`
+	PhotoURL      string       `json:"photo_url,omitempty"`
 	Username      string       `json:"username"`
 	IsAdmin       bool         `json:"is_admin"`
 	IsBlacklisted bool         `json:"is_blacklisted"`

@@ -3,6 +3,8 @@ package controllers
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -34,7 +36,27 @@ type LoginRequest struct {
 type telegramLoginUser struct {
 	ID        int64  `json:"id"`
 	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
 	Username  string `json:"username"`
+	PhotoURL  string `json:"photo_url"`
+}
+
+// validTelegramPhotoURL aceita só a foto de perfil servida pelo
+// Telegram (https em t.me/telegram.org), sem credenciais na URL.
+// Qualquer outra coisa é descartada e a dashboard usa as iniciais.
+func validTelegramPhotoURL(raw string) string {
+	if raw == "" || len(raw) > 2048 {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "t.me" && host != "telegram.org" && !strings.HasSuffix(host, ".telegram.org") {
+		return ""
+	}
+	return raw
 }
 
 func parseTelegramLoginUser(raw string) (telegramLoginUser, error) {
@@ -88,43 +110,37 @@ func (ac *AuthController) Login(ctx *gin.Context) {
 	}
 	tgUser, _ := parseTelegramLoginUser(userDataRaw)
 
-	// 2. Determinar Role
+	// 2. Sincronizar nome/foto do Telegram (InitData já validado acima)
+	// a cada login: nome e photo_url mudam com o tempo. UpsertUser
+	// preserva flags de admin/blacklist e não apaga foto/sobrenome
+	// quando este login não os traz.
+	profile := coretypes.UserUpsertInput{
+		UserID:    tgUser.ID,
+		FirstName: utils.RemoveHTMLTags(tgUser.FirstName),
+		LastName:  utils.RemoveHTMLTags(tgUser.LastName),
+		PhotoURL:  validTelegramPhotoURL(tgUser.PhotoURL),
+	}
+	if tgUser.Username != "" {
+		profile.Username = "@" + tgUser.Username
+	}
+	if upErr := ac.container.UserService.UpsertUser(ctx, profile); upErr != nil {
+		// Não bloqueia o login: o fluxo segue com o cadastro existente.
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao sincronizar usuário no login: %v", upErr)
+	}
+
+	// 3. Determinar Role
 	role := auth.RoleUser
 	isBlacklisted := false
 	if req.UserID == config.OwnerID {
 		role = auth.RoleOwner
-	} else {
-		user, err := ac.container.UserService.GetUserByID(ctx, req.UserID)
-		if err != nil || user == nil {
-			// Usuário novo: cria a partir dos dados do initData do Telegram.
-			// UpsertUser preserva flags de admin/blacklist em conflito.
-			{
-				newUser := coretypes.UserUpsertInput{
-					UserID:    tgUser.ID,
-					FirstName: utils.RemoveHTMLTags(tgUser.FirstName),
-				}
-				if tgUser.Username != "" {
-					newUser.Username = "@" + tgUser.Username
-				}
-				if upErr := ac.container.UserService.UpsertUser(ctx, newUser); upErr != nil {
-					// Não bloqueia o login: o usuário pode já estar cadastrado
-					// ou o banco pode ter falhado; o fluxo segue abaixo.
-					logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao criar usuário no login: %v", upErr)
-				}
-				user, _ = ac.container.UserService.GetUserByID(ctx, req.UserID)
-			}
+	} else if user, err := ac.container.UserService.GetUserByID(ctx, req.UserID); err == nil && user != nil {
+		if user.IsAdmin {
+			role = auth.RoleAdmin
 		}
-		if user != nil {
-			if user.IsAdmin {
-				role = auth.RoleAdmin
-			}
-			if user.IsBlacklisted {
-				isBlacklisted = true
-			}
-		}
+		isBlacklisted = user.IsBlacklisted
 	}
 
-	// 3. Gerar Token Seguro com a token_version atual do usuário
+	// 4. Gerar Token Seguro com a token_version atual do usuário
 	// (claim `tv` conferido a cada request; logout revoga).
 	tv := int64(1)
 	if existing, err := ac.container.UserService.GetUserByID(ctx, req.UserID); err == nil && existing != nil && existing.TokenVersion > 0 {
@@ -137,7 +153,7 @@ func (ac *AuthController) Login(ctx *gin.Context) {
 		return
 	}
 
-	// 4. Setar Cookie Seguro.
+	// 5. Setar Cookie Seguro.
 	// Telegram Mini Apps rodam em WebView/iframe de terceiros: cookies
 	// SameSite=Strict são descartados e a primeira autenticação de usuários
 	// novos falha. Em prod usamos SameSite=None+Secure (requer HTTPS); em dev,

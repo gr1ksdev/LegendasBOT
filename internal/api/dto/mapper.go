@@ -35,6 +35,8 @@ func ToUserDTO(u *models.User) UserDTO {
 	dto := UserDTO{
 		ID:            u.UserId,
 		FirstName:     u.FirstName,
+		LastName:      u.LastName,
+		PhotoURL:      u.PhotoURL,
 		Username:      u.Username,
 		IsAdmin:       u.IsAdmin,
 		IsBlacklisted: u.IsBlacklisted,

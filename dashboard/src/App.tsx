@@ -16,6 +16,7 @@ import { SchedulesPage } from './components/SchedulesPage';
 import { AdminDashboardPanel } from './components/AdminDashboardPanel';
 import { DashboardTopBar } from './components/DashboardTopBar';
 import { ChannelsHome } from './components/ChannelsHome';
+import { fullName } from './components/UserAvatar';
 import { LegendasTab } from './components/LegendasTab';
 import { PermissionsTab } from './components/PermissionsTab';
 import { useDashboardBootstrap, AuthState } from './hooks/useDashboardBootstrap';
@@ -200,7 +201,9 @@ const DashboardContent = memo(function DashboardContent() {
   }
 
   const user = data?.user;
-  const displayName = tgUser?.first_name || user?.first_name || 'Administrador';
+  const displayName = fullName(tgUser?.first_name, tgUser?.last_name)
+    || fullName(user?.first_name, user?.last_name) || 'Administrador';
+  const avatarUrl = tgUser?.photo_url || user?.photo_url;
   const initials = displayName[0]?.toUpperCase() || '?';
 
   if (!isAdmin && showTemplatesModal) {
@@ -222,7 +225,7 @@ const DashboardContent = memo(function DashboardContent() {
         activeTab={adminActiveTab}
         onTabChange={(id) => setAdminActiveTab(id)}
         adminName={displayName}
-        adminAvatar={tgUser?.photo_url}
+        adminAvatar={avatarUrl}
         users={adminData.users || []}
         channels={adminData.channels || []}
       >
@@ -311,6 +314,7 @@ const DashboardContent = memo(function DashboardContent() {
               channel={channel}
               user={user}
               displayName={displayName}
+              avatarUrl={avatarUrl}
               getGreeting={getGreeting}
               getGreetingIcon={getGreetingIcon}
               setShowTemplatesModal={setShowTemplatesModal}
@@ -385,7 +389,7 @@ const DashboardContent = memo(function DashboardContent() {
       <SideMenu
         isOpen={showSideMenu}
         onClose={() => setShowSideMenu(false)}
-        tgUser={tgUser}
+        avatarUrl={avatarUrl}
         displayName={displayName}
         userId={tgUser?.id || user?.id || 0}
         channelsCount={user?.channels?.length || 0}

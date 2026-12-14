@@ -17,9 +17,23 @@ func NewUserRepository(db *gorm.DB) *UserRepository {
 }
 
 func (r *UserRepository) UpsertUser(ctx context.Context, user *models.User) error {
+	// last_name/photo_url só atualizam quando vêm preenchidos: o
+	// middleware do bot (sem foto) e logins sem photo_url não apagam
+	// o que um login anterior gravou.
+	updates := map[string]interface{}{
+		"first_name": clause.Column{Table: "excluded", Name: "first_name"},
+		"username":   clause.Column{Table: "excluded", Name: "username"},
+		"updated_at": clause.Column{Table: "excluded", Name: "updated_at"},
+	}
+	if user.LastName != "" {
+		updates["last_name"] = clause.Column{Table: "excluded", Name: "last_name"}
+	}
+	if user.PhotoURL != "" {
+		updates["photo_url"] = clause.Column{Table: "excluded", Name: "photo_url"}
+	}
 	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"first_name", "username", "updated_at"}),
+		DoUpdates: clause.Assignments(updates),
 	}).Create(user).Error
 }
 

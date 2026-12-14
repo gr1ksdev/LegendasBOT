@@ -2,12 +2,14 @@ import { Dispatch, ReactNode, SetStateAction } from 'react';
 import { Hash, Calendar, ChevronRight, Shield, ExternalLink, FileText } from 'lucide-react';
 import { Channel, User } from '../types';
 import { Button as ShadButton } from './ui/button';
+import { UserAvatar } from './UserAvatar';
 
 interface ChannelsHomeProps {
   isChannels: boolean;
   channel: Channel | undefined;
   user: User | undefined;
   displayName: string;
+  avatarUrl?: string;
   getGreeting: () => string;
   getGreetingIcon: () => ReactNode;
   setShowTemplatesModal: Dispatch<SetStateAction<boolean>>;
@@ -16,7 +18,7 @@ interface ChannelsHomeProps {
 }
 
 export function ChannelsHome({
-  isChannels, channel, user, displayName, getGreeting, getGreetingIcon,
+  isChannels, channel, user, displayName, avatarUrl, getGreeting, getGreetingIcon,
   setShowTemplatesModal, setShowSchedulesModal, navigateToChannel,
 }: ChannelsHomeProps) {
   return (
@@ -24,8 +26,10 @@ export function ChannelsHome({
     {isChannels && (
       <>
         <div className="action-card animate-stagger-in">
-          <div className="action-card-icon">
-            {getGreetingIcon()}
+          <div className="action-card-icon" style={avatarUrl ? { overflow: 'hidden', padding: 0 } : undefined}>
+            {avatarUrl
+              ? <UserAvatar photoUrl={avatarUrl} name={displayName} />
+              : getGreetingIcon()}
           </div>
           <div className="action-card-body">
             <div className="action-card-title text-[15px] font-bold">{getGreeting()}, <span style={{ color: 'var(--accent)' }}>{displayName}</span></div>

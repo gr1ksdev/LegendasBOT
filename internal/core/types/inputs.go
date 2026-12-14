@@ -10,6 +10,8 @@ package types
 type UserUpsertInput struct {
 	UserID    int64
 	FirstName string
+	LastName  string
+	PhotoURL  string
 	Username  string
 }
 
