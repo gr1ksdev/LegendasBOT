@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bold,
-  ChevronDown,
   Code,
   Copy,
   Eraser,
@@ -51,7 +50,6 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
   const [history, setHistory] = useState<HistoryEntry[]>([{ text: value, selStart: 0, selEnd: 0 }]);
   const [historyIdx, setHistoryIdx] = useState(0);
   const historyIdxRef = useRef(0);
-  const [showMore, setShowMore] = useState(false);
   const [linkMode, setLinkMode] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkText, setLinkText] = useState("");
@@ -236,7 +234,7 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
   };
 
   const toolBtn =
-    "flex h-11 w-10 shrink-0 items-center justify-center rounded-full text-[var(--dim)] active:scale-90 disabled:opacity-30";
+    "flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] active:scale-90 disabled:opacity-30";
   const toolBtnActive = "bg-[var(--surface-soft)] text-[var(--accent)]";
 
   return (
@@ -244,10 +242,10 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
       <div
         role="toolbar"
         aria-label="Formatação"
-        className="flex flex-wrap items-center gap-1 border-b border-[var(--border)] px-2.5 py-2"
+        className="flex items-center gap-0.5 overflow-x-auto border-b border-[var(--border)] px-1.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {FORMATS.map((f) => (
-          <button
+        <button
             key={f.key}
             type="button"
             title={f.label}
@@ -256,10 +254,10 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => applyFormat(f.wrap[0], f.wrap[1], f.placeholder)}
           >
-            <f.icon size={18} />
-          </button>
+            <f.icon size={16} />
+        </button>
         ))}
-        <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-[var(--border)]" />
+        <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border)]" />
         <button
           type="button"
           title="Bloco de código"
@@ -268,7 +266,7 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
           onMouseDown={(e) => e.preventDefault()}
           onClick={insertCodeBlock}
         >
-          <Terminal size={18} />
+        <Terminal size={16} />
         </button>
         <button
           type="button"
@@ -279,40 +277,27 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => (linkMode ? setLinkMode(false) : openLinkPanel())}
         >
-          <Link2 size={18} />
+        <Link2 size={16} />
+        </button>
+        <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border)]" />
+        <button type="button" title="Lista" aria-label="Lista" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={insertList}>
+          <List size={16} />
+        </button>
+        <button type="button" title="Citação" aria-label="Citação" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={insertQuote}>
+          <Quote size={16} />
+        </button>
+        <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border)]" />
+        <button type="button" title="Desfazer" aria-label="Desfazer" className={toolBtn} disabled={historyIdx <= 0} onMouseDown={(e) => e.preventDefault()} onClick={undo}>
+          <Undo2 size={16} />
+        </button>
+        <button type="button" title="Refazer" aria-label="Refazer" className={toolBtn} disabled={historyIdx >= history.length - 1} onMouseDown={(e) => e.preventDefault()} onClick={redo}>
+          <Redo2 size={16} />
+        </button>
+        <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-[var(--border)]" />
+        <button type="button" title="Limpar formatação" aria-label="Limpar formatação" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={clearFormatting}>
+          <Eraser size={16} />
         </button>
         <button
-          type="button"
-          title="Mais opções"
-          aria-label="Mais opções de formatação"
-          aria-expanded={showMore}
-          className={`${toolBtn} ml-auto ${showMore ? toolBtnActive : ""}`}
-          onClick={() => setShowMore((v) => !v)}
-        >
-          <ChevronDown size={18} className={showMore ? "rotate-180 transition-transform" : "transition-transform"} />
-        </button>
-      </div>
-
-      {showMore && (
-        <div role="toolbar" aria-label="Mais formatação" className="flex flex-wrap items-center gap-1 border-b border-[var(--border)] px-2.5 py-2">
-          <button type="button" title="Lista" aria-label="Lista" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={insertList}>
-            <List size={18} />
-          </button>
-          <button type="button" title="Citação" aria-label="Citação" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={insertQuote}>
-            <Quote size={18} />
-          </button>
-          <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-[var(--border)]" />
-          <button type="button" title="Desfazer" aria-label="Desfazer" className={toolBtn} disabled={historyIdx <= 0} onMouseDown={(e) => e.preventDefault()} onClick={undo}>
-            <Undo2 size={18} />
-          </button>
-          <button type="button" title="Refazer" aria-label="Refazer" className={toolBtn} disabled={historyIdx >= history.length - 1} onMouseDown={(e) => e.preventDefault()} onClick={redo}>
-            <Redo2 size={18} />
-          </button>
-          <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-[var(--border)]" />
-          <button type="button" title="Limpar formatação" aria-label="Limpar formatação" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={clearFormatting}>
-            <Eraser size={18} />
-          </button>
-          <button
             type="button"
             title="Copiar tudo"
             aria-label="Copiar tudo"
@@ -320,51 +305,50 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => void navigator.clipboard?.writeText(value)}
           >
-            <Copy size={18} />
-          </button>
-        </div>
-      )}
+            <Copy size={16} />
+        </button>
+      </div>
 
       {linkMode && (
-        <div className="flex flex-col gap-3.5 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-5">
-          <p className="flex items-center gap-1.5 text-sm font-extrabold text-[var(--accent)]">
+        <div className="flex flex-col gap-2.5 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+        <p className="flex items-center gap-1.5 text-sm font-extrabold text-[var(--accent)]">
             <Link2 size={15} /> Inserir link
-          </p>
-          <label className="flex flex-col gap-2 text-xs font-bold text-[var(--dim)]">
+        </p>
+        <label className="flex flex-col gap-2 text-xs font-bold text-[var(--dim)]">
             Texto
             <input
               value={linkText}
               onChange={(e) => setLinkText(e.target.value)}
               placeholder="texto do link"
-              className="min-h-[48px] rounded-[14px] border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-base font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]"
+              className="min-h-[44px] rounded-[12px] border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-base font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
-          </label>
-          <label className="flex flex-col gap-2 text-xs font-bold text-[var(--dim)]">
+        </label>
+        <label className="flex flex-col gap-2 text-xs font-bold text-[var(--dim)]">
             URL
             <input
               value={linkUrl}
               onChange={(e) => setLinkUrl(e.target.value)}
               placeholder="https://"
               inputMode="url"
-              className="min-h-[48px] rounded-[14px] border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-base font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]"
+              className="min-h-[44px] rounded-[12px] border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-base font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
+        </label>
+        <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => setLinkMode(false)}
-              className="min-h-[48px] rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--text)]"
+              className="min-h-[44px] rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--text)]"
             >
               Cancelar
             </button>
             <button
               type="button"
               onClick={applyLink}
-              className="min-h-[48px] rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)]"
+              className="min-h-[44px] rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)]"
             >
               Inserir
             </button>
-          </div>
+        </div>
         </div>
       )}
 
@@ -380,22 +364,22 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
         rows={rows}
         placeholder={placeholder}
         spellCheck={false}
-        className="block w-full resize-y bg-transparent px-5 py-4 font-mono text-base leading-[1.75] text-[var(--text)] outline-none placeholder:text-[var(--dim)]"
+        className="block w-full resize-y bg-transparent px-4 py-3 font-mono text-base leading-[1.7] text-[var(--text)] outline-none placeholder:text-[var(--dim)]"
       />
 
       {recentEmojiIds.length > 0 && (
-        <div aria-label="Emojis recentes" className="flex max-h-[60px] flex-wrap gap-1 overflow-y-auto border-t border-[var(--border)] px-3 py-2">
+        <div aria-label="Emojis recentes" className="flex items-center gap-0.5 overflow-x-auto border-t border-[var(--border)] px-1.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {recentEmojiIds.slice(-30).map((id) => (
             <button
               key={id}
               type="button"
               title="Inserir emoji"
               aria-label="Inserir emoji recente"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:scale-90"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full active:scale-90"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => insertEmoji(id)}
             >
-              <EmojiRenderer emojiId={id} size={22} />
+              <EmojiRenderer emojiId={id} size={20} />
             </button>
           ))}
         </div>
