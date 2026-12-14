@@ -268,11 +268,9 @@ export default function App() {
             {tab === "inicio" && auth === "authenticated" && selected && (
               <ChannelOverview
                 channel={selected}
-                channels={channels}
                 schedules={schedules}
                 loading={detailLoading}
                 onBack={() => backToChannels()}
-                onSwitch={(channel) => void openChannel(channel)}
                 onShortcut={setTab}
                 onDisconnect={() => void handleDisconnect()}
                 disconnecting={disconnecting}

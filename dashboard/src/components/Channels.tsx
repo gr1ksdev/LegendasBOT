@@ -160,21 +160,17 @@ function Chip({ children }: { children: React.ReactNode }) {
 
 export function ChannelOverview({
   channel,
-  channels,
   schedules,
   loading,
   onBack,
-  onSwitch,
   onShortcut,
   onDisconnect,
   disconnecting,
 }: {
   channel: ChannelDTO;
-  channels: ChannelDTO[];
   schedules: ScheduledPost[];
   loading: boolean;
   onBack: () => void;
-  onSwitch: (channel: ChannelDTO) => void;
   onShortcut: (tab: "legendas" | "botoes" | "config") => void;
   onDisconnect: () => void;
   disconnecting: boolean;
@@ -262,27 +258,6 @@ export function ChannelOverview({
             </span>
           </div>
         </div>
-
-        {channels.length > 1 && (
-          <label className="mt-4 block">
-            <span className="text-sm font-extrabold text-[var(--dim)]">Trocar de canal</span>
-            <select
-              aria-label="Trocar de canal"
-              value={channel.id}
-              onChange={(e) => {
-                const next = channels.find((c) => c.id === Number(e.target.value));
-                if (next) onSwitch(next);
-              }}
-              className="mt-1.5 min-h-[52px] w-full rounded-2xl bg-[var(--surface-soft)] px-4 font-extrabold text-[var(--text)]"
-            >
-              {channels.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.title || `Canal ${c.id}`}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2.5">
