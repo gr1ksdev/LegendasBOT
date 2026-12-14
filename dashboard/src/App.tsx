@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, memo, Suspense, lazy } from 'react';
+import { useState, useEffect, useCallback, memo, Suspense, lazy } from 'react';
 import { DashboardData, Button, TelegramUser, AdminDashboardData, Channel, AuditResult } from './types';
 import {
   login, fetchDashboardData, fetchUserChannels, fetchAdminDashboard,
@@ -7,14 +7,12 @@ import {
   updateDefaultCaption, updateNewPackCaption, updateReactions, 
   updateReactionPosition, updateDynamicLinks,
   sendAdminNotice, NoticeButton, NoticeRequest, NoticeTarget, disconnectChannel, fetchAuditCheckBot,
-  fetchSubscriptionStatus, fetchAccountStatus
 } from './api';
 import { ButtonGrid } from './components/ButtonGrid';
 import { CaptionCard } from './components/CaptionCard';
 import { NewPackCaptionCard } from './components/NewPackCaptionCard';
 import { ReactionsCard } from './components/ReactionsCard';
 import { DashboardInicioTab } from './components/DashboardInicioTab';
-import { PremiumTab } from './components/PremiumTab';
 import { NativeReactionsCard } from './components/NativeReactionsCard';
 import { UserTemplatesManager } from './components/UserTemplatesManager';
 import { PerfLine } from './components/WaveDivider';
@@ -25,22 +23,17 @@ import { ToastProvider, useToast } from './components/Toast';
 import { useTheme } from './hooks/useTheme';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
-const ContaTelegramTab = lazy(() => import('./components/ContaTelegramTab').then(m => ({ default: m.ContaTelegramTab })));
-const PremiumConfigTab = lazy(() => import('./components/PremiumConfigTab').then(m => ({ default: m.PremiumConfigTab })));
 const ScheduleTab = lazy(() => import('./components/ScheduleTab').then(m => ({ default: m.ScheduleTab })));
 import { Button as ShadButton } from './components/ui/button';
 import { Switch } from './components/ui/switch';
 import { Badge } from './components/ui/badge';
-import {
-  Dialog, DialogContent,
-} from './components/ui/dialog';
 import { SideMenu } from './components/SideMenu';
 import {
   Hash, Sun, Moon, Send, ExternalLink, MousePointerClick, Link2,
   LayoutDashboard, Type, Grid3X3, Shield, MessageCircle,
-  AlertTriangle, ChevronRight, ArrowLeft, Zap, UserCheck,
+  AlertTriangle, ChevronRight, ArrowLeft, Zap,
   CloudMoon, Sunrise, Headphones, Video, Image, FileText, Smile, Film, SlidersHorizontal,
-  Crown, Calendar, Menu, Layers
+  Calendar, Menu, Layers
 } from 'lucide-react';
 
 const BASE_TABS: Tab[] = [
@@ -48,7 +41,6 @@ const BASE_TABS: Tab[] = [
   { id: 'legendas', label: 'Legendas', icon: <Type size={22} /> },
   { id: 'botoes', label: 'Botões', icon: <Grid3X3 size={22} /> },
   { id: 'permissoes', label: 'Permissões', icon: <Shield size={22} /> },
-  { id: 'conta', label: 'Conta Telegram', icon: <UserCheck size={22} /> },
 ];
 
 const permLabels: Record<string, string> = {
@@ -74,12 +66,12 @@ function isAdminDashRoute(): boolean {
   return window.location.pathname.startsWith('/admin/dash');
 }
 
-export type AdminTabId = 'overview' | 'users' | 'channels' | 'notice' | 'config' | 'audit' | 'logs' | 'accounts' | 'premium-features' | 'subscriptions';
+export type AdminTabId = 'overview' | 'users' | 'channels' | 'notice' | 'config' | 'audit' | 'logs';
 
 function getInitialAdminTabFromUrl(): AdminTabId {
   const tab = new URLSearchParams(window.location.search).get('tab');
   if (tab === 'logs') return 'logs';
-  if (tab === 'users' || tab === 'channels' || tab === 'notice' || tab === 'config' || tab === 'audit' || tab === 'accounts' || tab === 'premium-features' || tab === 'subscriptions') return tab as AdminTabId;
+  if (tab === 'users' || tab === 'channels' || tab === 'notice' || tab === 'config' || tab === 'audit') return tab as AdminTabId;
   return 'overview';
 }
 
@@ -114,44 +106,9 @@ const DashboardContent = memo(function DashboardContent() {
   const [auditResults, setAuditResults] = useState<AuditResult[] | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [initialLogsChannelId] = useState(() => getInitialLogsChannelIdFromUrl());
-  const [showContaModal, setShowContaModal] = useState(false);
   const [showTemplatesModal, setShowTemplatesModal] = useState(false);
   const [showSchedulesModal, setShowSchedulesModal] = useState(false);
   const [showSideMenu, setShowSideMenu] = useState(false);
-  const [hasPremiumAccess, setHasPremiumAccess] = useState(false);
-  const [hasSubscription, setHasSubscription] = useState(false);
-  const [hasMtprotoAccount, setHasMtprotoAccount] = useState(false);
-  const [premiumEnabled, setPremiumEnabled] = useState(false);
-  const [connectedAccountEnabled, setConnectedAccountEnabled] = useState(false);
-
-  // Travar scroll do body quando o modal estiver aberto (funciona no iOS tambem)
-  useEffect(() => {
-    if (showContaModal) {
-      const scrollY = window.scrollY;
-      document.body.style.position = 'fixed';
-      document.body.style.top = `-${scrollY}px`;
-      document.body.style.left = '0';
-      document.body.style.right = '0';
-      document.body.style.overflow = 'hidden';
-    } else {
-      const top = document.body.style.top;
-      document.body.style.position = '';
-      document.body.style.top = '';
-      document.body.style.left = '';
-      document.body.style.right = '';
-      document.body.style.overflow = '';
-      if (top) {
-        window.scrollTo(0, parseInt(top, 10) * -1);
-      }
-    }
-    return () => {
-      document.body.style.position = '';
-      document.body.style.top = '';
-      document.body.style.left = '';
-      document.body.style.right = '';
-      document.body.style.overflow = '';
-    };
-  }, [showContaModal]);
 
   useEffect(() => {
     const savedUid = sessionStorage.getItem('lastAdminUserId');
@@ -159,34 +116,6 @@ const DashboardContent = memo(function DashboardContent() {
       setAdminSelectedUserId(parseInt(savedUid, 10));
     }
   }, []);
-
-  // Check premium access for channel-level tabs.
-  // Só roda após autenticar (authState === 'authenticated') e é fail-closed:
-  // se a busca falhar, as features ficam ocultas em vez de vazar.
-  useEffect(() => {
-    if (authState !== 'authenticated') return;
-    let cancelled = false;
-
-    Promise.all([
-      fetchSubscriptionStatus().catch(() => ({ data: null })),
-      fetchAccountStatus().catch(() => ({ status: 'disconnected' })),
-    ]).then(([subRes, accStatus]) => {
-      if (cancelled) return;
-
-      const s = subRes?.data;
-      const active = s?.hasSubscription && s?.subscription?.status === 'active';
-      const account = accStatus?.status === 'connected';
-      const pEnabled = s?.premiumEnabled === true; // fail-closed
-      const caEnabled = s?.connectedAccountEnabled === true; // fail-closed
-
-      setHasSubscription(active);
-      setHasMtprotoAccount(account);
-      setHasPremiumAccess(active || account);
-      setPremiumEnabled(pEnabled);
-      setConnectedAccountEnabled(caEnabled);
-    });
-    return () => { cancelled = true; };
-  }, [authState]);
 
   const channelId = getChannelIdFromUrl();
   const isAdmin = isAdminDashRoute();
@@ -845,23 +774,9 @@ const DashboardContent = memo(function DashboardContent() {
     // Tab switch effect handled via CSS entrance animations
   }, [activeTab, adminActiveTab, loading]);
 
-  // derived state — must be defined before early returns to maintain hook order
-  // (useMemo below is a hook and must run on every render per React's Rules of Hooks)
   const channel = data?.channel;
 
-  // Dynamic tabs — premium tab only shows when premium is enabled AND user has subscription or MTProto account
-  const userTabs: Tab[] = useMemo(() => {
-    const list: Tab[] = [...BASE_TABS];
-    // Filtrar aba "Conta" se a feature connected_account estiver desativada
-    if (!connectedAccountEnabled) {
-      const idx = list.findIndex(t => t.id === 'conta');
-      if (idx !== -1) list.splice(idx, 1);
-    }
-    if (premiumEnabled && hasPremiumAccess && channel) {
-      list.push({ id: 'premium', label: 'Premium', icon: <Crown size={22} /> });
-    }
-    return list;
-  }, [connectedAccountEnabled, premiumEnabled, hasPremiumAccess, channel]);
+  const userTabs: Tab[] = BASE_TABS;
 
   if (authState === 'error') {
     let displayMessage = authError || 'Não foi possível autenticar. Tente novamente pelo Telegram.';
@@ -1078,25 +993,6 @@ const DashboardContent = memo(function DashboardContent() {
                     </div>
                   </div>
 
-                  {connectedAccountEnabled && (
-                    <div className="action-card animate-stagger-in" onClick={() => setShowContaModal(true)}>
-                      <div className="action-card-icon">
-                        <UserCheck size={22} />
-                      </div>
-                      <div className="action-card-body">
-                        <div className="action-card-title">Conta Telegram</div>
-                        <div className="action-card-desc">Conecte sua conta pessoal para recursos exclusivos</div>
-                      </div>
-                      <ChevronRight size={18} className="action-card-chevron" />
-                    </div>
-                  )}
-
-                  {premiumEnabled && (
-                    <div className="animate-stagger-in">
-                      <PremiumTab toast={toast} channels={user?.channels || undefined} />
-                    </div>
-                  )}
-
                   <div className="action-card animate-stagger-in" onClick={() => setShowTemplatesModal(true)}>
                     <div className="action-card-icon">
                       <FileText size={22} />
@@ -1194,7 +1090,6 @@ const DashboardContent = memo(function DashboardContent() {
                 isDisconnecting={isDisconnecting}
                 confirmDisconnect={confirmDisconnect}
                 showDisconnectSuccess={showDisconnectSuccess}
-                hasPremium={hasPremiumAccess}
               />
             </div>
           )}
@@ -1240,29 +1135,6 @@ const DashboardContent = memo(function DashboardContent() {
               onMove={handleMoveButton}
               onMoveReactions={handleMoveReactions}
             />
-          )}
-
-          {!isChannels && !isAdmin && activeTab === 'conta' && (
-            <div className="tab-content-wrapper">
-              <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground animate-pulse">Carregando conta...</div>}>
-                <ContaTelegramTab />
-              </Suspense>
-            </div>
-          )}
-
-          {!isChannels && !isAdmin && activeTab === 'premium' && channel && premiumEnabled && (
-            <div className="tab-content-wrapper">
-              <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground animate-pulse">Carregando premium...</div>}>
-                <PremiumConfigTab
-                  channelId={channel.id}
-                  caption={channel.defaultCaption?.caption || ''}
-                  onUpdateCaption={handleUpdateCaption}
-                  toast={toast}
-                  hasSubscription={hasSubscription}
-                  hasAccount={hasMtprotoAccount}
-                />
-              </Suspense>
-            </div>
           )}
 
           {!isChannels && !isAdmin && activeTab === 'agendamentos' && channel && (
@@ -1430,19 +1302,6 @@ const DashboardContent = memo(function DashboardContent() {
         <TabBar tabs={userTabs} activeTab={activeTab} onTabChange={setActiveTab} />
       )}
 
-      {connectedAccountEnabled && (
-        <Dialog open={showContaModal} onOpenChange={(open) => setShowContaModal(open)}>
-          <DialogContent
-            className="sm:max-w-lg p-0 bg-background"
-            style={{ maxHeight: '90vh', overflowY: 'auto' }}
-            showCloseButton={true}
-          >
-            <div className="p-5">
-              <ContaTelegramTab startConnecting />
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
       <SideMenu
         isOpen={showSideMenu}
         onClose={() => setShowSideMenu(false)}
@@ -1451,12 +1310,10 @@ const DashboardContent = memo(function DashboardContent() {
         userId={tgUser?.id || user?.id || 0}
         channelsCount={user?.channels?.length || 0}
         onOpenTemplates={() => setShowTemplatesModal(true)}
-        onOpenConta={() => setShowContaModal(true)}
         onOpenSchedules={() => setShowSchedulesModal(true)}
         onNavigateChannels={() => { window.location.href = '/me/channels'; }}
         theme={theme}
         toggleTheme={toggleTheme}
-        connectedAccountEnabled={connectedAccountEnabled}
       />
     </div>
   );

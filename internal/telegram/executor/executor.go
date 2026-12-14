@@ -1,12 +1,8 @@
 // Package executor define a interface TelegramExecutor que abstrai
 // as operacoes de edicao/envio no Telegram.
 //
-// Existem duas implementacoes:
-//   - BotAPIExecutor: usa a Telegram Bot API via telego (existente)
-//   - MTProtoExecutor: usa o protocolo MTProto via gotd/td (contas conectadas)
-//
-// A decisao de qual implementacao usar e feita pela factory, com base
-// na presenca de uma conta conectada ativa para o usuario.
+// A unica implementacao e BotAPIExecutor, que usa a Telegram Bot API
+// via telego.
 package executor
 
 import (
@@ -16,10 +12,6 @@ import (
 // EditOptions agrupa opcoes opcionais para operacoes de edicao.
 type EditOptions struct {
 	DisableLinkPreview bool
-	// Entities contem o JSON dos MessageEntityDTO a serem aplicados via MTProto.
-	// Quando preenchido, o parseMode e ignorado e as entities sao usadas diretamente.
-	// Formato: [{"type":"bold","offset":0,"length":5,"url":"",...}]
-	Entities string
 }
 
 // TelegramExecutor define o contrato para execucao de acoes no Telegram.
@@ -46,7 +38,6 @@ type TelegramExecutor interface {
 }
 
 // InlineKeyboardMarkup representa o teclado inline do Telegram.
-// E uma representacao generica para nao depender de telego ou gotd.
 type InlineKeyboardMarkup struct {
 	InlineKeyboard [][]InlineKeyboardButton
 }

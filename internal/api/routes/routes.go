@@ -38,13 +38,9 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 	mediaController := admincontroller.NewMediaController(c)
 	auditController := admincontroller.NewAuditController(c)
 	channelEventsController := admincontroller.NewChannelEventsController(c)
-	accountController := controllers.NewAccountController(c)
 	emojiController := controllers.NewEmojiController(c)
 	captionTemplateController := controllers.NewCaptionTemplateController(c)
 	userCaptionTemplateController := controllers.NewUserCaptionTemplateController(c)
-	adminAccountController := admincontroller.NewAdminAccountController(c)
-	subscriptionController := controllers.NewSubscriptionController(c.SubscriptionService)
-	adminSubscriptionController := admincontroller.NewAdminSubscriptionController(c.SubscriptionService)
 	schedulerController := controllers.NewSchedulerController(c)
 
 	// --- Rota de Login Unificada ---
@@ -62,13 +58,6 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 		api.POST("/channel/transfer", userController.TransferChannelController)
 		api.GET("/emoji/history", emojiController.ListEmojiHistory)
 		api.GET("/emoji/:id", emojiController.ServeEmoji)
-
-		// Rotas de Assinatura Premium
-		api.GET("/subscription", subscriptionController.GetSubscription)
-		api.POST("/subscription/create", subscriptionController.CreateInvoice)
-		api.POST("/subscription/cancel", subscriptionController.Cancel)
-		api.POST("/subscription/channels/add-invoice", subscriptionController.CreateExtraChannelInvoice)
-		api.POST("/subscription/channels/remove", subscriptionController.RemoveExtraChannel)
 
 		// Rotas de Templates de Legenda (nível de usuário)
 		api.GET("/me/templates", userCaptionTemplateController.List)
@@ -163,35 +152,5 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 
 		adminRoute.POST("/users/:userId/admin", getALlUsers.UpdateUserAdminController)
 		adminRoute.POST("/users/:userId/blacklist", getALlUsers.UpdateUserBlacklistController)
-
-		adminRoute.GET("/accounts", adminAccountController.ListAccounts)
-		adminRoute.POST("/accounts/connect", adminAccountController.ConnectAccount)
-		adminRoute.POST("/accounts/verify", adminAccountController.VerifyCode)
-		adminRoute.POST("/accounts/password", adminAccountController.SendPassword)
-		adminRoute.DELETE("/accounts/:id", adminAccountController.DeleteAccount)
-		adminRoute.POST("/accounts/:id/toggle", adminAccountController.ToggleAccount)
-
-		// Premium Features
-		premiumFeaturesController := admincontroller.NewPremiumFeaturesController(c)
-		adminRoute.GET("/premium/features", premiumFeaturesController.ListFeatures)
-		adminRoute.PUT("/premium/features/:key", premiumFeaturesController.UpdateFeature)
-		adminRoute.POST("/premium/features/:key/toggle", premiumFeaturesController.ToggleFeature)
-
-		// Admin Subscriptions
-		adminRoute.GET("/subscriptions", adminSubscriptionController.ListSubscriptions)
-		adminRoute.POST("/subscriptions/cancel", adminSubscriptionController.Cancel)
-		adminRoute.POST("/subscriptions/refund", adminSubscriptionController.Refund)
 	}
-
-	// --- Rotas de Conta Conectada MTProto ---
-	accountRoutes := api.Group("/account")
-	{
-		accountRoutes.GET("", accountController.GetAccountStatus)
-		accountRoutes.GET("/status", accountController.GetAuthStatus)
-		accountRoutes.POST("/connect", accountController.ConnectAccount)
-		accountRoutes.POST("/verify", accountController.VerifyCode)
-		accountRoutes.POST("/password", accountController.SendPassword)
-		accountRoutes.DELETE("", accountController.DisconnectAccount)
-	}
-
 }

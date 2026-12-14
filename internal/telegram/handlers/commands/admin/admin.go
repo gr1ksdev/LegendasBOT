@@ -47,7 +47,7 @@ func AdminHelpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 					{
 						Text: "📊 Abrir Dashboard Admin",
 						WebApp: &telego.WebAppInfo{
-							URL: fmt.Sprintf("%s/admin/dash", config.WebAppURL),
+							URL: fmt.Sprintf("%s/admin/dash", config.AppURL),
 						},
 					},
 				},

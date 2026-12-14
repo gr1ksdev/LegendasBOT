@@ -30,11 +30,18 @@ Clone o repositório e configure as variáveis de ambiente necessárias:
 cp .env-example .env
 ```
 
-Edite o arquivo `.env` com as seguintes chaves obrigatórias:
+Edite o arquivo `.env`. Obrigatórias:
 - `TELEGRAM_BOT_TOKEN`: Token gerado pelo @BotFather.
-- `REDIS_HOST`: Conexão com a instância Redis.
-- `APP_ENV`: `prod` para uso de PostgreSQL.
-- `DATABASE_FILE`: String de conexão DSN do PostgreSQL (ex: `host=... user=... password=... dbname=...`).
+- `OWNER_ID`: Seu ID no Telegram (dono/admin principal).
+- `SECRET_KEY`: Chave de assinatura JWT/criptografia (mín. 32 caracteres, ex.: `openssl rand -hex 32`).
+
+Em produção (`APP_ENV=prod`), também são obrigatórias:
+- `DATABASE_URL`: DSN do PostgreSQL. Em `dev`, é omitida e o SQLite (`database.db`) é automático.
+- `APP_URL`: URL pública do app (botões do dashboard). Em `dev`, default `http://localhost:7000`.
+
+Opcionais (com default no código): `MODE=polling|webhook` (default `polling`; em `webhook`, a URL registrada é `APP_URL/webhook` e o secret do webhook é auto-gerado por boot), `REDIS_HOST`, `APP_PORT`, `CORS_ALLOW_ORIGINS` e o bloco `R2_*` do backup `/backup`.
+
+Aliases legados aceitos com warning: `DATABASE_FILE` (DSN/path) e `WEBAPP_URL`.
 
 ### 2. Execução via Docker (Testes/Local)
 Para ambientes que suportam Docker, utilize o compose para subir as dependências rapidamente:

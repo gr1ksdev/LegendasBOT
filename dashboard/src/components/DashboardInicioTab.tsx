@@ -1,14 +1,13 @@
 import { useState, useEffect, memo } from 'react';
 import {
-    Users, LogOut, ShieldCheck, Send, Crown
+    Users, LogOut, ShieldCheck, Send
 } from 'lucide-react';
 import { Channel } from '../types';
 import { ConfirmModal } from './ConfirmModal';
-import { fetchUserInfo, transferChannel, fetchSubscriptionStatus, fetchAccountStatus } from '../api';
+import { fetchUserInfo, transferChannel } from '../api';
 import { useToast } from './Toast';
 import { Card, CardContent } from './ui/card';
 import { Button } from './ui/button';
-import { Badge } from './ui/badge';
 import { Input } from './ui/input';
 import { PerfLine } from './WaveDivider';
 
@@ -85,13 +84,12 @@ interface DashboardInicioTabProps {
     isDisconnecting: boolean;
     confirmDisconnect: () => void;
     showDisconnectSuccess: boolean;
-    hasPremium?: boolean;
 }
 
 export const DashboardInicioTab = memo(({
     channel, getGreeting, getGreetingIcon,
     handleDisconnect, showDisconnect, setShowDisconnect, isDisconnecting, confirmDisconnect,
-    showDisconnectSuccess, hasPremium = false,
+    showDisconnectSuccess,
 }: DashboardInicioTabProps) => {
     const [transferInput, setTransferInput] = useState('');
     const [isTransferring, setIsTransferring] = useState(false);
@@ -176,11 +174,6 @@ export const DashboardInicioTab = memo(({
                         </div>
                     </div>
                     <div className="flex items-center gap-1.5">
-                        {hasPremium && (
-                            <Badge variant="default" className="text-[10px] gap-1 px-2 py-0.5 h-5">
-                                <Crown size={10} /> Premium
-                            </Badge>
-                        )}
                         <div className="flex items-center gap-1.5 bg-accent/15 px-2.5 py-1 rounded-xl border border-accent/20">
                             <ShieldCheck size={12} className="text-accent" />
                             <span className="text-[11px] font-mono font-bold text-accent">{channel.ownerId}</span>

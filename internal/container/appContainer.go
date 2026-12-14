@@ -11,48 +11,11 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/internal/database"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
-	"github.com/leirbagxis/FreddyBot/internal/telegram/executor"
-	mtprotoAuth "github.com/leirbagxis/FreddyBot/internal/telegram/mtproto/auth"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 	"gorm.io/gorm"
 )
-
-// accountSaverAdapter adapta *services.ConnectedAccountService para a interface
-// mtprotoAuth.AccountSaver, ignorando o retorno do modelo no SaveSession.
-type accountSaverAdapter struct {
-	svc *services.ConnectedAccountService
-}
-
-func (a *accountSaverAdapter) SaveSession(ctx context.Context, userID int64, telegramUserID int64, username string, firstName string, sessionData []byte) error {
-	_, err := a.svc.SaveSession(ctx, userID, telegramUserID, username, firstName, sessionData)
-	return err
-}
-
-// providerAdapter adapta *services.ConnectedAccountService e *services.SubscriptionService
-// para executor.Provider.
-type providerAdapter struct {
-	connSvc *services.ConnectedAccountService
-	subSvc  *services.SubscriptionService
-}
-
-func (a *providerAdapter) HasConnectedAccount(ctx context.Context, userID int64) bool {
-	return a.connSvc.HasActiveAccount(ctx, userID)
-}
-
-func (a *providerAdapter) HasPremiumManagedAccount(ctx context.Context, userID int64) bool {
-	return a.subSvc != nil && a.subSvc.UserHasFeature(ctx, userID, "managed_premium_account")
-}
-
-// adminSessionAdapter adapta *services.AdminAccountService para executor.AdminSessionProvider.
-type adminSessionAdapter struct {
-	svc *services.AdminAccountService
-}
-
-func (a *adminSessionAdapter) GetAdminSession(ctx context.Context) ([]byte, string, error) {
-	return a.svc.GetAdminSession(ctx)
-}
 
 type BroadcastButton struct {
 	Text  string
@@ -87,17 +50,6 @@ type AppContainer struct {
 	ChannelEventService  *services.ChannelEventService
 	EmojiService         *services.EmojiService
 
-	// ## MTProto / CONNECTED ACCOUNTS ## \\
-	ConnectedAccountService *services.ConnectedAccountService
-	AdminAccountService     *services.AdminAccountService
-	MTProtoAuthService      *mtprotoAuth.Service
-	BotAPIExecutor          *executor.BotAPIExecutor
-	ExecutorFactory         *executor.ExecutorFactory
-
-	// ## SUBSCRIPTION / PREMIUM ## \\
-	SubscriptionService   *services.SubscriptionService
-	PremiumFeatureService *services.PremiumFeatureService
-
 	// ## SCHEDULER & AUTODELETE ## \\
 	SchedulerService           *services.SchedulerService
 	AutoDeleteService          *services.AutoDeleteService
@@ -129,9 +81,6 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 	channelEventRepo := repositories.NewChannelEventRepository(db)
 	emojiRepo := repositories.NewEmojiRepository(db)
 
-	// MTProto Repositories
-	connectedAccountRepo := repositories.NewConnectedAccountRepository(db)
-
 	// Services
 	userService := services.NewUserService(userRepo)
 	channelService := services.NewChannelService(channelRepo, userRepo, separatorRepo, cacheService, telegoClient)
@@ -146,29 +95,6 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 
 	// Emoji Service
 	emojiService := services.NewEmojiService(emojiRepo, telegoClient)
-
-	// MTProto Services
-	connectedAccountService := services.NewConnectedAccountService(connectedAccountRepo)
-
-	// Redis client for auth state
-	redisClient := cache.GetRedisClient()
-
-	// MTProto Auth Service - uses AppID/AppHash from config (placeholder: 0/"" until configured)
-	mtprotoAppID := config.GetMTProtoAppID()
-	mtprotoAppHash := config.GetMTProtoAppHash()
-
-	// Admin MTProto Service
-	adminAccountRepo := repositories.NewAdminAccountRepository(db)
-	adminAccountService := services.NewAdminAccountService(adminAccountRepo, redisClient, mtprotoAppID, mtprotoAppHash)
-
-	// Premium Feature Service (modular — admin pode ativar/desativar)
-	premiumFeatureRepo := repositories.NewPremiumFeatureRepository(db)
-	premiumFeatureService := services.NewPremiumFeatureService(premiumFeatureRepo)
-
-	// Subscription Service
-	subscriptionRepo := repositories.NewSubscriptionRepository(db)
-	paymentIntentRepo := repositories.NewPaymentIntentRepository(db)
-	subscriptionService := services.NewSubscriptionService(subscriptionRepo, paymentIntentRepo, userRepo, telegoClient, premiumFeatureService)
 
 	// AutoDelete Service
 	autoDeleteRepo := repositories.NewAutoDeleteRepository(db)
@@ -187,29 +113,6 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 	// User Caption Template Service
 	userCaptionTemplateRepo := repositories.NewUserCaptionTemplateRepository(db)
 	userCaptionTemplateService := services.NewUserCaptionTemplateService(userCaptionTemplateRepo)
-
-	saverAdapter := &accountSaverAdapter{svc: connectedAccountService}
-	mtprotoAuthService := mtprotoAuth.NewService(redisClient, mtprotoAppID, mtprotoAppHash, saverAdapter)
-
-	// Executors
-	botAPIExecutor := executor.NewBotAPIExecutor(telegoClient)
-
-	// MTProto Executor (opcional — so cria se AppID estiver configurado)
-	var mtprotoExecutor *executor.MTProtoExecutor
-	if mtprotoAppID > 0 && mtprotoAppHash != "" {
-		mtprotoExecutor = executor.NewMTProtoExecutor(mtprotoAppID, mtprotoAppHash, connectedAccountService, connectedAccountService)
-		logger.Bot("🏗️ MTProtoExecutor criado (AppID: %d)", mtprotoAppID)
-	} else {
-		logger.Bot("⚠️ MTProtoExecutor nao criado: AppID ou AppHash ausentes")
-	}
-
-	// Factory
-	provAdapter := &providerAdapter{connSvc: connectedAccountService, subSvc: subscriptionService}
-	var adminSP executor.AdminSessionProvider
-	if mtprotoExecutor != nil {
-		adminSP = &adminSessionAdapter{svc: adminAccountService}
-	}
-	executorFactory := executor.NewExecutorFactory(botAPIExecutor, mtprotoExecutor, adminSP, provAdapter)
 
 	// Backup Service
 	urlExp, err := time.ParseDuration(config.BackupURLExpiration)
@@ -253,17 +156,6 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 		// Emoji
 		EmojiService: emojiService,
 
-		// MTProto
-		ConnectedAccountService: connectedAccountService,
-		AdminAccountService:     adminAccountService,
-		MTProtoAuthService:      mtprotoAuthService,
-		BotAPIExecutor:          botAPIExecutor,
-		ExecutorFactory:         executorFactory,
-
-		// Subscription / Premium
-		SubscriptionService:   subscriptionService,
-		PremiumFeatureService: premiumFeatureService,
-
 		// Scheduler & AutoDelete
 		SchedulerService:           schedulerService,
 		AutoDeleteService:          autoDeleteService,
@@ -300,22 +192,7 @@ func (c *AppContainer) StartBackground(ctx context.Context) {
 
 		go c.SchedulerService.Start(ctx)
 		go c.AutoDeleteService.Start(ctx)
-		go c.SubscriptionService.StartMaintenance(ctx)
 	})
-}
-
-// HasPremiumAccess verifica se o usuario tem acesso a recursos premium,
-// seja por assinatura ativa ou conta Telegram conectada (se a feature estiver habilitada).
-func (c *AppContainer) HasPremiumAccess(ctx context.Context, userID int64) bool {
-	status, err := c.SubscriptionService.GetStatus(ctx, userID)
-	if err == nil && status != nil && status.HasSubscription {
-		return true
-	}
-	// Conta conectada só concede acesso se a feature "connected_account" estiver habilitada
-	if c.PremiumFeatureService.IsFeatureEnabled(ctx, "connected_account") {
-		return c.ConnectedAccountService.HasActiveAccount(ctx, userID)
-	}
-	return false
 }
 
 func (c *AppContainer) syncFixedPostBuilderSession(ctx context.Context) {

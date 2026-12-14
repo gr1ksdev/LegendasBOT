@@ -6,9 +6,6 @@ import { AdminConfigTab } from './AdminConfigTab';
 
 const AdminAuditTab = lazy(() => import('./AdminAuditTab').then(m => ({ default: m.AdminAuditTab })));
 const AdminLogsTab = lazy(() => import('./AdminLogsTab').then(m => ({ default: m.AdminLogsTab })));
-const AdminMTProtoAccountsTab = lazy(() => import('./AdminMTProtoAccountsTab').then(m => ({ default: m.AdminMTProtoAccountsTab })));
-const AdminPremiumFeaturesTab = lazy(() => import('./AdminPremiumFeaturesTab').then(m => ({ default: m.AdminPremiumFeaturesTab })));
-const AdminSubscriptionsTab = lazy(() => import('./AdminSubscriptionsTab').then(m => ({ default: m.AdminSubscriptionsTab })));
 import { Hash, ArrowLeft, ChevronRight, User as UserIcon, ShieldCheck, UserX, UserCheck, MessageSquare, Calendar, ExternalLink, Users, Radio, Info, Loader2, MoreVertical, Copy, Link2, SlidersHorizontal, ArrowUpDown } from 'lucide-react';
 import { useToast } from './Toast';
 import { Button } from './ui/button';
@@ -24,7 +21,7 @@ import { filterAndSortChannels, filterAndSortUsers } from './admin/crmSelectors'
 
 interface AdminDashboardProps {
   adminData: AdminDashboardData;
-  activeTab: 'overview' | 'users' | 'channels' | 'notice' | 'config' | 'audit' | 'logs' | 'accounts' | 'premium-features' | 'subscriptions';
+  activeTab: 'overview' | 'users' | 'channels' | 'notice' | 'config' | 'audit' | 'logs';
   initialLogsChannelId?: string;
   navigateToChannel: (id: number) => void;
   selectedUserId: number | null;
@@ -626,9 +623,6 @@ export function AdminDashboard({
     audit: { title: 'Auditoria', description: 'Verifique a presença e o estado do bot nos canais' },
     logs: { title: 'Logs', description: 'Investigue o histórico operacional do sistema' },
     config: { title: 'Configurações', description: 'Defina o comportamento global do FreddyBot' },
-    accounts: { title: 'Contas MTProto', description: 'Gerencie contas usadas na edição de postagens' },
-    'premium-features': { title: 'Features premium', description: 'Controle recursos e preços premium' },
-    subscriptions: { title: 'Assinaturas', description: 'Gerencie assinaturas e pagamentos dos usuários' },
   };
 
   return (
@@ -680,27 +674,6 @@ export function AdminDashboard({
       {localActiveTab === 'config' && (
         <div className="space-y-4">
           <AdminConfigTab />
-        </div>
-      )}
-      {localActiveTab === 'accounts' && (
-        <div className="space-y-4">
-          <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground animate-pulse">Carregando contas MTProto...</div>}>
-            <AdminMTProtoAccountsTab />
-          </Suspense>
-        </div>
-      )}
-      {localActiveTab === 'premium-features' && (
-        <div className="space-y-4">
-          <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground animate-pulse">Carregando recursos premium...</div>}>
-            <AdminPremiumFeaturesTab toast={toast} />
-          </Suspense>
-        </div>
-      )}
-      {localActiveTab === 'subscriptions' && (
-        <div className="space-y-4">
-          <Suspense fallback={<div className="p-8 text-center text-xs text-muted-foreground animate-pulse">Carregando assinaturas...</div>}>
-            <AdminSubscriptionsTab toast={toast} />
-          </Suspense>
         </div>
       )}
     </div>

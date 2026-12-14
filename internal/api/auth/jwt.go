@@ -11,7 +11,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 )
 
-var secreteKey = []byte(config.SecreteKey)
+var secretKey = []byte(config.SecretKey)
 
 type Role string
 
@@ -49,7 +49,7 @@ func GenerateToken(userID int64, role Role, tv int64, ttl time.Duration) (string
 	if ttl <= 0 {
 		return "", errors.New("ttl must be > 0")
 	}
-	if len(secreteKey) < 32 {
+	if len(secretKey) < 32 {
 		return "", fmt.Errorf("JWT secret too short")
 	}
 
@@ -70,7 +70,7 @@ func GenerateToken(userID int64, role Role, tv int64, ttl time.Duration) (string
 	}
 
 	t := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return t.SignedString(secreteKey)
+	return t.SignedString(secretKey)
 }
 
 func ValidateToken(tokenStr string) (*Claims, error) {
@@ -78,7 +78,7 @@ func ValidateToken(tokenStr string) (*Claims, error) {
 		if t.Method != jwt.SigningMethodHS256 {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
-		return secreteKey, nil
+		return secretKey, nil
 	})
 	if err != nil {
 		return nil, err

@@ -63,7 +63,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				{
 					Text: "🛠 Admin Painel",
 					WebApp: &telego.WebAppInfo{
-						URL: fmt.Sprintf("%s/admin/dash", config.WebAppURL),
+						URL: fmt.Sprintf("%s/admin/dash", config.AppURL),
 					},
 				},
 			}

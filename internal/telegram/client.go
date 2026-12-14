@@ -54,10 +54,10 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 		bh.Stop()
 	}
 
-	webhookUrl := config.WebhookURL
-	if webhookUrl != "" {
+	webhookUrl := config.WebhookURL // derivada de APP_URL + "/webhook" quando MODE=webhook
+	if config.Mode == config.ModeWebhook {
 		if config.TelegramWebhookSecret == "" {
-			return nil, nil, nil, nil, fmt.Errorf("TELEGRAM_WEBHOOK_SECRET is required when WEBHOOK_URL is configured")
+			return nil, nil, nil, nil, fmt.Errorf("TELEGRAM_WEBHOOK_SECRET vazio no modo webhook (gere um manualmente ou verifique a geracao automatica)")
 		}
 		logger.Bot("🔗 Bot configurado para modo webhook: %s", webhookUrl)
 

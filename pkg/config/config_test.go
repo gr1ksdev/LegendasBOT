@@ -2,26 +2,64 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
+var configEnvKeys = []string{
+	"TELEGRAM_BOT_TOKEN", "OWNER_ID", "SECRET_KEY", "REDIS_HOST",
+	"APP_ENV", "APP_PORT", "DATABASE_FILE", "DATABASE_URL",
+	"APP_URL", "WEBAPP_URL", "MODE", "TELEGRAM_WEBHOOK_SECRET",
+}
+
+// preserveConfigEnv salva os valores atuais das chaves de ambiente usadas
+// pelo pacote e restaura tudo (com um novo Load) ao fim do teste.
+func preserveConfigEnv(t *testing.T) {
+	t.Helper()
+	type entry struct {
+		val string
+		set bool
+	}
+	saved := map[string]entry{}
+	for _, k := range configEnvKeys {
+		v, ok := os.LookupEnv(k)
+		saved[k] = entry{val: v, set: ok}
+	}
+	t.Cleanup(func() {
+		for _, k := range configEnvKeys {
+			if saved[k].set {
+				os.Setenv(k, saved[k].val)
+			} else {
+				os.Unsetenv(k)
+			}
+		}
+		Load()
+	})
+}
+
+func setEnv(t *testing.T, kv map[string]string) {
+	t.Helper()
+	for k, v := range kv {
+		os.Setenv(k, v)
+	}
+	Load()
+}
+
 func TestConfigValidation(t *testing.T) {
 	t.Run("Valid default test mode config", func(t *testing.T) {
-		Load()
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{
+			"APP_ENV": "dev", "MODE": "", "APP_URL": "", "WEBAPP_URL": "",
+			"DATABASE_URL": "", "DATABASE_FILE": "",
+		})
 		if err := Validate(); err != nil {
 			t.Errorf("Expected config to be valid in test mode, got error: %v", err)
 		}
 	})
 
 	t.Run("Fails when SECRET_KEY is too short (< 32 chars)", func(t *testing.T) {
-		oldSecret := os.Getenv("SECRET_KEY")
-		defer func() {
-			os.Setenv("SECRET_KEY", oldSecret)
-			Load()
-		}()
-
-		os.Setenv("SECRET_KEY", "short_secret_key")
-		Load()
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{"SECRET_KEY": "short_secret_key", "APP_ENV": "dev"})
 
 		err := Validate()
 		if err == nil {
@@ -29,60 +67,148 @@ func TestConfigValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("Fails when WebhookURL is set without TelegramWebhookSecret", func(t *testing.T) {
-		oldWebhook := os.Getenv("WEBHOOK_URL")
-		oldSecret := os.Getenv("TELEGRAM_WEBHOOK_SECRET")
-		defer func() {
-			os.Setenv("WEBHOOK_URL", oldWebhook)
-			os.Setenv("TELEGRAM_WEBHOOK_SECRET", oldSecret)
-			Load()
-		}()
-
-		os.Setenv("WEBHOOK_URL", "https://example.com/webhook")
-		os.Setenv("TELEGRAM_WEBHOOK_SECRET", "")
-		Load()
+	t.Run("Fails when SECRET_KEY is the .env-example placeholder", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{"SECRET_KEY": placeholderSecret, "APP_ENV": "dev"})
 
 		err := Validate()
 		if err == nil {
-			t.Error("Expected validation error when WEBHOOK_URL is set without TELEGRAM_WEBHOOK_SECRET, got nil")
+			t.Error("Expected validation error for placeholder SECRET_KEY, got nil")
 		}
 	})
 
-	t.Run("Fails when MTProto credentials are incomplete", func(t *testing.T) {
-		oldAppID := os.Getenv("MTPROTO_APP_ID")
-		oldAppHash := os.Getenv("MTPROTO_APP_HASH")
-		defer func() {
-			os.Setenv("MTPROTO_APP_ID", oldAppID)
-			os.Setenv("MTPROTO_APP_HASH", oldAppHash)
-			Load()
-		}()
-
-		os.Setenv("MTPROTO_APP_ID", "123456")
-		os.Setenv("MTPROTO_APP_HASH", "")
-		Load()
+	t.Run("Fails when MODE is invalid", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{"MODE": "websocket", "APP_ENV": "dev"})
 
 		err := Validate()
-		if err == nil {
-			t.Error("Expected validation error for partial MTProto config, got nil")
+		if err == nil || !strings.Contains(err.Error(), "MODE") {
+			t.Errorf("Expected MODE validation error, got: %v", err)
 		}
 	})
 
-	t.Run("Fails when WebhookSecret contains invalid characters", func(t *testing.T) {
-		oldWebhook := os.Getenv("WEBHOOK_URL")
-		oldSecret := os.Getenv("TELEGRAM_WEBHOOK_SECRET")
-		defer func() {
-			os.Setenv("WEBHOOK_URL", oldWebhook)
-			os.Setenv("TELEGRAM_WEBHOOK_SECRET", oldSecret)
-			Load()
-		}()
+	t.Run("Webhook mode derives URL from APP_URL and auto-generates secret", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{
+			"MODE":                    "webhook",
+			"APP_URL":                 "https://example.com/",
+			"TELEGRAM_WEBHOOK_SECRET": "",
+		})
 
-		os.Setenv("WEBHOOK_URL", "https://example.com/webhook")
-		os.Setenv("TELEGRAM_WEBHOOK_SECRET", "invalid secret with spaces!")
-		Load()
+		if WebhookURL != "https://example.com/webhook" {
+			t.Errorf("Expected derived WebhookURL https://example.com/webhook, got %q", WebhookURL)
+		}
+		if len(TelegramWebhookSecret) != 64 {
+			t.Errorf("Expected auto-generated 64-char hex secret, got %d chars", len(TelegramWebhookSecret))
+		}
+		if err := Validate(); err != nil {
+			t.Errorf("Expected webhook config to be valid, got error: %v", err)
+		}
+	})
+
+	t.Run("Webhook mode rejects non-HTTPS APP_URL", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{
+			"MODE":    "webhook",
+			"APP_URL": "http://example.com",
+			"APP_ENV": "dev",
+		})
+
+		err := Validate()
+		if err == nil || !strings.Contains(err.Error(), "APP_URL") {
+			t.Errorf("Expected APP_URL https validation error, got: %v", err)
+		}
+	})
+
+	t.Run("Webhook secret with invalid characters fails", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{
+			"MODE":                    "webhook",
+			"APP_URL":                 "https://example.com",
+			"TELEGRAM_WEBHOOK_SECRET": "invalid secret with spaces!",
+			"APP_ENV":                 "dev",
+		})
 
 		err := Validate()
 		if err == nil {
 			t.Error("Expected validation error for TELEGRAM_WEBHOOK_SECRET with spaces/invalid chars, got nil")
+		}
+	})
+
+	t.Run("Prod requires DATABASE_URL and APP_URL", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{
+			"APP_ENV":       "prod",
+			"MODE":          "polling",
+			"APP_URL":       "",
+			"WEBAPP_URL":    "",
+			"DATABASE_URL":  "",
+			"DATABASE_FILE": "",
+		})
+
+		err := Validate()
+		if err == nil {
+			t.Fatal("Expected validation errors in prod without DATABASE_URL/APP_URL, got nil")
+		}
+		if !strings.Contains(err.Error(), "DATABASE_URL") || !strings.Contains(err.Error(), "APP_URL") {
+			t.Errorf("Expected DATABASE_URL and APP_URL in error, got: %v", err)
+		}
+	})
+
+	t.Run("Dev defaults are automatic", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{
+			"APP_ENV":       "dev",
+			"DATABASE_FILE": "",
+			"DATABASE_URL":  "",
+			"REDIS_HOST":    "",
+			"APP_URL":       "",
+			"WEBAPP_URL":    "",
+			"APP_PORT":      "7000",
+			"MODE":          "",
+		})
+
+		if DatabaseFile != defaultSQLiteFile {
+			t.Errorf("Expected dev DatabaseFile %q, got %q", defaultSQLiteFile, DatabaseFile)
+		}
+		if RedisAddr != defaultRedisAddr {
+			t.Errorf("Expected default RedisAddr %q, got %q", defaultRedisAddr, RedisAddr)
+		}
+		if AppURL != "http://localhost:7000" {
+			t.Errorf("Expected dev AppURL http://localhost:7000, got %q", AppURL)
+		}
+		if Mode != ModePolling {
+			t.Errorf("Expected default Mode %q, got %q", ModePolling, Mode)
+		}
+		if WebhookURL != "" {
+			t.Errorf("Expected empty WebhookURL in polling mode, got %q", WebhookURL)
+		}
+	})
+
+	t.Run("WEBAPP_URL legacy alias fills APP_URL", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{
+			"APP_ENV":    "dev",
+			"APP_URL":    "",
+			"WEBAPP_URL": "https://legado.example.com/",
+		})
+
+		if AppURL != "https://legado.example.com" {
+			t.Errorf("Expected AppURL from WEBAPP_URL alias, got %q", AppURL)
+		}
+	})
+
+	t.Run("DATABASE_FILE legacy alias fills DATABASE_URL", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{
+			"APP_ENV":       "prod",
+			"DATABASE_URL":  "",
+			"DATABASE_FILE": "host=localhost user=postgres dbname=freddybot",
+			"APP_URL":       "https://example.com",
+		})
+
+		if DatabaseURL != "host=localhost user=postgres dbname=freddybot" {
+			t.Errorf("Expected DatabaseURL from DATABASE_FILE alias, got %q", DatabaseURL)
 		}
 	})
 }

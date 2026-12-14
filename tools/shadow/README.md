@@ -25,7 +25,7 @@ shadow diff -a ./shadow-data/botapi-v2.jsonl -b ./shadow-data/botapi-v3.jsonl
 
 ## Notas
 
-- O `record` não exige mudança no código da v2: basta apontar `WEBHOOK_URL` para o proxy.
+- O `record` não exige mudança no código da v2: basta usar `MODE=webhook` com `APP_URL` apontando para o proxy (a URL derivada é `APP_URL/webhook`).
 - A captura de saída (`mockapi`) exige que o bot use uma base URL configurável da Bot API. A v2 não tem essa opção hoje; a v3 nasce com ela.
 - Campos voláteis (`message_id`, `date`, `random_id`) são ignorados no `diff`.
 - Updates gravados contêm conteúdo de mensagens, mas credenciais, telefones e IDs de pagamento são substituídos por `<redacted>`.

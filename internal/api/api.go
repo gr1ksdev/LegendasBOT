@@ -15,6 +15,11 @@ import (
 )
 
 func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler http.Handler) error {
+	if config.AppEnv == "prod" {
+		gin.SetMode(gin.ReleaseMode)
+	} else {
+		gin.SetMode(gin.DebugMode)
+	}
 	router := gin.Default() // Usar Default para ter Logger e Recovery
 
 	router.Use(cors.New(cors.Config{
@@ -29,7 +34,7 @@ func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler h
 	routes.RegisterRoutes(router, app)
 
 	// Rota de Webhook real (usa handler do bot)
-	if config.WebhookURL != "" && webhookHandler != nil {
+	if config.Mode == config.ModeWebhook && webhookHandler != nil {
 		logger.API("🔗 Registrando endpoint do webhook")
 		router.POST("/webhook", gin.WrapH(webhookHandler))
 	}

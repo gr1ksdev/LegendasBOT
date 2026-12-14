@@ -121,17 +121,6 @@ export interface AdminLogsResponse {
   offset: number;
 }
 
-/* ===== Premium Features (Admin) ===== */
-export interface PremiumFeature {
-  key: string;
-  name: string;
-  description: string;
-  enabled: boolean;
-  price: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface AdminLogsFilters {
   channelId?: string;
   ownerId?: string;
@@ -162,82 +151,6 @@ export interface ChannelsResponse {
   channels: Channel[];
   success: boolean;
 }
-
-/* ===== Subscription / Premium ===== */
-export interface Subscription {
-  id: string;
-  userId: number;
-  status: 'active' | 'canceled' | 'expired';
-  currentPeriodStart: string;
-  currentPeriodEnd: string;
-  extraChannels: number;
-  cancelAtPeriodEnd: boolean;
-  telegramPaymentId: string;
-  extraChannelPayments: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface UserFeatures {
-  managedPremiumAccount?: boolean;
-  customEmojis?: boolean;
-  extraChannels?: number;
-}
-
-export interface SubscriptionStatus {
-  hasSubscription: boolean;
-  subscription?: Subscription;
-  features?: UserFeatures;
-  basePrice: number;
-  extraChannelPrice: number;
-  starsTestMode?: boolean;
-  hasAccount?: boolean;
-  premiumEnabled?: boolean;
-  connectedAccountEnabled?: boolean;
-}
-
-/* ===== Connected Account (MTProto) ===== */
-export interface AccountStatus {
-	status: 'connected' | 'disconnected';
-	telegramId?: number;
-	username?: string;
-	firstName?: string;
-  avatarUrl?: string;
-  connectedAt?: string;
-  lastUsedAt?: string;
-}
-
-export interface AuthStatus {
-  step: 'phone' | 'code' | 'password' | 'done' | 'error';
-  error?: string;
-  hasPassword?: boolean;
-}
-
-/* ===== Admin MTProto Accounts ===== */
-export interface AdminMTProtoAccount {
-  id: string;
-  label: string;
-  phoneNumber: string;
-  telegramUserId: number;
-  username: string;
-  firstName: string;
-  enabled: boolean;
-  status: string; // "connected", "disconnected", "error"
-  lastUsedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface AdminAuthStep {
-  step: 'phone' | 'code' | 'password' | 'done' | 'error';
-  sessionId?: string;
-  hasPassword?: boolean;
-  error?: string;
-}
-
-/* ===== Invoice / Payment ===== */
-
-export type InvoiceStatus = 'paid' | 'cancelled' | 'failed' | 'pending';
 
 /* ===== Telegram WebApp ===== */
 export interface TelegramUser {
@@ -274,7 +187,6 @@ declare global {
         showPopup: (params: { title?: string; message: string; buttons?: { type?: string; text: string; id?: string }[] }, callback?: (buttonId: string) => void) => void;
         setHeaderColor: (color: string) => void;
         setBackgroundColor: (color: string) => void;
-        openInvoice: (url: string, callback: (status: InvoiceStatus) => void) => void;
         BackButton: {
           isVisible: boolean;
           show: () => void;

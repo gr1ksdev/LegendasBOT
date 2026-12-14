@@ -16,8 +16,8 @@ func StageSendTelego(c *container.AppContainer) StageTelego {
 		logger.Bot("📤 Iniciando envio final Telego (Tipo: %s, Album: %v)", pCtx.MessageType, pCtx.IsMediaGroup)
 
 		err := processWithRetryTelego(pCtx.Ctx, func() error {
-			logger.Bot("📤 StageSendTelego: isMediaGroup=%v, type=%s, hasBot=%v, hasExecFactory=%v",
-				pCtx.IsMediaGroup, pCtx.MessageType, pCtx.Bot != nil, pCtx.ExecutorFactory != nil)
+			logger.Bot("📤 StageSendTelego: isMediaGroup=%v, type=%s, hasBot=%v",
+				pCtx.IsMediaGroup, pCtx.MessageType, pCtx.Bot != nil)
 
 			if pCtx.IsMediaGroup {
 				logger.Bot("📤 StageSendTelego: routing to ProcessMediaGroupDispatchTelego")

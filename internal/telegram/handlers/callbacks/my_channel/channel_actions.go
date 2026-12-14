@@ -2,7 +2,6 @@ package mychannel
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"time"
@@ -11,7 +10,6 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	separatorModels "github.com/leirbagxis/FreddyBot/internal/database/models"
-	"github.com/leirbagxis/FreddyBot/internal/telegram/executor"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
@@ -156,8 +154,6 @@ func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 			UpdatedAt:      time.Now(),
 		}
 
-		isCustomEmoji := false
-
 		// ── Caso 1: Sticker ──
 		if update.Message.Sticker != nil {
 			separator.Type = "sticker"
@@ -173,60 +169,7 @@ func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 			}
 		}
 
-		// ── Caso 2: Custom Emoji ──
-		if update.Message.Text != "" && len(update.Message.Entities) > 0 {
-			// Coletar TODAS as entidades custom_emoji (podem ser emojis diferentes)
-			var emojiEntities []executor.MessageEntityDTO
-			for _, entity := range update.Message.Entities {
-				if entity.Type == "custom_emoji" {
-					emojiEntities = append(emojiEntities, executor.MessageEntityDTO{
-						Type:          entity.Type,
-						Offset:        entity.Offset,
-						Length:        entity.Length,
-						CustomEmojiID: entity.CustomEmojiID,
-					})
-				}
-			}
-			if len(emojiEntities) > 0 {
-				isCustomEmoji = true
-				separator.Type = "custom_emoji"
-				separator.EmojiText = update.Message.Text
-				separator.EmojiID = emojiEntities[0].CustomEmojiID // primeiro ID para compatibilidade
-				emojiEntitiesJSON, err := json.Marshal(emojiEntities)
-				if err != nil {
-					logger.Error("HANDLER", "erro ao serializar entities: %v", err)
-				} else {
-					separator.EmojiEntitiesJSON = string(emojiEntitiesJSON)
-				}
-
-				logger.Bot("📝 Separador custom_emoji: text=%q entities=%d json=%s",
-					separator.EmojiText, len(emojiEntities), separator.EmojiEntitiesJSON)
-
-				// Custom emoji requer conta conectada ou assinatura premium
-				if !c.HasPremiumAccess(context.Background(), userId) {
-					text, kb := parser.GetMessageTelego("require-connected-account-separator", map[string]string{
-						"channelId": fmt.Sprintf("%d", channelId),
-					})
-					params := &telego.SendMessageParams{
-						ChatID:    update.Message.Chat.ChatID(),
-						Text:      text,
-						ParseMode: telego.ModeHTML,
-						ReplyParameters: &telego.ReplyParameters{
-							MessageID: update.Message.MessageID,
-						},
-					}
-					if kb != nil {
-						params.ReplyMarkup = kb
-					}
-					if _, err := bot.SendMessage(context.Background(), params); err != nil {
-						logger.Warn("BOT", "erro ao enviar mensagem de requisito de conta: %v", err)
-					}
-					return nil
-				}
-			}
-		}
-
-		// Se nao detectou nem sticker nem custom emoji, sair
+		// Se nao detectou um sticker, sair
 		if separator.Type == "" {
 			return nil
 		}
@@ -262,9 +205,6 @@ func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 		}
 
 		successKey := "success-save-separator"
-		if isCustomEmoji {
-			successKey = "success-save-custom-emoji-separator"
-		}
 
 		text, kb := parser.GetMessageTelego(successKey, map[string]string{
 			"channelId":   fmt.Sprintf("%d", channelId),

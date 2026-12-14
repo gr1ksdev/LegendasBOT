@@ -13,9 +13,9 @@ var issuer = "freddybot"
 
 func TestJWTSecurity(t *testing.T) {
 	// Setup a valid secret for testing
-	originalKey := secreteKey
-	secreteKey = []byte("this-is-a-very-secret-key-with-more-than-32-chars")
-	defer func() { secreteKey = originalKey }()
+	originalKey := secretKey
+	secretKey = []byte("this-is-a-very-secret-key-with-more-than-32-chars")
+	defer func() { secretKey = originalKey }()
 
 	t.Run("None Algorithm Attack", func(t *testing.T) {
 		// Create a token with "none" algorithm
@@ -53,7 +53,7 @@ func TestJWTSecurity(t *testing.T) {
 			},
 		})
 
-		tokenStr, _ := token.SignedString(secreteKey)
+		tokenStr, _ := token.SignedString(secretKey)
 
 		_, err := ValidateToken(tokenStr)
 		if err == nil {
@@ -98,9 +98,9 @@ func TestJWTSecurity(t *testing.T) {
 
 func TestSecretKeyRequirement(t *testing.T) {
 	// Temporarily set a short key
-	originalKey := secreteKey
-	secreteKey = []byte("short")
-	defer func() { secreteKey = originalKey }()
+	originalKey := secretKey
+	secretKey = []byte("short")
+	defer func() { secretKey = originalKey }()
 
 	_, err := GenerateToken(123, RoleUser, 1, time.Hour)
 	if err == nil {

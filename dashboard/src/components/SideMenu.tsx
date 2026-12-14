@@ -10,12 +10,10 @@ interface SideMenuProps {
   userId: number;
   channelsCount: number;
   onOpenTemplates: () => void;
-  onOpenConta: () => void;
   onOpenSchedules?: () => void;
   onNavigateChannels: () => void;
   theme: string;
   toggleTheme: () => void;
-  connectedAccountEnabled?: boolean;
 }
 
 export const SideMenu: React.FC<SideMenuProps> = ({
@@ -26,7 +24,6 @@ export const SideMenu: React.FC<SideMenuProps> = ({
   userId,
   channelsCount,
   onOpenTemplates,
-  onOpenConta,
   onOpenSchedules,
   onNavigateChannels,
   theme,

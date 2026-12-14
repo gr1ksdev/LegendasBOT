@@ -1,7 +1,10 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -20,28 +23,34 @@ func isTestMode() bool {
 	return false
 }
 
+// Modos de transporte de updates do Telegram (variavel MODE).
+const (
+	ModePolling = "polling"
+	ModeWebhook = "webhook"
+)
+
+const (
+	defaultJWTIssuer    = "t.me/legendasbrbot"
+	placeholderSecret   = "exemplo_chave_secreta_minimo_32_caracteres_12345"
+	defaultRedisAddr    = "redis://localhost:6379"
+	defaultSQLiteFile   = "database.db"
+	defaultWebhookBytes = 32
+)
+
 var (
 	TelegramBotToken      string
-	DatabaseFile          string
+	DatabaseFile          string // legado: caminho SQLite em dev / alias da DSN em prod (use DATABASE_URL)
 	RedisAddr             string
 	OwnerID               int64
-	SecreteKey            string // Deprecated: use SecretKey
 	SecretKey             string
-	WebAppURL             string
-	WebhookURL            string
+	AppURL                string // URL publica do app (dashboard + base do webhook)
+	Mode                  string // polling (default) | webhook
+	WebhookURL            string // derivada: AppURL + "/webhook" quando MODE=webhook
 	TelegramWebhookSecret string
 	AppPort               string
 	AppEnv                string
 	JWTIssuer             string
 	CORSAllowOrigins      []string
-
-	// StarsTestMode define se as invoices usam precos de teste (1 star).
-	StarsTestMode bool
-
-	// MTProto
-	MTProtoAppID         int
-	MTProtoAppHash       string
-	MTProtoEncryptionKey string
 
 	// Cloudflare R2 & Backup PostgreSQL
 	DatabaseURL         string
@@ -60,10 +69,8 @@ func init() {
 
 // Load recarrega as variáveis de ambiente para a estrutura global do pacote.
 func Load() {
-	if os.Getenv("GO_ENV") != "production" {
-		if err := godotenv.Load(); err != nil {
-			logger.Warn("CONFIG", "⚠️  .env não encontrado — usando variáveis de ambiente do container")
-		}
+	if err := godotenv.Load(); err != nil {
+		logger.Warn("CONFIG", "⚠️  .env não encontrado — usando variáveis de ambiente do container")
 	}
 
 	TelegramBotToken = os.Getenv("TELEGRAM_BOT_TOKEN")
@@ -72,13 +79,18 @@ func Load() {
 	}
 
 	RedisAddr = os.Getenv("REDIS_HOST")
-	if RedisAddr == "" && isTestMode() {
-		RedisAddr = "test_REDIS_HOST"
+	if RedisAddr == "" {
+		RedisAddr = defaultRedisAddr
 	}
 
-	DatabaseFile = os.Getenv("DATABASE_FILE") // opcional em dev (default sqlite local)
-	if DatabaseFile == "" && isTestMode() {
-		DatabaseFile = "test_database.db"
+	DatabaseFile = os.Getenv("DATABASE_FILE") // legado: caminho SQLite (dev) — automatico se vazio
+
+	AppEnv = os.Getenv("APP_ENV")
+	if AppEnv == "" {
+		AppEnv = "dev"
+	}
+	if AppEnv == "dev" && DatabaseFile == "" {
+		DatabaseFile = defaultSQLiteFile
 	}
 
 	ownerStr := os.Getenv("OWNER_ID")
@@ -99,55 +111,48 @@ func Load() {
 	if SecretKey == "" && isTestMode() {
 		SecretKey = "test_secret_key_must_be_at_least_32_bytes_long_for_hs256!"
 	}
-	SecreteKey = SecretKey
 
-	WebAppURL = os.Getenv("WEBAPP_URL")
-	if WebAppURL == "" && isTestMode() {
-		WebAppURL = "https://example.com"
+	// APP_URL: URL publica do app (links do dashboard e, no modo webhook, base da URL do webhook).
+	// WEBAPP_URL e aceita como alias legado apenas como fallback.
+	AppURL = strings.TrimRight(strings.TrimSpace(os.Getenv("APP_URL")), "/")
+	if AppURL == "" {
+		if legacy := strings.TrimRight(strings.TrimSpace(os.Getenv("WEBAPP_URL")), "/"); legacy != "" {
+			logger.Warn("CONFIG", "⚠️ WEBAPP_URL esta depreciada — renomeie para APP_URL")
+			AppURL = legacy
+		}
+	}
+	if AppURL == "" && AppEnv != "prod" {
+		AppURL = "http://localhost:" + AppPort
 	}
 
-	WebhookURL = os.Getenv("WEBHOOK_URL")
+	// MODE: transporte de updates (polling = default, webhook = HTTPS).
+	Mode = strings.ToLower(strings.TrimSpace(os.Getenv("MODE")))
+	if Mode == "" {
+		Mode = ModePolling
+	}
+
 	TelegramWebhookSecret = os.Getenv("TELEGRAM_WEBHOOK_SECRET")
-
-	AppEnv = os.Getenv("APP_ENV")
-	if AppEnv == "" {
-		AppEnv = "dev"
-	}
-
-	StarsTestMode = os.Getenv("STARS_TEST_MODE") == "true"
-	if StarsTestMode && (AppEnv == "prod" || os.Getenv("GO_ENV") == "production") {
-		logger.Error("CONFIG", "⛔ STARS_TEST_MODE=true em ambiente de produção! Desativando por segurança.")
-		StarsTestMode = false
-	}
-	if StarsTestMode {
-		logger.Bot("🧪 Modo teste Stars ATIVADO — invoices com ?test=true custam 1 star")
-	} else {
-		logger.Bot("⭐ Modo teste Stars DESATIVADO — assinaturas usam precos reais")
-	}
-
-	JWTIssuer = getEnvDefault("JWT_ISSUER", "t.me/legendasbrbot")
-	CORSAllowOrigins = parseOrigins(os.Getenv("CORS_ALLOW_ORIGINS"), WebAppURL)
-
-	mtprotoAppIDStr := os.Getenv("MTPROTO_APP_ID")
-	MTProtoAppID = 0
-	if mtprotoAppIDStr != "" {
-		if id, err := strconv.Atoi(mtprotoAppIDStr); err == nil {
-			MTProtoAppID = id
+	if Mode == ModeWebhook && TelegramWebhookSecret == "" {
+		// Auto-gerado por boot: o bot registra o secret no SetWebhook a cada
+		// inicializacao, entao ele nao precisa ser persistido manualmente.
+		raw := make([]byte, defaultWebhookBytes)
+		if _, err := rand.Read(raw); err == nil {
+			TelegramWebhookSecret = hex.EncodeToString(raw)
+		} else {
+			logger.Error("CONFIG", "⛔ Falha ao gerar TELEGRAM_WEBHOOK_SECRET automatico: %v", err)
 		}
 	}
-	MTProtoAppHash = os.Getenv("MTPROTO_APP_HASH")
-
-	MTProtoEncryptionKey = os.Getenv("MTPROTO_ENCRYPTION_KEY")
-	if MTProtoEncryptionKey == "" {
-		MTProtoEncryptionKey = SecretKey
-		if MTProtoAppID > 0 {
-			logger.Warn("CONFIG", "⚠️ MTPROTO_ENCRYPTION_KEY não configurada. Usando SECRET_KEY como fallback para criptografia MTProto.")
-		}
+	WebhookURL = ""
+	if Mode == ModeWebhook && AppURL != "" {
+		WebhookURL = AppURL + "/webhook"
 	}
+
+	JWTIssuer = defaultJWTIssuer
+	CORSAllowOrigins = parseOrigins(os.Getenv("CORS_ALLOW_ORIGINS"), AppURL)
 
 	DatabaseURL = os.Getenv("DATABASE_URL")
 	if DatabaseURL == "" {
-		DatabaseURL = DatabaseFile
+		DatabaseURL = DatabaseFile // alias legado (DSN em DATABASE_FILE)
 	}
 	R2AccountID = os.Getenv("R2_ACCOUNT_ID")
 	R2AccessKeyID = os.Getenv("R2_ACCESS_KEY_ID")
@@ -163,16 +168,6 @@ func getEnvDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-// GetMTProtoAppID retorna o App ID para MTProto ou 0 se nao configurado.
-func GetMTProtoAppID() int {
-	return MTProtoAppID
-}
-
-// GetMTProtoAppHash retorna o App Hash para MTProto ou string vazia.
-func GetMTProtoAppHash() string {
-	return MTProtoAppHash
 }
 
 func parseOrigins(raw string, fallback string) []string {
@@ -201,6 +196,14 @@ func isValidWebhookSecret(secret string) bool {
 	return true
 }
 
+func isLocalHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
+
 // Validate verifica se todas as configurações obrigatórias foram carregadas corretamente.
 func Validate() error {
 	var missing []string
@@ -219,28 +222,43 @@ func Validate() error {
 	} else if len(SecretKey) < 32 {
 		missing = append(missing, "SECRET_KEY (deve ter pelo menos 32 caracteres/bytes)")
 	}
+	if SecretKey == placeholderSecret {
+		missing = append(missing, "SECRET_KEY (o valor de exemplo do .env-example nao pode ser usado — gere uma chave propria)")
+	}
 
 	if AppEnv != "dev" && AppEnv != "prod" {
 		missing = append(missing, "APP_ENV (deve ser 'dev' ou 'prod')")
 	}
 
-	dbDriver := os.Getenv("DATABASE_DRIVER")
-	if (AppEnv == "prod" || dbDriver == "postgres") && dbDriver != "sqlite" && DatabaseFile == "" {
-		missing = append(missing, "DATABASE_FILE (DSN de conexão com PostgreSQL é obrigatório em produção ou quando DATABASE_DRIVER=postgres)")
+	if Mode != ModePolling && Mode != ModeWebhook {
+		missing = append(missing, fmt.Sprintf("MODE (deve ser %q ou %q, recebido %q)", ModePolling, ModeWebhook, Mode))
 	}
 
-	if WebhookURL != "" {
+	if AppEnv == "prod" && DatabaseURL == "" {
+		missing = append(missing, "DATABASE_URL (DSN de conexão com PostgreSQL é obrigatória em produção)")
+	}
+	if AppEnv == "prod" && AppURL == "" {
+		missing = append(missing, "APP_URL (obrigatória em produção: links/botões do dashboard)")
+	}
+
+	if Mode == ModeWebhook {
+		if AppURL == "" {
+			missing = append(missing, "APP_URL (obrigatória no modo webhook: a URL do webhook é derivada dela)")
+		} else if parsed, err := url.Parse(AppURL); err != nil || parsed.Host == "" {
+			missing = append(missing, "APP_URL (URL inválida para derivar o webhook)")
+		} else if parsed.Scheme != "https" && !isLocalHost(parsed.Hostname()) {
+			missing = append(missing, "APP_URL (modo webhook exige https:// — o Telegram só chama endpoints HTTPS públicos)")
+		}
 		if TelegramWebhookSecret == "" {
-			missing = append(missing, "TELEGRAM_WEBHOOK_SECRET (obrigatório quando WEBHOOK_URL está configurado)")
-		} else if len(TelegramWebhookSecret) < 8 || len(TelegramWebhookSecret) > 256 {
+			missing = append(missing, "TELEGRAM_WEBHOOK_SECRET (vazio: a geração automática falhou ou o override foi esvaziado)")
+		}
+	}
+	if TelegramWebhookSecret != "" {
+		if len(TelegramWebhookSecret) < 8 || len(TelegramWebhookSecret) > 256 {
 			missing = append(missing, "TELEGRAM_WEBHOOK_SECRET (deve ter entre 8 e 256 caracteres)")
 		} else if !isValidWebhookSecret(TelegramWebhookSecret) {
 			missing = append(missing, "TELEGRAM_WEBHOOK_SECRET (deve conter apenas caracteres permitidos A-Z, a-z, 0-9, _ ou -)")
 		}
-	}
-
-	if (MTProtoAppID > 0 && MTProtoAppHash == "") || (MTProtoAppID == 0 && MTProtoAppHash != "") {
-		missing = append(missing, "MTPROTO_APP_ID e MTPROTO_APP_HASH (ambos devem ser configurados para habilitar MTProto)")
 	}
 
 	if len(missing) > 0 {

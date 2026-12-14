@@ -55,15 +55,7 @@ func ConfigHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			"webAppUrl": auth.GenerateMiniAppUrl(userIDStr, channelIdString),
 		}
 
-		// Verificar se usuario tem acesso premium (assinatura ativa ou conta conectada)
-		// E se o sistema premium esta habilitado globalmente
-		premiumEnabled := c.PremiumFeatureService.IsPremiumEnabled(context.Background())
-		hasPremium := premiumEnabled && c.HasPremiumAccess(context.Background(), userID)
-
 		templateName := "config-channel"
-		if hasPremium {
-			templateName = "config-channel-premium"
-		}
 		text, kb := parser.GetMessageTelego(templateName, data)
 
 		err = c.CacheService.SetSelectedChannel(context.Background(), userID, channelId)

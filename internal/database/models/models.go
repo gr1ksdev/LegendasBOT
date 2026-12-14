@@ -24,7 +24,7 @@ type User struct {
 	IsAdmin       bool      `gorm:"default:false" json:"is_admin"`
 	IsBlacklisted bool      `gorm:"default:false" json:"is_blacklisted"`
 	IsContribute  bool      `gorm:"default:false" json:"isContribute"`
-	Features      string    `gorm:"type:text;default:'{}'" json:"features"` // JSON de UserFeatures
+	Features      string    `gorm:"type:text;default:'{}'" json:"features"` // legado (assinaturas removidas)
 	Channels      []Channel `gorm:"foreignKey:OwnerID" json:"channels"`
 	CreatedAt     time.Time `gorm:"autoCreateTime;index" json:"created_at"`
 	UpdatedAt     time.Time `gorm:"autoUpdateTime" json:"updated_at"`
@@ -79,7 +79,7 @@ type ChannelEvent struct {
 type DefaultCaption struct {
 	CaptionID         string             `gorm:"type:text;primaryKey" json:"captionId"`
 	Caption           string             `json:"caption"`
-	Entities          string             `gorm:"type:text" json:"entities"`        // JSON das MessageEntities (MTProto)
+	Entities          string             `gorm:"type:text" json:"entities"`        // JSON das MessageEntities (legado, nao utilizado na edicao)
 	UseEntities       bool               `gorm:"default:false" json:"useEntities"` // Usar entities ao invés de DetectParseMode
 	MessagePermission *MessagePermission `gorm:"foreignKey:OwnerCaptionID;constraint:OnDelete:CASCADE;" json:"messagePermission,omitempty"`
 	ButtonsPermission *ButtonsPermission `gorm:"foreignKey:OwnerCaptionID;constraint:OnDelete:CASCADE;" json:"buttonsPermission,omitempty"`

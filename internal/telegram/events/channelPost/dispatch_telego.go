@@ -2,11 +2,9 @@ package channelpost
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf16"
 
 	dbmodels "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/telegram/executor"
@@ -43,37 +41,8 @@ func ProcessTextDispatchTelego(pCtx *ProcessingContextTelego) error {
 		return err
 	}
 
-	// ── PASSO 2: Se tem entities (emoji customizado), aplicar via MTProto ──
-	// MTProto edita SOMENTE as entities na mensagem ja existente (sem alterar texto nem botoes).
-	if pCtx.FinalEntities != "" {
-		exec := getExecutorForChannel(pCtx)
-		if exec != nil {
-			mtprotoOpts := &executor.EditOptions{
-				Entities: pCtx.FinalEntities,
-			}
-			// Texto cru (sem HTML, sem alteracao) + sem keyboard (ja foi aplicado no passo 1)
-			editErr := exec.EditMessage(context.Background(), post.Chat.ID, post.MessageID,
-				pCtx.FormattedText, "", nil, mtprotoOpts)
-			if editErr != nil {
-				logger.Warn("MTPROTO", "⚠️ Entities nao aplicadas via MTProto (texto ja editado pelo Bot API): %v", editErr)
-			} else {
-				logger.Bot("✅ Entities aplicadas via MTProto no texto %d", post.MessageID)
-			}
-		} else {
-			logger.Bot("⚠️ Entities configuradas mas sem executor (emoji nao sera exibido)")
-		}
-	}
-
 	HandleSeparatorAfterDispatchTelego(pCtx)
 	return nil
-}
-
-// getExecutorForChannel retorna o executor apropriado para o canal.
-func getExecutorForChannel(pCtx *ProcessingContextTelego) executor.TelegramExecutor {
-	if pCtx.ExecutorFactory == nil || pCtx.Channel == nil {
-		return nil
-	}
-	return pCtx.ExecutorFactory.ForUser(context.Background(), pCtx.Channel.OwnerID)
 }
 
 // toExecutorKeyboard converte *telego.InlineKeyboardMarkup para *executor.InlineKeyboardMarkup.
@@ -128,25 +97,6 @@ func ProcessMediaDispatchTelego(pCtx *ProcessingContextTelego) error {
 		return err
 	}
 
-	// ── PASSO 2: Se tem entities, aplicar via MTProto ──
-	if pCtx.FinalEntities != "" {
-		exec := getExecutorForChannel(pCtx)
-		if exec != nil {
-			mtprotoOpts := &executor.EditOptions{
-				Entities: pCtx.FinalEntities,
-			}
-			editErr := exec.EditCaption(context.Background(), post.Chat.ID, post.MessageID,
-				pCtx.FormattedText, "", nil, mtprotoOpts)
-			if editErr != nil {
-				logger.Warn("MTPROTO", "⚠️ Entities nao aplicadas via MTProto na midia %d: %v", post.MessageID, editErr)
-			} else {
-				logger.Bot("✅ Entities aplicadas via MTProto na midia %d", post.MessageID)
-			}
-		} else {
-			logger.Bot("⚠️ Entities configuradas mas sem executor (emoji nao sera exibido)")
-		}
-	}
-
 	HandleSeparatorAfterDispatchTelego(pCtx)
 	return nil
 }
@@ -199,47 +149,17 @@ func ProcessMediaGroupDispatchTelego(pCtx *ProcessingContextTelego) error {
 		return err
 	}
 
-	// ── PASSO 2: Se tem entities, aplicar via MTProto ──
-	if pCtx.FinalEntities != "" {
-		exec := getExecutorForChannel(pCtx)
-		if exec != nil {
-			mtprotoOpts := &executor.EditOptions{
-				Entities: pCtx.FinalEntities,
-			}
-			editErr := exec.EditCaption(context.Background(), pCtx.Channel.ID, targetMessage.MessageID,
-				pCtx.FormattedText, "", nil, mtprotoOpts)
-			if editErr != nil {
-				logger.Warn("MTPROTO", "⚠️ Entities nao aplicadas via MTProto no album %d: %v", targetMessage.MessageID, editErr)
-			} else {
-				logger.Bot("✅ Entities aplicadas via MTProto no album %s", pCtx.MediaGroupID)
-			}
-		} else {
-			logger.Bot("⚠️ Entities configuradas mas sem executor (emoji nao sera exibido)")
-		}
-	}
-
 	logger.Bot("✅ Media Group %s (Photos/Videos) processed", pCtx.MediaGroupID)
 	HandleSeparatorAfterDispatchTelego(pCtx)
 	return nil
 }
 
 func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
-	// Obter executor para aplicar entities via MTProto apos re-envio
-	haveEntities := pCtx.FinalEntities != ""
-	var exec executor.TelegramExecutor
-	if haveEntities {
-		exec = getExecutorForChannel(pCtx)
-		if exec == nil {
-			logger.Bot("⚠️ MediaGroup: entities configuradas mas sem executor (fallback Bot API)")
-		}
-	}
-
 	for i, m := range pCtx.GroupMessages {
 		if i > 0 {
 			time.Sleep(time.Duration(200+i*150) * time.Millisecond)
 		}
 
-		var newMsg *telego.Message
 		var err error
 
 		if pCtx.MessageType == MessageTypeAudio {
@@ -252,7 +172,7 @@ func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
 			if pCtx.FinalKeyboard != nil {
 				params.ReplyMarkup = pCtx.FinalKeyboard
 			}
-			newMsg, err = pCtx.Bot.SendAudio(context.Background(), params)
+			_, err = pCtx.Bot.SendAudio(context.Background(), params)
 		} else {
 			params := &telego.SendDocumentParams{
 				ChatID:    telego.ChatID{ID: pCtx.Channel.ID},
@@ -263,27 +183,12 @@ func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
 			if pCtx.FinalKeyboard != nil {
 				params.ReplyMarkup = pCtx.FinalKeyboard
 			}
-			newMsg, err = pCtx.Bot.SendDocument(context.Background(), params)
+			_, err = pCtx.Bot.SendDocument(context.Background(), params)
 		}
 
 		if err != nil {
 			logger.Error("BOT", "❌ Failed to re-send media %d in group %s: %v", m.MessageID, pCtx.MediaGroupID, err)
 			continue
-		}
-
-		// Se temos entities, aplicar via MTProto na mensagem recem-enviada
-		if haveEntities && exec != nil && newMsg != nil {
-			opts := &executor.EditOptions{
-				Entities: pCtx.FinalEntities,
-			}
-			// Texto cru (sem HTML) — entities serao aplicadas separadamente
-			editErr := exec.EditMessage(context.Background(), pCtx.Channel.ID, newMsg.MessageID,
-				pCtx.FormattedText, "", nil, opts)
-			if editErr != nil {
-				logger.Error("MTPROTO", "❌ Falha ao editar legenda com entities no audio %d: %v", newMsg.MessageID, editErr)
-			} else {
-				logger.Bot("✅ Entities aplicadas via MTProto no audio %d", newMsg.MessageID)
-			}
 		}
 
 		time.Sleep(200 * time.Millisecond)
@@ -309,12 +214,6 @@ func HandleSeparatorAfterDispatchTelego(pCtx *ProcessingContextTelego) {
 	sep := pCtx.Channel.Separator
 	logger.Bot("🔹 Separator: type=%s, agendando envio em 1s", sep.Type)
 
-	// Obter executor para possivel uso com custom emoji
-	var exec executor.TelegramExecutor
-	if pCtx.ExecutorFactory != nil && sep.Type == "custom_emoji" {
-		exec = getExecutorForChannel(pCtx)
-	}
-
 	time.AfterFunc(1*time.Second, func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -323,7 +222,7 @@ func HandleSeparatorAfterDispatchTelego(pCtx *ProcessingContextTelego) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		err := ProcessSeparatorTelego(ctx, pCtx.Bot, pCtx.Channel, nil, exec)
+		err := ProcessSeparatorTelego(ctx, pCtx.Bot, pCtx.Channel, nil)
 		if err != nil {
 			logger.Warn("SEPARATOR", "erro ao enviar: %v", err)
 		} else {
@@ -332,7 +231,7 @@ func HandleSeparatorAfterDispatchTelego(pCtx *ProcessingContextTelego) {
 	})
 }
 
-func ProcessSeparatorTelego(ctx context.Context, b *telego.Bot, channel *dbmodels.Channel, post *telego.Message, exec executor.TelegramExecutor) error {
+func ProcessSeparatorTelego(ctx context.Context, b *telego.Bot, channel *dbmodels.Channel, post *telego.Message) error {
 	if channel == nil || channel.Separator == nil {
 		return nil
 	}
@@ -396,68 +295,15 @@ func ProcessSeparatorTelego(ctx context.Context, b *telego.Bot, channel *dbmodel
 		return fmt.Errorf("failed after %d attempts", maxRetries)
 	}
 
-	// ── Custom Emoji: via MTProto (ou Bot API como fallback) ──
+	// ── Custom Emoji: envia o caractere unicode do emoji via Bot API ──
 	if sep.Type == "custom_emoji" {
-		if sep.EmojiText == "" || sep.EmojiID == "" {
+		if sep.EmojiText == "" {
 			return nil
 		}
-
-		// Usar entities salvas (EmojiEntitiesJSON) ou construir do EmojiID unico
-		var entitiesJSONStr string
-
-		if sep.EmojiEntitiesJSON != "" {
-			// Ja temos o JSON completo das entities (multiplos emojis diferentes)
-			entitiesJSONStr = sep.EmojiEntitiesJSON
-			logger.Bot("🔹 Separador custom_emoji: usando entities salvas (%s)", entitiesJSONStr)
-		} else {
-			// Fallback: construir entity unica a partir do EmojiID (dados antigos)
-			emojiLength := len(utf16.Encode([]rune(sep.EmojiText)))
-			entitiesDTO := []executor.MessageEntityDTO{
-				{
-					Type:          "custom_emoji",
-					Offset:        0,
-					Length:        emojiLength,
-					CustomEmojiID: sep.EmojiID,
-				},
-			}
-			entitiesJSON, err := json.Marshal(entitiesDTO)
-			if err != nil {
-				return fmt.Errorf("marshal entity: %w", err)
-			}
-			entitiesJSONStr = string(entitiesJSON)
-			logger.Bot("🔹 Separador custom_emoji: text=%q utf16_len=%d emoji_id=%s entities=%s (fallback single)",
-				sep.EmojiText, emojiLength, sep.EmojiID, entitiesJSONStr)
-		}
-
-		opts := &executor.EditOptions{
-			Entities: entitiesJSONStr,
-		}
-
-		if exec != nil {
-			// Enviar via MTProto (conta conectada)
-			logger.Bot("🔹 Separador: enviando via MTProto (exec=%T)", exec)
-			sendErr := exec.SendMessage(context.Background(), chatID, sep.EmojiText, "", nil, opts)
-			if sendErr != nil {
-				logger.Warn("MTPROTO", "⚠️ Custom emoji separator via MTProto falhou: %v, tentando Bot API", sendErr)
-				// Fallback: Bot API
-				botAPIOpts := &executor.EditOptions{
-					Entities: entitiesJSONStr,
-				}
-				botAPI := executor.NewBotAPIExecutor(b)
-				err := botAPI.SendMessage(context.Background(), chatID, sep.EmojiText, "", nil, botAPIOpts)
-				if err != nil {
-					logger.Warn("SEPARATOR", "⚠️ Bot API fallback also failed: %v", err)
-				}
-				return err
-			}
-			logger.Bot("✅ Custom emoji separator enviado via MTProto")
-			return nil
-		}
-
-		// Fallback: Bot API sem MTProto
-		logger.Bot("🔹 Separador: enviando via Bot API (sem MTProto)")
-		botAPI := executor.NewBotAPIExecutor(b)
-		err := botAPI.SendMessage(context.Background(), chatID, sep.EmojiText, "", nil, opts)
+		_, err := b.SendMessage(ctx, &telego.SendMessageParams{
+			ChatID: telego.ChatID{ID: chatID},
+			Text:   sep.EmojiText,
+		})
 		if err != nil {
 			logger.Warn("SEPARATOR", "⚠️ Bot API custom emoji falhou: %v", err)
 		}

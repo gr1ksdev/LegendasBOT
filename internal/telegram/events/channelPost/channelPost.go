@@ -157,7 +157,6 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		)
 
 		pCtx := NewProcessingContextTelego(context.Background(), ctx.Bot(), update, discoveryPipeline)
-		pCtx.ExecutorFactory = c.ExecutorFactory
 		_ = discoveryPipeline.Execute(pCtx)
 		return nil
 	}

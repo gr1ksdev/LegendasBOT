@@ -1,7 +1,7 @@
 import { memo, ReactNode } from 'react';
 import {
   LayoutDashboard, Users, Radio, Megaphone, ScrollText,
-  Settings, ShieldCheck, Sparkles, CreditCard, KeyRound, ChevronLeft,
+  Settings, ShieldCheck, ChevronLeft,
   ChevronRight
 } from 'lucide-react';
 import { AdminTabId } from '../../App';
@@ -20,9 +20,6 @@ const SIDEBAR_ITEMS: SidebarItem[] = [
   { id: 'notice', label: 'Broadcast', icon: <Megaphone size={18} />, section: 'Operações' },
   { id: 'audit', label: 'Auditoria', icon: <ShieldCheck size={18} />, section: 'Operações' },
   { id: 'logs', label: 'Logs', icon: <ScrollText size={18} />, section: 'Operações' },
-  { id: 'accounts', label: 'Contas MTProto', icon: <KeyRound size={18} />, section: 'Premium' },
-  { id: 'premium-features', label: 'Features', icon: <Sparkles size={18} />, section: 'Premium' },
-  { id: 'subscriptions', label: 'Assinaturas', icon: <CreditCard size={18} />, section: 'Premium' },
   { id: 'config', label: 'Configurações', icon: <Settings size={18} />, section: 'Sistema' },
 ];
 

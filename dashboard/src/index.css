@@ -75,25 +75,9 @@
 .admin-audit-page .border-l-2 { border-left-color: var(--minimal-line); }
 .admin-logs-page > div:first-child { padding: 16px; border: 1px solid var(--minimal-line); border-radius: 10px; background: var(--minimal-paper); box-shadow: none; }
 .admin-logs-page > div:nth-child(3) > div { border-radius: 8px; box-shadow: none; }
-.admin-accounts-page .cfg-auth-flow { border-color: var(--minimal-line); border-radius: 8px; background: #f7f7f5; }
-.admin-accounts-page .cfg-account-card { border-color: var(--minimal-line); border-radius: 8px; box-shadow: none; }
-.admin-accounts-page .cfg-account-card:hover { border-color: #a9a9a4; }
-.admin-accounts-page .cfg-connect-btn { background: #1b1b1b; }
-.admin-features-page > [data-slot='card']:first-child { border-left: 1px solid var(--minimal-line); }
-.admin-features-page > [data-slot='card'] { border-radius: 8px; }
-.admin-features-page .text-green-500 { color: var(--success) !important; }
-.admin-subscriptions-page > div:first-child [data-slot='card'] { box-shadow: none; }
-.admin-subscriptions-page [data-slot='card'] { border-radius: 8px; }
-.admin-subscriptions-page .border-yellow-500\/30 { border-color: #e5d6b9; background: #fdf9ef; }
 .admin-config-page [data-slot='card'] { box-shadow: none; }
 .admin-config-page [data-slot='card-header'] { border-bottom: 1px solid var(--minimal-line); }
 .admin-config-page [data-slot='card-content'] > .rounded-lg { border-color: var(--minimal-line); border-radius: 8px; background: #fafaf8; }
-.admin-features-page { display: grid; gap: 10px; }
-.admin-features-page .admin-feature-intro [data-slot='card-content'] { padding: 18px 20px; }
-.admin-features-page .admin-feature-row [data-slot='card-content'] { padding: 16px 20px; }
-.admin-features-page .admin-feature-row:hover { border-color: #bcbcb7; background: #fdfdfc; }
-.admin-subscriptions-page > div:first-child { gap: 8px; }
-.admin-subscriptions-page > div:first-child [data-slot='card-content'] { padding: 14px; }
 
 @media (max-width: 960px) {
   .admin-layout-v2 .admin-topbar { padding: 0 16px; }
@@ -3878,7 +3862,6 @@ button:not(:active) svg {
 .admin-notice-page > div:last-child,
 .admin-audit-page > [data-slot='card'],
 .admin-logs-page > div:first-child,
-.admin-accounts-page > [data-slot='card'] { min-width: 0; }
 .admin-notice-page > div:first-child > div,
 .admin-notice-page > div:last-child { border: 1px solid var(--minimal-line); border-radius: var(--minimal-radius); background: var(--minimal-paper); box-shadow: var(--minimal-shadow); }
 .admin-notice-page > div:first-child > div { padding: 20px; }
@@ -3905,20 +3888,8 @@ button:not(:active) svg {
 .admin-logs-page .bg-muted\/10,
 .admin-logs-page .bg-muted\/20 { background: var(--surface); }
 
-.admin-accounts-page .cfg-auth-flow { border: 1px solid var(--minimal-line); border-radius: 14px; background: #fbfcfc; }
-.admin-accounts-page .cfg-account-card { border-color: var(--minimal-line); border-radius: 14px; box-shadow: 0 4px 12px rgba(145, 158, 171, .1); }
-.admin-accounts-page .cfg-connect-btn { background: var(--minimal-primary); }
 
-.admin-features-page > [data-slot='card']:first-child { border-left: 4px solid var(--minimal-primary); }
-.admin-features-page [data-slot='card'] { transition: transform 150ms ease, box-shadow 150ms ease; }
-.admin-features-page [data-slot='card']:hover { transform: translateY(-2px); box-shadow: 0 12px 24px rgba(145, 158, 171, .16); }
-.admin-features-page .text-green-500 { color: var(--minimal-primary) !important; }
 
-.admin-subscriptions-page > div:first-child [data-slot='card'] { box-shadow: 0 4px 12px rgba(145, 158, 171, .1); }
-.admin-subscriptions-page .bg-accent\/15 { background: var(--minimal-primary-soft); }
-.admin-subscriptions-page .text-accent { color: var(--minimal-primary-dark); }
-.admin-subscriptions-page [data-slot='card'] { border-radius: 14px; }
-.admin-subscriptions-page .border-yellow-500\/30 { border-color: #ffe4a3; background: #fffaf0; }
 
 .admin-layout-v2 button:focus-visible,
 .admin-layout-v2 a:focus-visible,
@@ -4062,10 +4033,6 @@ body:has(.admin-layout-v2) .toast-error .toast-progress { background: #ff5630; }
 .admin-audit-page > [data-slot='card']:first-child [data-slot='card-content'] { align-items: start; text-align: left; padding: 28px; }
 .admin-logs-page > div:first-child { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: none; }
 .admin-logs-page > div:nth-child(3) > div { border-radius: 8px; box-shadow: none; }
-.admin-accounts-page .cfg-auth-flow { border-color: var(--border); border-radius: 8px; background: var(--bg); }
-.admin-accounts-page .cfg-account-card { border-color: var(--border); border-radius: 8px; box-shadow: none; }
-.admin-accounts-page .cfg-connect-btn { background: var(--accent); color: var(--accent-text); }
-.admin-features-page > [data-slot='card'], .admin-subscriptions-page [data-slot='card'] { border-radius: 8px; box-shadow: none; }
 .admin-config-page [data-slot='card-header'] { border-bottom: 1px solid var(--border); }
 .admin-config-page [data-slot='card-content'] > .rounded-lg { border-color: var(--border); border-radius: 8px; background: var(--bg); }
 

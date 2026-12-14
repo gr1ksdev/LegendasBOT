@@ -52,16 +52,6 @@ func AskCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		bot := ctx.Bot()
 		userID := update.CallbackQuery.From.ID
 
-		// Verificar se o usuario tem acesso premium (conta conectada ou assinatura)
-		if !c.HasPremiumAccess(context.Background(), userID) {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
-				CallbackQueryID: update.CallbackQuery.ID,
-				Text:            "❌ Voce precisa conectar uma conta Telegram primeiro!",
-				ShowAlert:       true,
-			})
-			return nil
-		}
-
 		// Extrair channelId do callback data "setcaption:CHANNEL_ID"
 		callbackData := update.CallbackQuery.Data
 		parts := strings.Split(callbackData, ":")

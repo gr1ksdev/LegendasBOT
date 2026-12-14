@@ -102,7 +102,7 @@ func GetInfoChannelHandlerTelego(app *container.AppContainer) telegohandler.Hand
 		}
 
 		miniAppURL := auth.GenerateMiniAppUrl(fmt.Sprintf("%d", update.Message.From.ID), channelIDStr)
-		logsURL := fmt.Sprintf("%s/admin/dash?tab=logs&channelId=%d", strings.TrimRight(config.WebAppURL, "/"), channel.ID)
+		logsURL := fmt.Sprintf("%s/admin/dash?tab=logs&channelId=%d", strings.TrimRight(config.AppURL, "/"), channel.ID)
 		msg := fmt.Sprintf(
 			"ID: <code>%d</code>\nCanal: %s\nLink: %s\nDono: <a href='tg://user?id=%d'>%s</a> (<code>%d</code>)",
 			channel.ID,
