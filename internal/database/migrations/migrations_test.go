@@ -37,7 +37,7 @@ func TestRunFreshDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco novo: %v", err)
 	}
-	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention"}
+	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention", "0005_drop_users_features", "0006_sanitize_json_columns", "0007_json_columns", "0008_enum_and_foreign_keys"}
 	if fmt.Sprint(applied) != fmt.Sprint(want) {
 		t.Fatalf("aplicadas = %v, quer %v", applied, want)
 	}
@@ -84,8 +84,8 @@ func TestRunIdempotent(t *testing.T) {
 	if err := db.Model(&models.SchemaMigration{}).Count(&count).Error; err != nil {
 		t.Fatalf("contar schema_migrations: %v", err)
 	}
-	if count != 4 {
-		t.Fatalf("schema_migrations = %d registros, quer 4", count)
+	if count != 8 {
+		t.Fatalf("schema_migrations = %d registros, quer 8", count)
 	}
 }
 
@@ -122,8 +122,8 @@ func TestRunPreExistingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco pré-existente: %v", err)
 	}
-	if len(applied) != 4 {
-		t.Fatalf("aplicadas = %v, quer baseline+0002+0003+0004", applied)
+	if len(applied) != 8 {
+		t.Fatalf("aplicadas = %v, quer baseline+0002..0008", applied)
 	}
 
 	var user models.User
@@ -240,5 +240,109 @@ SELECT 1;
 	stmts := splitStatements(sql)
 	if len(stmts) != 5 {
 		t.Fatalf("statements = %d, quer 5: %q", len(stmts), stmts)
+	}
+}
+
+// Faxina de schema com dado sujo plantado: features com valor, JSON
+// inválido/vazio, enum fora do padrão e órfão. Saneamento não pode
+// perder dado válido nem quebrar a subida.
+func TestSchemaCleanupDirtyData(t *testing.T) {
+	db := openMemory(t)
+	if err := db.AutoMigrate(&models.SchemaMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(baselineModels()...); err != nil {
+		t.Fatal(err)
+	}
+	// Coluna legada que o model atual não tem mais.
+	if err := db.Exec("ALTER TABLE users ADD COLUMN features text DEFAULT '{}'").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO users (user_id, first_name, features) VALUES (1,'Ana','{\"premium\":true}'),(2,'Bob','{}'),(3,'Cid','')").Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	dirty := []string{
+		"INSERT INTO scheduled_posts (id, owner_id, channel_id, post_data, schedule_days, schedule_type, next_run_at, status) VALUES ('s1',1,-1,'{quebrado','[1,3]','daily',datetime('now'),'pending')",
+		"INSERT INTO scheduled_posts (id, owner_id, channel_id, post_data, schedule_days, schedule_type, next_run_at, status) VALUES ('s2',1,-1,'{\"ok\":1}','','daily',datetime('now'),'pending')",
+		"INSERT INTO channel_events (id, channel_id, metadata, status, created_at) VALUES ('e1',-1,'nao-json','success',datetime('now'))",
+		"INSERT INTO default_captions (caption_id, caption, entities, owner_channel_id) VALUES ('c1','leg','[invalido',-1)",
+		"INSERT INTO separators (id, type, emoji_entities_json, owner_channel_id) VALUES ('sep1','custom_emoji','',-1)",
+		"INSERT INTO server_configs (id, fixed_post_builder_payload) VALUES (1,'{payload quebrado')",
+		"INSERT INTO custom_emojis (emoji_id, file_data, file_type) VALUES ('em1',x'00','.png')",
+		"INSERT INTO auto_delete_posts (channel_id, message_id, delete_at, status) VALUES (-999,1,datetime('now'),'pending')",
+	}
+	_ = now
+	for _, q := range dirty {
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatalf("plantar dado sujo: %v (%s)", err, q)
+		}
+	}
+
+	if _, err := Run(db); err != nil {
+		t.Fatalf("Run com dado sujo: %v", err)
+	}
+
+	// 0005: coluna dropada, valor real arquivado, {} e '' fora do arquivo.
+	if db.Migrator().HasColumn("users", "features") {
+		t.Fatal("users.features não dropada")
+	}
+	var archived []struct {
+		UserID   int64
+		Features string
+	}
+	if err := db.Raw("SELECT user_id, features FROM legacy_backup_2026_12").Scan(&archived).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(archived) != 1 || archived[0].UserID != 1 {
+		t.Fatalf("arquivo legado = %+v, quer só o usuário 1", archived)
+	}
+	var users int64
+	db.Raw("SELECT count(*) FROM users").Scan(&users)
+	if users != 3 {
+		t.Fatalf("usuários = %d, quer 3 (sem perda)", users)
+	}
+
+	// 0006: inválido/vazio saneado, válido intacto.
+	checks := map[string]string{
+		"SELECT post_data FROM scheduled_posts WHERE id='s1'":              "{}",
+		"SELECT post_data FROM scheduled_posts WHERE id='s2'":              `{"ok":1}`,
+		"SELECT schedule_days FROM scheduled_posts WHERE id='s1'":          "[1,3]",
+		"SELECT schedule_days FROM scheduled_posts WHERE id='s2'":          "[]",
+		"SELECT metadata FROM channel_events WHERE id='e1'":                "{}",
+		"SELECT entities FROM default_captions WHERE caption_id='c1'":      "[]",
+		"SELECT emoji_entities_json FROM separators WHERE id='sep1'":       "[]",
+		"SELECT fixed_post_builder_payload FROM server_configs WHERE id=1": "{}",
+	}
+	for q, want := range checks {
+		var got string
+		if err := db.Raw(q).Scan(&got).Error; err != nil || got != want {
+			t.Errorf("%s = %q err=%v, quer %q", q, got, err, want)
+		}
+	}
+
+	// 0007: escrita nova com JSON inválido é barrada.
+	if err := db.Exec("INSERT INTO channel_events (id, channel_id, metadata, status, created_at) VALUES ('e2',-1,'{x','success',datetime('now'))").Error; err == nil {
+		t.Fatal("metadata inválida passou após 0007")
+	}
+	// 0008: file_type fora do enum barrado em escrita nova; legado .png fica.
+	if err := db.Exec("INSERT INTO custom_emojis (emoji_id, file_data, file_type) VALUES ('em2',x'00','.gif')").Error; err == nil {
+		t.Fatal("file_type inválido passou após 0008")
+	}
+	var legacyEmoji int64
+	db.Raw("SELECT count(*) FROM custom_emojis WHERE emoji_id='em1'").Scan(&legacyEmoji)
+	if legacyEmoji != 1 {
+		t.Fatal("emoji legado sumiu")
+	}
+	// Órfão de auto_delete continua lá (FK condicional não apaga dado).
+	var orphans int64
+	db.Raw("SELECT count(*) FROM auto_delete_posts WHERE channel_id=-999").Scan(&orphans)
+	if orphans != 1 {
+		t.Fatal("órfão foi apagado")
+	}
+	// Idempotente.
+	applied, err := Run(db)
+	if err != nil || len(applied) != 0 {
+		t.Fatalf("segunda Run = %v, %v", applied, err)
 	}
 }

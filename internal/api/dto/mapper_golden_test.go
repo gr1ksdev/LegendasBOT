@@ -81,9 +81,9 @@ func TestMapperGoldenJSON(t *testing.T) {
 	ch := goldenChannel()
 	user := models.User{
 		UserId: 42, FirstName: "Ana", Username: "@ana", IsAdmin: true,
-		IsContribute: true, Features: "{}",
-		Channels:  []models.Channel{ch},
-		CreatedAt: goldenTime, UpdatedAt: goldenTime,
+		IsContribute: true,
+		Channels:     []models.Channel{ch},
+		CreatedAt:    goldenTime, UpdatedAt: goldenTime,
 	}
 	assertGoldenJSON(t, "UserFullDTO", ToUserFullDTO(&user), goldenUserFull)
 

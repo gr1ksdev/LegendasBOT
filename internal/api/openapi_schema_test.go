@@ -287,8 +287,8 @@ func seedSchemaData(t *testing.T, db *gorm.DB) {
 	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	truth := true
 	records := []any{
-		&models.User{UserId: 42, FirstName: "Ana", Username: "@ana.silva", IsAdmin: true, Features: "{}"},
-		&models.User{UserId: 43, FirstName: "Beto", Username: "@beto", Features: "{}"},
+		&models.User{UserId: 42, FirstName: "Ana", Username: "@ana.silva", IsAdmin: true},
+		&models.User{UserId: 43, FirstName: "Beto", Username: "@beto"},
 		&models.ServerConfig{ID: 1, GlobalDefaultCaption: "g", GlobalNewPackCaption: "p",
 			FixedPostBuilderKey: "legendasbot", LogRetentionDays: 30, LogsEnabled: true},
 		&models.Channel{ID: -100123, Title: "Canal", OwnerID: 42, InviteURL: "https://t.me/+x",

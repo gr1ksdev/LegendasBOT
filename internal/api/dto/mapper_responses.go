@@ -30,7 +30,7 @@ func ToUserFullDTO(u *models.User) UserFullDTO {
 		IsAdmin:       u.IsAdmin,
 		IsBlacklisted: u.IsBlacklisted,
 		IsContribute:  u.IsContribute,
-		Features:      u.Features,
+		Features:      "{}", // legado: coluna dropada na migração 0005; contrato mantido
 		Channels:      mapSlice(u.Channels, ToChannelFullDTO),
 		CreatedAt:     u.CreatedAt,
 		UpdatedAt:     u.UpdatedAt,

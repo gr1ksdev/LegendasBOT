@@ -106,14 +106,6 @@ func (r *UserRepository) toggleUserFlag(ctx context.Context, userID int64, colum
 	return value, nil
 }
 
-// UpdateFeatures atualiza apenas o campo features de um usuario.
-func (r *UserRepository) UpdateFeatures(ctx context.Context, userID int64, features string) error {
-	return r.db.WithContext(ctx).
-		Model(&models.User{}).
-		Where("user_id = ?", userID).
-		Update("features", features).Error
-}
-
 // UpdateUserBlacklist alterna is_blacklisted atomicamente e revoga os
 // JWTs do usuário (token_version+1) nos dois sentidos.
 func (r *UserRepository) UpdateUserBlacklist(ctx context.Context, userID int64) (bool, error) {

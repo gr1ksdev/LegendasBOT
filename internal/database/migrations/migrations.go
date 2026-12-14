@@ -17,6 +17,10 @@
 //     usa-se o par NNNN_nome.sqlite.sql / NNNN_nome.postgres.sql.
 //   - Migração já registrada nunca reaplica. Não edite migração já
 //     aplicada em algum banco: crie a próxima numerada.
+//   - Passos que precisam de lógica (condicional por schema existente,
+//     saneamento com contagem em log) são migrações em Go registradas
+//     em goMigrations (schema_cleanup.go), numeradas na mesma sequência
+//     e aplicadas na mesma transação+registro das SQL.
 //
 // Sem dependência nova: só embed + GORM, que já estavam no projeto.
 package migrations
@@ -74,7 +78,11 @@ type migration struct {
 	version int
 	id      string // ex.: "0002_hot_query_indexes"
 	sql     string
+	run     func(tx *gorm.DB) error // migração em Go (sql vazio)
 }
+
+// goMigrations são os passos numerados implementados em Go.
+var goMigrations []migration
 
 var filePattern = regexp.MustCompile(`^(\d{4})_([a-z0-9_]+)(?:\.(sqlite|postgres))?\.sql$`)
 
@@ -197,6 +205,13 @@ func Run(db *gorm.DB) ([]string, error) {
 	if err != nil {
 		return done, err
 	}
+	pending = append(pending, goMigrations...)
+	sort.Slice(pending, func(i, j int) bool { return pending[i].version < pending[j].version })
+	for i := 1; i < len(pending); i++ {
+		if pending[i].version == pending[i-1].version {
+			return done, fmt.Errorf("versão de migração duplicada: %04d", pending[i].version)
+		}
+	}
 	for _, m := range pending {
 		if applied[m.id] {
 			continue
@@ -232,6 +247,14 @@ func record(db *gorm.DB, id string) error {
 // apply executa os statements da migração e o registro na mesma
 // transação: ou a migração entra inteira e registrada, ou não entra.
 func apply(db *gorm.DB, m migration) error {
+	if m.run != nil {
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := m.run(tx); err != nil {
+				return fmt.Errorf("migração %s: %w", m.id, err)
+			}
+			return record(tx, m.id)
+		})
+	}
 	statements := splitStatements(m.sql)
 	if len(statements) == 0 {
 		return fmt.Errorf("migração %s vazia", m.id)

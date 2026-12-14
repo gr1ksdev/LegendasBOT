@@ -35,7 +35,6 @@ type User struct {
 	IsAdmin       bool   `gorm:"default:false"`
 	IsBlacklisted bool   `gorm:"default:false"`
 	IsContribute  bool   `gorm:"default:false"`
-	Features      string `gorm:"type:text;default:'{}'"` // legado (assinaturas removidas)
 	// TokenVersion é a versão de sessão do usuário (claim `tv` do JWT):
 	// logout/blacklist/toggle de admin incrementam e revogam tokens antigos.
 	TokenVersion int64     `gorm:"not null;default:1"`
