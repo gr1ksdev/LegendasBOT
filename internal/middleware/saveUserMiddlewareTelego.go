@@ -3,7 +3,7 @@ package middleware
 import (
 	"fmt"
 
-	"github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -31,8 +31,8 @@ func SaveUserMiddlewareTelego(c Deps) telegohandler.Handler {
 		}
 
 		if userId != 0 {
-			err := c.UserService.UpsertUser(ctx, &models.User{
-				UserId:    userId,
+			err := c.UserService.UpsertUser(ctx, types.UserUpsertInput{
+				UserID:    userId,
 				FirstName: utils.RemoveHTMLTags(firstName),
 				Username:  username,
 			})

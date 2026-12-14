@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 )
 
@@ -19,7 +20,7 @@ func NewHealthController(container Deps) *HealthController {
 
 // Healthz indica liveness do processo (sem dependências externas).
 func (h *HealthController) Healthz(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	c.JSON(http.StatusOK, dto.HealthStatusDTO{Status: "ok"})
 }
 
 // Readyz indica prontidão para receber tráfego (verifica banco de dados e redis).
@@ -47,14 +48,14 @@ func (h *HealthController) Readyz(c *gin.Context) {
 		isReady = false
 	}
 
-	response := gin.H{
-		"status":   "ok",
-		"database": dbStatus,
-		"redis":    redisStatus,
+	response := dto.ReadinessStatusDTO{
+		Database: dbStatus,
+		Redis:    redisStatus,
+		Status:   "ok",
 	}
 
 	if !isReady {
-		response["status"] = "unavailable"
+		response.Status = "unavailable"
 		c.JSON(http.StatusServiceUnavailable, response)
 		return
 	}

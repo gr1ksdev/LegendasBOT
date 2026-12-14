@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 )
 
 const (
@@ -53,10 +54,7 @@ func allowClientError(clientIP string, now time.Time) bool {
 
 func PingHandler() gin.HandlerFunc {
 	return func(g *gin.Context) {
-		res := map[string]any{
-			"ping": "pong",
-		}
-		g.JSON(http.StatusOK, res)
+		g.JSON(http.StatusOK, dto.PingDTO{Ping: "pong"})
 	}
 }
 

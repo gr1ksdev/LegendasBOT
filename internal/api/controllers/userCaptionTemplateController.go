@@ -5,8 +5,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/database/models"
+	coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
 
@@ -33,7 +34,7 @@ func (ctrl *UserCaptionTemplateController) List(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(templates, ""))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToUserCaptionTemplateDTOs(templates), ""))
 }
 
 func (ctrl *UserCaptionTemplateController) Create(ctx *gin.Context) {
@@ -59,7 +60,7 @@ func (ctrl *UserCaptionTemplateController) Create(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, types.NewSuccessResponse(tpl, "Template criado"))
+	ctx.JSON(http.StatusCreated, types.NewSuccessResponse(dto.ToUserCaptionTemplateDTO(tpl), "Template criado"))
 }
 
 func (ctrl *UserCaptionTemplateController) Get(ctx *gin.Context) {
@@ -80,7 +81,7 @@ func (ctrl *UserCaptionTemplateController) Get(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(tpl, ""))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToUserCaptionTemplateDTO(tpl), ""))
 }
 
 func (ctrl *UserCaptionTemplateController) Update(ctx *gin.Context) {
@@ -142,7 +143,7 @@ func (ctrl *UserCaptionTemplateController) CreateButton(ctx *gin.Context) {
 		}
 	}
 
-	button := &models.UserCaptionTemplateButton{
+	buttonInput := coretypes.UserCaptionTemplateButtonInput{
 		ButtonID:        uuid.NewString(),
 		NameButton:      body.NameButton,
 		ButtonURL:       body.ButtonURL,
@@ -152,12 +153,13 @@ func (ctrl *UserCaptionTemplateController) CreateButton(ctx *gin.Context) {
 		OwnerTemplateID: ctx.Param("id"),
 	}
 
-	if err := ctrl.container.UserCaptionTemplateService.CreateButton(ctx, button); err != nil {
+	button, err := ctrl.container.UserCaptionTemplateService.CreateButton(ctx, buttonInput)
+	if err != nil {
 		ctx.Error(err)
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, types.NewSuccessResponse(button, "Botão adicionado"))
+	ctx.JSON(http.StatusCreated, types.NewSuccessResponse(dto.ToUserCaptionTemplateButtonDTO(button), "Botão adicionado"))
 }
 
 func (ctrl *UserCaptionTemplateController) UpdateButton(ctx *gin.Context) {

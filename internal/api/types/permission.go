@@ -21,9 +21,3 @@ type UpdateButtonsPermissionRequest struct {
 	Sticker  *bool `json:"sticker" binding:"required"`
 	GIF      *bool `json:"gif" binding:"required"`
 }
-
-type UpdatePermissionsResponse struct {
-	Success bool                   `json:"success"`
-	Message string                 `json:"message"`
-	Data    map[string]interface{} `json:"data,omitempty"`
-}

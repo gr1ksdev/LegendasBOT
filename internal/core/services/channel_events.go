@@ -186,14 +186,26 @@ func (s *ChannelEventService) StartCleanupScheduler(ctx context.Context, getRete
 		return
 	}
 
-	// Executar limpeza inicial no startup
-	retention := ChannelEventRetentionDays
-	if getRetentionDays != nil {
-		retention = getRetentionDays(ctx)
+	// Limpeza inicial no startup + a cada 1 hora. Com 2+ instâncias, um
+	// claim de janela no Redis (Frente D3) faz só uma limpar por hora;
+	// Redis fora = fail-open (a limpeza é idempotente).
+	cleanup := func() {
+		claimed, err := claimChannelEventsCleanup(ctx)
+		if err != nil {
+			logger.Warn("CHANNEL_EVENTS", "Claim de limpeza indisponível (%v), limpando sem coordenação (fail-open)", err)
+		} else if !claimed {
+			logger.Info("CHANNEL_EVENTS", "Limpeza já reivindicada por outra instância nesta janela, pulando")
+			return
+		}
+		retention := ChannelEventRetentionDays
+		if getRetentionDays != nil {
+			retention = getRetentionDays(ctx)
+		}
+		s.CleanupOld(ctx, retention)
 	}
-	s.CleanupOld(ctx, retention)
 
-	// Scheduler a cada 1 hora para limpar logs expirados
+	cleanup()
+
 	ticker := time.NewTicker(1 * time.Hour)
 	defer ticker.Stop()
 
@@ -202,11 +214,7 @@ func (s *ChannelEventService) StartCleanupScheduler(ctx context.Context, getRete
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			ret := ChannelEventRetentionDays
-			if getRetentionDays != nil {
-				ret = getRetentionDays(ctx)
-			}
-			s.CleanupOld(ctx, ret)
+			cleanup()
 		}
 	}
 }

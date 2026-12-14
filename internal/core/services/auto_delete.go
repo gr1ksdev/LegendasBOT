@@ -39,7 +39,19 @@ func (s *AutoDeleteService) Wake() {
 }
 
 // RebuildQueue recarrega todos os auto-deletes pendentes do PostgreSQL e popula a fila Sorted Set do Redis.
+// Serializado entre instâncias (Frente D3), como o rebuild do scheduler.
 func (s *AutoDeleteService) RebuildQueue(ctx context.Context) error {
+	return withRebuildLock(ctx, "AUTODELETE", autoDeleteRebuildLockKey, func() error {
+		return s.rebuildQueue(ctx)
+	})
+}
+
+func (s *AutoDeleteService) rebuildQueue(ctx context.Context) error {
+	// Claims presos (instância morreu após reivindicar) voltam a pending.
+	if err := s.repo.RecoverStaleClaims(ctx, time.Now().Add(-5*time.Minute)); err != nil {
+		logger.Error("AUTODELETE", "Erro ao recuperar claims stale: %v", err)
+	}
+
 	posts, err := s.repo.GetAllPending(ctx)
 	if err != nil {
 		return fmt.Errorf("fetch pending auto-deletes from db: %w", err)
@@ -185,13 +197,21 @@ func (s *AutoDeleteService) Start(ctx context.Context) {
 				continue
 			}
 
-			post, getErr := s.repo.GetByID(ctx, uint(id64))
-			if getErr != nil || post == nil {
-				logger.Error("AUTODELETE", "Erro ao buscar post %d do banco: %v", id64, getErr)
+			// Claim atômico no banco (pending → processing), mesmo
+			// padrão do scheduler: com 2+ instâncias, só quem
+			// reivindicar apaga a mensagem.
+			claimed, claimErr := s.repo.ClaimSingle(ctx, uint(id64), time.Now())
+			if claimErr != nil {
+				logger.Error("AUTODELETE", "Erro ao tentar claim do post %d: %v", id64, claimErr)
+				continue
+			}
+			if !claimed {
 				continue
 			}
 
-			if post.Status != "pending" {
+			post, getErr := s.repo.GetByID(ctx, uint(id64))
+			if getErr != nil || post == nil {
+				logger.Error("AUTODELETE", "Erro ao buscar post %d do banco: %v", id64, getErr)
 				continue
 			}
 

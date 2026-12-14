@@ -1,5 +1,7 @@
 # Contrato OpenAPI 3.1 da API do LegendasBOT.
-# Fonte da verdade: internal/api/routes/routes.go + controllers/types/dto/models.
+# Fonte da verdade: internal/api/routes/routes.go + controllers/types/dto.
+# Tipos do dashboard são gerados daqui (dashboard/src/types.generated.ts;
+# regenere com `npm run gen:types` no dashboard — drift quebra o go test).
 # Ao adicionar/remover rota em RegisterRoutes, atualize este arquivo
 # (o teste de contrato compara spec x rotas registradas).
 openapi: 3.1.0
@@ -229,9 +231,11 @@ paths:
                   message:
                     type: string
                   data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/ChannelDTO'
+                    oneOf:
+                    - type: array
+                      items:
+                        $ref: '#/components/schemas/ChannelDTO'
+                    - type: 'null'
         '401': *id001
       description: '`data` pode vir `null` quando o usuário não tem canais (slice nil no controller).'
   /api/user/info/{userParams}:
@@ -1763,9 +1767,11 @@ paths:
                   message:
                     type: string
                   data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/CaptionTemplateListItem'
+                    oneOf:
+                    - type: array
+                      items:
+                        $ref: '#/components/schemas/CaptionTemplateListItem'
+                    - type: 'null'
         '400': *id002
         '401': *id003
         '403': *id004
@@ -1920,7 +1926,7 @@ paths:
       summary: Separador atual do canal
       responses:
         '200':
-          description: '`data: null` quando o canal não tem separador'
+          description: '`data` ausente quando o canal não tem separador'
           content:
             application/json:
               schema:
@@ -2138,9 +2144,11 @@ paths:
                   message:
                     type: string
                   data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/ChannelDTO'
+                    oneOf:
+                    - type: array
+                      items:
+                        $ref: '#/components/schemas/ChannelDTO'
+                    - type: 'null'
         '401': *id009
         '403': *id010
       description: '`data` pode vir `null` quando não ha canais.'
@@ -3167,6 +3175,13 @@ components:
           items: *id013
     UserDTO:
       type: object
+      required:
+      - id
+      - first_name
+      - username
+      - is_admin
+      - is_blacklisted
+      - isContribute
       properties:
         id: *id013
         first_name: *id012
@@ -3180,12 +3195,37 @@ components:
             $ref: '#/components/schemas/ChannelDTO'
     UserLookupDTO:
       type: object
+      required:
+      - id
+      - first_name
+      - username
       properties:
         id: *id013
         first_name: *id012
         username: *id012
     ChannelDTO:
       type: object
+      required:
+      - id
+      - title
+      - newPackCaption
+      - newPackMessageButtons
+      - newPackStickerButtons
+      - newPackMessagePosition
+      - newPackReplyToSticker
+      - inviteUrl
+      - ownerId
+      - reactions
+      - reactionPosition
+      - dynamicLinks
+      - dlBotButtons
+      - dlBotCaptions
+      - dlBotReactions
+      - nativeReactionsEnabled
+      - nativeReactions
+      - nativeReactionMode
+      - created_at
+      - updated_at
       properties:
         id: *id013
         title: *id012
@@ -3221,6 +3261,10 @@ components:
         updated_at: *id016
     DefaultCaptionDTO:
       type: object
+      required:
+      - captionId
+      - caption
+      - created_at
       properties:
         captionId: *id012
         caption: *id012
@@ -3231,6 +3275,15 @@ components:
         created_at: *id016
     PermissionDTO:
       type: object
+      required:
+      - linkPreview
+      - message
+      - audio
+      - video
+      - photo
+      - document
+      - sticker
+      - gif
       properties:
         linkPreview: *id015
         message: *id015
@@ -3243,6 +3296,12 @@ components:
         reactions: *id015
     ButtonDTO:
       type: object
+      required:
+      - buttonId
+      - nameButton
+      - buttonUrl
+      - positionX
+      - positionY
       properties:
         buttonId: *id012
         nameButton: *id012
@@ -3252,6 +3311,12 @@ components:
         positionY: *id014
     CustomCaptionDTO:
       type: object
+      required:
+      - captionId
+      - code
+      - caption
+      - linkPreview
+      - created_at
       properties:
         captionId: *id012
         code: *id012
@@ -3273,8 +3338,19 @@ components:
         channel:
           $ref: '#/components/schemas/ChannelDTO'
     User:
-      description: Model GORM cru (admin/overview e admin/users).
+      description: DTO completo do usuário (admin/overview e admin/users); JSON legado preservado.
       type: object
+      required:
+      - id
+      - first_name
+      - username
+      - is_admin
+      - is_blacklisted
+      - isContribute
+      - features
+      - channels
+      - created_at
+      - updated_at
       properties:
         id: *id013
         first_name: *id012
@@ -3290,8 +3366,32 @@ components:
         created_at: *id016
         updated_at: *id016
     Channel:
-      description: Model GORM cru.
+      description: DTO completo; JSON legado preservado (inclusive TokenVersion).
       type: object
+      required:
+      - id
+      - title
+      - newPackCaption
+      - newPackMessageButtons
+      - newPackStickerButtons
+      - newPackMessagePosition
+      - newPackReplyToSticker
+      - inviteUrl
+      - ownerId
+      - buttons
+      - customCaptions
+      - TokenVersion
+      - reactions
+      - reactionPosition
+      - dynamicLinks
+      - dlBotButtons
+      - dlBotCaptions
+      - dlBotReactions
+      - nativeReactionsEnabled
+      - nativeReactions
+      - nativeReactionMode
+      - created_at
+      - updated_at
       properties:
         id: *id013
         title: *id012
@@ -3319,15 +3419,19 @@ components:
         defaultCaption:
           $ref: '#/components/schemas/DefaultCaption'
         buttons:
-          type: array
-          items:
-            $ref: '#/components/schemas/Button'
+          oneOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/Button'
+          - type: 'null'
         separator:
           $ref: '#/components/schemas/Separator'
         customCaptions:
-          type: array
-          items:
-            $ref: '#/components/schemas/CustomCaption'
+          oneOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/CustomCaption'
+          - type: 'null'
         TokenVersion:
           type: integer
           format: int64
@@ -3345,6 +3449,14 @@ components:
         updated_at: *id016
     DefaultCaption:
       type: object
+      required:
+      - captionId
+      - caption
+      - entities
+      - useEntities
+      - ownerChannelId
+      - created_at
+      - updated_at
       properties:
         captionId: *id012
         caption: *id012
@@ -3359,6 +3471,20 @@ components:
         updated_at: *id016
     MessagePermission:
       type: object
+      required:
+      - messagePermissionId
+      - linkPreview
+      - message
+      - audio
+      - video
+      - photo
+      - document
+      - sticker
+      - gif
+      - reactions
+      - ownerCaptionId
+      - created_at
+      - updated_at
       properties:
         messagePermissionId: *id012
         linkPreview: *id015
@@ -3375,6 +3501,18 @@ components:
         updated_at: *id016
     ButtonsPermission:
       type: object
+      required:
+      - buttonsPermissionId
+      - message
+      - audio
+      - video
+      - photo
+      - document
+      - sticker
+      - gif
+      - ownerCaptionId
+      - created_at
+      - updated_at
       properties:
         buttonsPermissionId: *id012
         message: *id015
@@ -3389,6 +3527,15 @@ components:
         updated_at: *id016
     Button:
       type: object
+      required:
+      - buttonId
+      - nameButton
+      - buttonUrl
+      - positionX
+      - positionY
+      - ownerChannelId
+      - created_at
+      - updated_at
       properties:
         buttonId: *id012
         nameButton: *id012
@@ -3400,8 +3547,19 @@ components:
         created_at: *id016
         updated_at: *id016
     Separator:
-      description: Model cru; note emojiEntitiesJson (minúsculo) aqui, diferente do SeparatorInfo.
+      description: Separator aninhado no Channel; note emojiEntitiesJson (minúsculo) aqui, diferente do SeparatorInfo.
       type: object
+      required:
+      - id
+      - type
+      - separatorId
+      - separatorUrl
+      - emojiText
+      - emojiId
+      - emojiEntitiesJson
+      - ownerChannelId
+      - created_at
+      - updated_at
       properties:
         id: *id012
         type: *id012
@@ -3414,8 +3572,15 @@ components:
         created_at: *id016
         updated_at: *id016
     SeparatorInfo:
-      description: gin.H montado no controller (emojiEntitiesJSON maiúsculo).
+      description: DTO do GET separator (emojiEntitiesJSON maiúsculo).
       type: object
+      required:
+      - id
+      - type
+      - emojiText
+      - emojiId
+      - emojiEntitiesJSON
+      - ownerChannelId
       properties:
         id: *id012
         type: *id012
@@ -3425,20 +3590,40 @@ components:
         ownerChannelId: *id013
     CustomCaption:
       type: object
+      required:
+      - captionId
+      - code
+      - caption
+      - linkPreview
+      - buttons
+      - ownerChannelId
+      - created_at
+      - updated_at
       properties:
         captionId: *id012
         code: *id012
         caption: *id012
         linkPreview: *id015
         buttons:
-          type: array
-          items:
-            $ref: '#/components/schemas/CustomCaptionButton'
+          oneOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/CustomCaptionButton'
+          - type: 'null'
         ownerChannelId: *id013
         created_at: *id016
         updated_at: *id016
     CustomCaptionButton:
       type: object
+      required:
+      - buttonId
+      - nameButton
+      - buttonUrl
+      - positionX
+      - positionY
+      - ownerCaptionId
+      - created_at
+      - updated_at
       properties:
         buttonId: *id012
         nameButton: *id012
@@ -3451,6 +3636,15 @@ components:
         updated_at: *id016
     UserCaptionTemplate:
       type: object
+      required:
+      - id
+      - userId
+      - code
+      - caption
+      - reactions
+      - buttons
+      - createdAt
+      - updatedAt
       properties:
         id: *id012
         userId: *id013
@@ -3458,13 +3652,22 @@ components:
         caption: *id012
         reactions: *id012
         buttons:
-          type: array
-          items:
-            $ref: '#/components/schemas/UserCaptionTemplateButton'
+          oneOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/UserCaptionTemplateButton'
+          - type: 'null'
         createdAt: *id016
         updatedAt: *id016
     UserCaptionTemplateButton:
       type: object
+      required:
+      - buttonId
+      - nameButton
+      - buttonUrl
+      - positionX
+      - positionY
+      - ownerTemplateId
       properties:
         buttonId: *id012
         nameButton: *id012
@@ -3475,6 +3678,13 @@ components:
         ownerTemplateId: *id012
     UserPostTemplate:
       type: object
+      required:
+      - id
+      - ownerId
+      - name
+      - templateData
+      - createdAt
+      - updatedAt
       properties:
         id: *id012
         ownerId: *id013
@@ -3485,6 +3695,12 @@ components:
     CaptionTemplateListItem:
       description: Datas formatadas como string '2006-01-02T15:04:05Z' no controller.
       type: object
+      required:
+      - id
+      - name
+      - templateData
+      - createdAt
+      - updatedAt
       properties:
         id: *id012
         name: *id012
@@ -3493,6 +3709,11 @@ components:
         updatedAt: *id012
     CaptionTemplateSaved:
       type: object
+      required:
+      - id
+      - name
+      - templateData
+      - createdAt
       properties:
         id: *id012
         name: *id012
@@ -3500,6 +3721,12 @@ components:
         createdAt: *id016
     CaptionTemplateDetail:
       type: object
+      required:
+      - id
+      - name
+      - templateData
+      - createdAt
+      - updatedAt
       properties:
         id: *id012
         name: *id012
@@ -3507,8 +3734,35 @@ components:
         createdAt: *id016
         updatedAt: *id016
     ScheduledPost:
-      description: Model GORM cru.
+      description: DTO completo do agendamento; JSON legado preservado.
       type: object
+      required:
+      - id
+      - ownerId
+      - channelId
+      - channelTitle
+      - postData
+      - scheduleType
+      - scheduleTime
+      - scheduledAt
+      - scheduleDays
+      - nextRunAt
+      - repeatUntil
+      - intervalMin
+      - windowStart
+      - windowEnd
+      - queueGroupId
+      - queuePosition
+      - loopQueue
+      - pinMessage
+      - autoDeleteMin
+      - status
+      - sentAt
+      - sentCount
+      - lastError
+      - retryCount
+      - createdAt
+      - updatedAt
       properties:
         id: *id012
         ownerId: *id013
@@ -3559,8 +3813,21 @@ components:
         createdAt: *id016
         updatedAt: *id016
     ServerConfig:
-      description: Model GORM cru.
+      description: DTO completo da configuração; JSON legado preservado (inclusive maintence).
       type: object
+      required:
+      - id
+      - maintence
+      - forceJoin
+      - globalDefaultCaption
+      - globalNewPackCaption
+      - fixedPostBuilderEnabled
+      - fixedPostBuilderKey
+      - fixedPostBuilderPayload
+      - logRetentionDays
+      - logsEnabled
+      - created_at
+      - updated_at
       properties:
         id:
           type: integer
@@ -3578,6 +3845,21 @@ components:
         updated_at: *id016
     ChannelEvent:
       type: object
+      required:
+      - id
+      - channelId
+      - channelTitle
+      - ownerId
+      - actorId
+      - source
+      - eventType
+      - status
+      - messageType
+      - telegramMessageId
+      - sessionId
+      - errorMessage
+      - metadata
+      - created_at
       properties:
         id: *id012
         channelId: *id013
@@ -3610,6 +3892,10 @@ components:
         offset: *id014
     AuditResult:
       type: object
+      required:
+      - userId
+      - firstName
+      - channels
       properties:
         userId: *id013
         firstName: *id012
@@ -3650,6 +3936,9 @@ components:
         message: *id012
     PostBuilderButton:
       type: object
+      required:
+      - text
+      - url
       properties:
         text: *id012
         url: *id012
@@ -3658,6 +3947,17 @@ components:
     PostBuilderState:
       description: Estado da sessão do PostBuilder (cache).
       type: object
+      required:
+      - media_type
+      - media_file_id
+      - menu_message_id
+      - prompt_message_id
+      - title
+      - body
+      - footer
+      - reactions
+      - buttons
+      - step
       properties:
         media_type: *id012
         media_file_id: *id012
@@ -3668,9 +3968,11 @@ components:
         footer: *id012
         reactions: *id012
         buttons:
-          type: array
-          items:
-            $ref: '#/components/schemas/PostBuilderButton'
+          oneOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/PostBuilderButton'
+          - type: 'null'
         step: *id012
         template_session_id: *id012
         auto_delete_min: *id014

@@ -1,94 +1,123 @@
-export interface ServerConfig {
-  id: number;
-  maintence: boolean;
-  forceJoin: boolean;
-  globalDefaultCaption: string;
-  globalNewPackCaption: string;
-  fixedPostBuilderEnabled: boolean;
-  fixedPostBuilderKey: string;
-  fixedPostBuilderPayload: string;
-  logRetentionDays?: number;
-  logsEnabled?: boolean;
-  created_at: string;
-  updated_at: string;
-}
+/**
+ * Tipos do dashboard.
+ *
+ * Os tipos da API vêm de types.generated.ts, gerado do OpenAPI
+ * (internal/api/openapi.yaml) via `npm run gen:types` — não duplique
+ * shape de API aqui à mão. Neste arquivo ficam só:
+ *  - aliases diretos dos tipos gerados equivalentes;
+ *  - composites do cliente derivados dos gerados (Channel/User/Caption/
+ *    Permission fundem o DTO enxuto do usuário com o DTO completo do
+ *    admin, que é como as telas consomem; o mock também usa esse shape);
+ *  - o que não vem da API (Telegram WebApp, filtros de query).
+ */
+import type {
+  AuditResult as GeneratedAuditResult,
+  Button,
+  ButtonsPermission,
+  CaptionTemplateDetail,
+  ChannelDTO,
+  ChannelEventListResult,
+  CustomCaptionDTO,
+  DefaultCaptionDTO,
+  MessagePermission,
+  PermissionDTO,
+  User as GeneratedUser,
+  UserCaptionTemplate as GeneratedUserCaptionTemplate,
+} from './types.generated';
 
-export interface Permission {
-  messagePermissionId?: string;
-  buttonsPermissionId?: string;
-  linkPreview?: boolean;
-  message: boolean;
-  audio: boolean;
-  video: boolean;
-  photo: boolean;
-  document: boolean;
-  sticker: boolean;
-  gif: boolean;
-  reactions?: boolean;
-  ownerCaptionId: string;
-  created_at: string;
-  updated_at: string;
-}
+export type {
+  AdminOverview,
+  BulkDeleteResult,
+  Button,
+  ButtonDTO,
+  CaptionTemplateDetail,
+  CaptionTemplateListItem,
+  CaptionTemplateSaved,
+  ChannelDTO,
+  ChannelEvent,
+  ChannelEventListResult,
+  ChannelWithOwner,
+  CustomCaptionDTO,
+  DefaultCaptionDTO,
+  EmojiHistory,
+  ErrorResponse,
+  HealthStatus,
+  LayoutTotal,
+  LoginData,
+  LogsDeleted,
+  MediaError,
+  MessageData,
+  PermissionDTO,
+  PingResponse,
+  PostBuilderButton,
+  PostBuilderState,
+  ReadinessStatus,
+  RowsAffected,
+  ScheduledPost,
+  SeparatorInfo,
+  ServerConfig,
+  UserDTO,
+  UserLookupDTO,
+  UserPostTemplate,
+} from './types.generated';
 
-export interface Caption {
-  captionId: string;
-  caption: string;
+/** Permissão como as telas consomem: PermissionDTO + ids do shape completo (mock/admin). */
+export type Permission = PermissionDTO &
+  Partial<MessagePermission> &
+  Partial<ButtonsPermission>;
+
+/** Legenda padrão como as telas consomem: DefaultCaptionDTO + campos do shape completo. */
+export type Caption = Omit<DefaultCaptionDTO, 'messagePermission' | 'buttonsPermission'> & {
   messagePermission: Permission;
   buttonsPermission: Permission;
-  ownerChannelId: number;
-  created_at: string;
-  updated_at: string;
-}
+  entities?: string;
+  useEntities?: boolean;
+  ownerChannelId?: number;
+  updated_at?: string;
+};
 
-export interface Button {
-  buttonId: string;
-  nameButton: string;
-  buttonUrl: string;
-  style?: string;
-  positionX: number;
-  positionY: number;
-  ownerChannelId: number;
-  created_at: string;
-  updated_at: string;
-}
+export type CustomCaption = Omit<CustomCaptionDTO, 'buttons'> & {
+  buttons?: Button[];
+};
 
-export interface Channel {
-  id: number;
-  title: string;
-  newPackCaption: string;
-  newPackMessageButtons: boolean;
-  newPackStickerButtons: boolean;
+/**
+ * Canal como as telas consomem. A API tem dois shapes (ChannelDTO no
+ * fluxo do usuário, Channel completo no admin); este composite derivado
+ * do ChannelDTO é o denominador comum que os componentes esperam.
+ */
+export type Channel = Omit<
+  ChannelDTO,
+  'defaultCaption' | 'buttons' | 'customCaptions' | 'newPackMessagePosition' | 'nativeReactionMode'
+> & {
   newPackMessagePosition: 'above' | 'below';
-  newPackReplyToSticker: boolean;
-  inviteUrl: string;
-  ownerId: number;
-  reactions: string;
-  reactionPosition: number;
-  dynamicLinks: boolean;
-  dlBotButtons: boolean;
-  dlBotCaptions: boolean;
-  dlBotReactions: boolean;
-  nativeReactionsEnabled: boolean;
-  nativeReactions: string;
   nativeReactionMode: 'fixed' | 'random';
   defaultCaption: Caption;
   buttons: Button[];
   customCaptions: CustomCaption[];
-  created_at: string;
-  updated_at: string;
-}
+};
 
-export interface User {
-  id: number;
-  first_name: string;
-  username: string;
-  is_admin: boolean;
-  is_blacklisted: boolean;
-  isContribute: boolean;
+/** Usuário como as telas consomem (channels no shape composite; null no mock). */
+export type User = Omit<GeneratedUser, 'channels' | 'features'> & {
+  features?: string;
   channels: Channel[] | null;
-  created_at: string;
-  updated_at: string;
-}
+};
+
+export type AuditResult = Omit<GeneratedAuditResult, 'channels'> & {
+  channels: Channel[];
+};
+
+/** CaptionTemplate das telas = detalhe gerado (lista tem o mesmo shape). */
+export type CaptionTemplate = CaptionTemplateDetail;
+
+export type UserCaptionTemplate = Omit<GeneratedUserCaptionTemplate, 'buttons'> & {
+  buttons: Button[];
+  reactionPosition?: number;
+};
+
+/** Resposta de GET /api/admin/logs (envelope já desembrulhado no client). */
+export type AdminLogsResponse = ChannelEventListResult;
+
+/* ===== Composites do cliente (não são shape único da API) ===== */
 
 export interface AdminDashboardData {
   success: boolean;
@@ -96,30 +125,12 @@ export interface AdminDashboardData {
   channels: Channel[];
 }
 
-
-export interface ChannelEvent {
-  id: string;
-  channelId: number;
-  channelTitle: string;
-  ownerId: number;
-  actorId: number;
-  source: string;
-  eventType: string;
-  status: string;
-  messageType: string;
-  telegramMessageId: number;
-  sessionId: string;
-  errorMessage: string;
-  metadata: string;
-  created_at: string;
+export interface DashboardData {
+  channel: Channel;
+  user: User;
 }
 
-export interface AdminLogsResponse {
-  events: ChannelEvent[];
-  total: number;
-  limit: number;
-  offset: number;
-}
+/* ===== Filtros de query (não vêm da API) ===== */
 
 export interface AdminLogsFilters {
   channelId?: string;
@@ -134,22 +145,6 @@ export interface AdminLogsFilters {
   dateTo?: string;
   limit?: number;
   offset?: number;
-}
-
-export interface AuditResult {
-  userId: number;
-  firstName: string;
-  channels: Channel[];
-}
-
-export interface DashboardData {
-  channel: Channel;
-  user: User;
-}
-
-export interface ChannelsResponse {
-  channels: Channel[];
-  success: boolean;
 }
 
 /* ===== Telegram WebApp ===== */
@@ -203,66 +198,4 @@ declare global {
       };
     };
   }
-}
-
-export interface CustomCaption {
-  captionId: string;
-  code: string;
-  caption: string;
-  linkPreview: boolean;
-  buttons?: Button[];
-  created_at: string;
-}
-
-export interface CaptionTemplate {
-  id: string;
-  name: string;
-  templateData: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface UserCaptionTemplate {
-  id: string;
-  userId: number;
-  code: string;
-  caption: string;
-	buttons: Button[];
-  reactionPosition?: number;
-  reactions?: string;
-}
-
-export interface UserPostTemplate {
-  id: string;
-  ownerId: number;
-  name: string;
-  templateData: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ScheduledPost {
-  id: string;
-  ownerId: number;
-  channelId: number;
-  channelTitle: string;
-  scheduleType: string;
-  scheduleTime: string;
-  scheduledAt?: string;
-  scheduleDays?: string;
-  nextRunAt: string;
-  repeatUntil?: string;
-  intervalMin?: number;
-  windowStart?: string;
-  windowEnd?: string;
-  queueGroupId?: string;
-  queuePosition: number;
-  loopQueue: boolean;
-  pinMessage: boolean;
-  autoDeleteMin?: number;
-  status: string;
-  sentAt?: string;
-  sentCount: number;
-  lastError?: string;
-  createdAt: string;
 }

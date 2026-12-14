@@ -39,12 +39,15 @@ type ProcessingContextTelego struct {
 	Error        error
 }
 
+// MediaMessageTelego é uma mensagem de álbum acumulada. As tags JSON
+// são do payload da fila durável/media group no Redis (queue.go,
+// media_group_telego.go) — não é contrato de API.
 type MediaMessageTelego struct {
-	MessageID       int
-	FileID          string
-	HasCaption      bool
-	Caption         string
-	CaptionEntities []telego.MessageEntity
+	MessageID       int                    `json:"message_id"`
+	FileID          string                 `json:"file_id"`
+	HasCaption      bool                   `json:"has_caption"`
+	Caption         string                 `json:"caption"`
+	CaptionEntities []telego.MessageEntity `json:"caption_entities,omitempty"`
 }
 
 // StageTelego defines a single step in the processing pipeline using telego.

@@ -1,20 +1,11 @@
 package channelpost
 
-import (
-	"context"
-)
-
-func StageQueueTelego(c Deps, executionPipeline *PipelineTelego) StageTelego {
+// StageQueueTelego enfileira o job de execução na fila durável
+// (queue.go). O job é só dado; canal/permissões são recarregados e o
+// pipeline de execução é remontado na instância que consumir.
+func StageQueueTelego(c Deps) StageTelego {
 	return func(pCtx *ProcessingContextTelego) error {
-		workerCtx := *pCtx
-		// O job roda no worker depois que o handler retorna (e o ctx do
-		// update e cancelado): desacopla do cancelamento; o prazo e
-		// aplicado em PipelineJobTelego.Run.
-		workerCtx.Ctx = context.WithoutCancel(pCtx.Ctx)
-		workerCtx.StopPipeline = false
-
-		messageQueue.AddTelegoToQueue(&workerCtx, executionPipeline)
-
+		messageQueue.AddTelegoToQueue(pCtx)
 		pCtx.StopPipeline = true
 		return nil
 	}

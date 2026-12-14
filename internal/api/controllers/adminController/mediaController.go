@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -34,7 +35,7 @@ func NewMediaController(c Deps) *MediaController {
 func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	fileID := ctx.Param("fileId")
 	if fileID == "" {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "fileId is required"})
+		ctx.JSON(http.StatusBadRequest, dto.MediaErrorDTO{Error: "fileId is required"})
 		return
 	}
 
@@ -82,7 +83,7 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	file, err := bot.GetFile(tgCtx, &telego.GetFileParams{FileID: fileID})
 	if err != nil {
 		logger.Error("API", "Erro ao obter file do Telegram: %v", err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get file info from Telegram"})
+		ctx.JSON(http.StatusInternalServerError, dto.MediaErrorDTO{Error: "Failed to get file info from Telegram"})
 		return
 	}
 
@@ -93,29 +94,29 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	resp, err := client.Get(telegramURL)
 	if err != nil {
 		logger.Error("API", "Erro ao baixar arquivo do Telegram: %v", err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to download file from Telegram"})
+		ctx.JSON(http.StatusInternalServerError, dto.MediaErrorDTO{Error: "Failed to download file from Telegram"})
 		return
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		ctx.JSON(http.StatusBadGateway, gin.H{"error": "Telegram returned non-200 status"})
+		ctx.JSON(http.StatusBadGateway, dto.MediaErrorDTO{Error: "Telegram returned non-200 status"})
 		return
 	}
 
 	const maxMediaPreviewBytes int64 = 20 << 20
 	if resp.ContentLength > maxMediaPreviewBytes {
-		ctx.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Media preview is too large"})
+		ctx.JSON(http.StatusRequestEntityTooLarge, dto.MediaErrorDTO{Error: "Media preview is too large"})
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMediaPreviewBytes+1))
 	if err != nil {
 		logger.Error("API", "Erro ao ler arquivo do Telegram: %v", err)
-		ctx.JSON(http.StatusBadGateway, gin.H{"error": "Failed to read media from Telegram"})
+		ctx.JSON(http.StatusBadGateway, dto.MediaErrorDTO{Error: "Failed to read media from Telegram"})
 		return
 	}
 	if int64(len(data)) > maxMediaPreviewBytes {
-		ctx.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Media preview is too large"})
+		ctx.JSON(http.StatusRequestEntityTooLarge, dto.MediaErrorDTO{Error: "Media preview is too large"})
 		return
 	}
 

@@ -25,14 +25,14 @@ func AuthMiddlewareJWT(v Deps, tokens *TokenService) gin.HandlerFunc {
 			if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
 				tokenStr = strings.TrimPrefix(authHeader, "Bearer ")
 			} else {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Acesso não autorizado"})
+				c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Acesso não autorizado"))
 				return
 			}
 		}
 
 		claims, err := tokens.ValidateToken(tokenStr)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Sessão expirada ou inválida"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Sessão expirada ou inválida"))
 			return
 		}
 
@@ -40,12 +40,12 @@ func AuthMiddlewareJWT(v Deps, tokens *TokenService) gin.HandlerFunc {
 		user, err := v.UserService.GetUserByID(c.Request.Context(), claims.UserID)
 		if err != nil {
 			// Se o usuário não existir no banco, invalidamos o acesso
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Usuário não encontrado ou inativo"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Usuário não encontrado ou inativo"))
 			return
 		}
 
 		if user.IsBlacklisted {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "Você está na blacklist e seu acesso foi bloqueado."})
+			c.AbortWithStatusJSON(http.StatusForbidden, types.NewErrorResponse("Você está na blacklist e seu acesso foi bloqueado."))
 			return
 		}
 
@@ -69,13 +69,13 @@ func RequireRole(roles ...Role) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userRole, exists := c.Get("role")
 		if !exists {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Cargo não identificado"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Cargo não identificado"))
 			return
 		}
 
 		role, ok := userRole.(Role)
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Cargo com formato inválido"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Cargo com formato inválido"))
 			return
 		}
 
@@ -92,7 +92,7 @@ func RequireRole(roles ...Role) gin.HandlerFunc {
 			return
 		}
 
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "Você não tem permissão para esta ação"})
+		c.AbortWithStatusJSON(http.StatusForbidden, types.NewErrorResponse("Você não tem permissão para esta ação"))
 	}
 }
 
@@ -107,21 +107,21 @@ func AuthorizeChannel(v Deps) gin.HandlerFunc {
 
 		channelId, err := strconv.ParseInt(channelIdStr, 10, 64)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"success": false, "message": "ID do canal inválido"})
+			c.AbortWithStatusJSON(http.StatusBadRequest, types.NewErrorResponse("ID do canal inválido"))
 			return
 		}
 
 		ctxUserID, userExists := c.Get("userID")
 		ctxRole, roleExists := c.Get("role")
 		if !userExists || !roleExists {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Usuário não autenticado"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Usuário não autenticado"))
 			return
 		}
 
 		userID, okUser := ctxUserID.(int64)
 		role, okRole := ctxRole.(Role)
 		if !okUser || !okRole {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Dados de autenticação inválidos"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Dados de autenticação inválidos"))
 			return
 		}
 
@@ -136,12 +136,12 @@ func AuthorizeChannel(v Deps) gin.HandlerFunc {
 		// Usuário comum: verificar se ele é o dono no banco
 		channel, err := v.ChannelService.GetChannelByID(c.Request.Context(), channelId)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"success": false, "message": "Canal não encontrado"})
+			c.AbortWithStatusJSON(http.StatusNotFound, types.NewErrorResponse("Canal não encontrado"))
 			return
 		}
 
 		if channel.OwnerID != userID {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "Você não tem permissão para gerenciar este canal"})
+			c.AbortWithStatusJSON(http.StatusForbidden, types.NewErrorResponse("Você não tem permissão para gerenciar este canal"))
 			return
 		}
 

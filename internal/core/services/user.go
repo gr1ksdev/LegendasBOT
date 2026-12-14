@@ -3,6 +3,8 @@ package services
 import (
 	"context"
 
+	"github.com/leirbagxis/FreddyBot/internal/core/types"
+
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
@@ -18,7 +20,12 @@ func NewUserService(userRepo *repositories.UserRepository) *UserService {
 	}
 }
 
-func (s *UserService) UpsertUser(ctx context.Context, user *models.User) error {
+func (s *UserService) UpsertUser(ctx context.Context, input types.UserUpsertInput) error {
+	user := &models.User{
+		UserId:    input.UserID,
+		FirstName: input.FirstName,
+		Username:  input.Username,
+	}
 	if err := s.userRepo.UpsertUser(ctx, user); err != nil {
 		return errors.Internal(err)
 	}

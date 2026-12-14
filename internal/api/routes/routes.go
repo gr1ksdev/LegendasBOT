@@ -7,12 +7,21 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/api/controllers"
 	admincontroller "github.com/leirbagxis/FreddyBot/internal/api/controllers/adminController"
-	"github.com/leirbagxis/FreddyBot/internal/api/handlers"
 	"github.com/leirbagxis/FreddyBot/internal/api/middleware"
+	"github.com/leirbagxis/FreddyBot/internal/api/routedef"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 )
 
+// RegisterRoutes monta os middlewares globais e registra as rotas
+// declaradas pelos pacotes de controllers (internal/api/routedef).
+//
+// A ordem da lista é a ordem histórica de registro e importa: o Gin
+// aplica Use() só às rotas registradas depois dele, então o JWT é
+// aplicado na primeira rota protegida, o AuthorizeChannel na primeira
+// de canal e o RequireRole na primeira admin — reproduzindo os grupos
+// que o registro manual criava. Rota nova não entra aqui: entra no
+// Routes() do pacote do controller, no bloco do escopo dela.
 func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 	r.Use(middleware.RequestID())
 	r.Use(gin.Recovery())
@@ -23,138 +32,40 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 	api.Use(middleware.BodyLimit(middleware.MaxAPIRequestBodyBytes))
 	api.Use(middleware.RateLimit(120, time.Minute))
 
-	// --- Health & Readiness Check Endpoints (Sem Auth) ---
-	healthController := controllers.NewHealthController(controllers.NewDeps(c))
-	r.GET("/healthz", healthController.Healthz)
-	r.GET("/readyz", healthController.Readyz)
-
-	// Controladores
 	tokens := auth.NewTokenService(config.SecretKey, config.JWTIssuer)
-	authController := controllers.NewAuthController(controllers.NewDeps(c), tokens)
-	captionController := controllers.NewCaptionController(controllers.NewDeps(c))
-	ButtonsController := controllers.NewButtonsController(controllers.NewDeps(c))
-	permissionsController := controllers.NewPermissionController(controllers.NewDeps(c))
-	customCaptionController := controllers.NewCustomCaptionController(controllers.NewDeps(c))
-	userController := controllers.NewUserController(controllers.NewDeps(c))
-	channelController := controllers.NewChannelController(controllers.NewDeps(c))
-	getALlUsers := admincontroller.NewUsersAdminController(admincontroller.NewDeps(c))
-	configController := admincontroller.NewConfigController(admincontroller.NewDeps(c))
-	mediaController := admincontroller.NewMediaController(admincontroller.NewDeps(c))
-	auditController := admincontroller.NewAuditController(admincontroller.NewDeps(c))
-	channelEventsController := admincontroller.NewChannelEventsController(admincontroller.NewDeps(c))
-	emojiController := controllers.NewEmojiController(controllers.NewDeps(c))
-	captionTemplateController := controllers.NewCaptionTemplateController(controllers.NewDeps(c))
-	userCaptionTemplateController := controllers.NewUserCaptionTemplateController(controllers.NewDeps(c))
-	schedulerController := controllers.NewSchedulerController(controllers.NewDeps(c))
 
-	// --- Rota de Login Unificada ---
-	api.POST("/login", middleware.RateLimitStrict(15, time.Minute, true), authController.Login)
+	declared := controllers.Routes(c, tokens)
+	declared = append(declared, admincontroller.Routes(c)...)
 
-	// --- Log de erros do frontend (sem auth - captura erros antes do login) ---
-	api.POST("/log/client-error", handlers.ClientErrorHandler())
+	var channelRoutes, adminRoutes *gin.RouterGroup
+	authApplied := false
 
-	// --- Rotas Protegidas ---
-	api.Use(auth.AuthMiddlewareJWT(auth.NewDeps(c), tokens))
-	{
-		api.GET("/ping", handlers.PingHandler())
-		api.GET("/me/channels", userController.GetUserChannelsController)
-		api.GET("/user/info/:userParams", userController.GetUserInfo)
-		api.POST("/channel/transfer", userController.TransferChannelController)
-		api.GET("/emoji/history", emojiController.ListEmojiHistory)
-		api.GET("/emoji/:id", emojiController.ServeEmoji)
-
-		// Rotas de Templates de Legenda (nível de usuário)
-		api.GET("/me/templates", userCaptionTemplateController.List)
-		api.POST("/me/templates", userCaptionTemplateController.Create)
-		api.GET("/me/templates/:id", userCaptionTemplateController.Get)
-		api.PUT("/me/templates/:id", userCaptionTemplateController.Update)
-		api.POST("/me/templates/:id/buttons", userCaptionTemplateController.CreateButton)
-		api.PUT("/me/templates/:id/buttons/:buttonId", userCaptionTemplateController.UpdateButton)
-		api.DELETE("/me/templates/:id/buttons/:buttonId", userCaptionTemplateController.DeleteButton)
-		api.PUT("/me/templates/:id/layout", userCaptionTemplateController.UpdateLayout)
-		api.DELETE("/me/templates/:id", userCaptionTemplateController.Delete)
-
-		// Rotas de Rascunhos do PostBuilder (Post Templates)
-		postTemplateController := controllers.NewPostTemplateController(controllers.NewDeps(c))
-		api.GET("/me/post-templates", postTemplateController.ListTemplates)
-		api.POST("/me/post-templates", postTemplateController.SaveCurrentTemplate)
-		api.DELETE("/me/post-templates/:id", postTemplateController.DeleteTemplate)
-		api.POST("/me/post-templates/:id/load", postTemplateController.LoadTemplate)
-
-		// Rotas de Configuração do Bot
-
-		// Rotas de Agendamento
-		api.GET("/schedule", schedulerController.GetMySchedules)
-		api.POST("/schedule", schedulerController.CreateSchedule)
-		api.GET("/schedule/:id", schedulerController.GetScheduleByID)
-		api.PUT("/schedule/:id/status", schedulerController.UpdateStatus)
-		api.DELETE("/schedule/:id", schedulerController.DeleteSchedule)
-		api.PATCH("/schedule/:id", schedulerController.EditSchedule)
-
-		// Rotas específicas de Canal (Com verificação de autorização)
-		channelRoutes := api.Group("/channel/:channelId")
-		channelRoutes.Use(auth.AuthorizeChannel(auth.NewDeps(c)))
-		{
-			channelRoutes.GET("", channelController.GetChannelByIDController)
-			channelRoutes.GET("/photo", captionController.GetChannelPhotoController)
-			channelRoutes.DELETE("", channelController.DisconectChannel)
-			channelRoutes.PUT("/caption", captionController.UpdateDefaultCaptionController)
-			channelRoutes.PUT("/newpackcaption", captionController.UpdateNewPackCaptionController)
-			channelRoutes.PUT("/reactions", captionController.UpdateReactionsController)
-			channelRoutes.PUT("/reactions/active", permissionsController.UpdateReactionsActiveController)
-			channelRoutes.PUT("/reactions/position", captionController.UpdateReactionPositionController)
-			channelRoutes.PUT("/native-reactions", captionController.UpdateNativeReactionsController)
-			channelRoutes.PUT("/native-reactions/mode", captionController.UpdateNativeReactionModeController)
-			channelRoutes.PUT("/native-reactions/enabled", captionController.UpdateNativeReactionsEnabledController)
-			channelRoutes.PUT("/dynamic-links", permissionsController.UpdateDynamicLinksController)
-			channelRoutes.PUT("/caption/permissions", permissionsController.UpdateMessagePermissionController)
-			channelRoutes.PUT("/buttons/permissions", permissionsController.UpdateButtonsPermissionController)
-
-			channelRoutes.POST("/buttons", ButtonsController.CreateDefaultButtonController)
-			channelRoutes.DELETE("/buttons/:buttonId", ButtonsController.DeleteDefaultButtonController)
-			channelRoutes.PUT("/buttons/:buttonId", ButtonsController.UpdateDefaultButtonController)
-			channelRoutes.PUT("/buttons/layout", ButtonsController.UpdateLayoutDefaultButtons)
-
-			channelRoutes.POST("/custom-captions", customCaptionController.CreateCustomCaptionController)
-			channelRoutes.POST("/custom-captions/:captionId/buttons", customCaptionController.CreateCustomCaptionButtonController)
-			channelRoutes.PUT("/custom-captions/:captionId", customCaptionController.UpdateCustomCaptionController)
-			channelRoutes.PUT("/custom-captions/:captionId/layout", customCaptionController.UpdateCustomCaptionLayoutController)
-			channelRoutes.PUT("/custom-captions/:captionId/buttons/:buttonId", customCaptionController.UpdateCustomCaptionButtonController)
-			channelRoutes.DELETE("/custom-captions/:captionId", customCaptionController.DeleteCustomCaptionController)
-			channelRoutes.DELETE("/custom-captions/:captionId/buttons/:buttonId", customCaptionController.DeleteCustomCaptionButtonController)
-
-			channelRoutes.GET("/caption-templates", captionTemplateController.List)
-			channelRoutes.POST("/caption-templates", captionTemplateController.Save)
-			channelRoutes.GET("/caption-templates/:templateId", captionTemplateController.Get)
-			channelRoutes.POST("/caption-templates/:templateId/apply", captionTemplateController.Apply)
-			channelRoutes.DELETE("/caption-templates/:templateId", captionTemplateController.Delete)
-
-			channelRoutes.GET("/separator/:separatorId", channelController.GetSeparator)
-			channelRoutes.GET("/separator", channelController.GetSeparatorByChannel)
-			channelRoutes.PUT("/separator", channelController.UpdateSeparator)
-			channelRoutes.DELETE("/separator", channelController.DeleteSeparator)
+	for _, route := range declared {
+		switch route.Scope {
+		case routedef.ScopeRoot:
+			r.Handle(route.Method, route.Path, route.Handlers...)
+		case routedef.ScopePublic:
+			api.Handle(route.Method, route.Path, route.Handlers...)
+		case routedef.ScopeProtected:
+			if !authApplied {
+				api.Use(auth.AuthMiddlewareJWT(auth.NewDeps(c), tokens))
+				authApplied = true
+			}
+			api.Handle(route.Method, route.Path, route.Handlers...)
+		case routedef.ScopeChannel:
+			if channelRoutes == nil {
+				channelRoutes = api.Group("/channel/:channelId")
+				channelRoutes.Use(auth.AuthorizeChannel(auth.NewDeps(c)))
+			}
+			channelRoutes.Handle(route.Method, route.Path, route.Handlers...)
+		case routedef.ScopeAdmin:
+			if adminRoutes == nil {
+				adminRoutes = api.Group("/admin")
+				adminRoutes.Use(auth.RequireRole(auth.RoleAdmin, auth.RoleOwner))
+			}
+			adminRoutes.Handle(route.Method, route.Path, route.Handlers...)
+		default:
+			panic("escopo de rota desconhecido")
 		}
-	}
-
-	// --- Rotas Administrativas (Apenas Admin/Owner) ---
-	adminRoute := api.Group("/admin")
-	adminRoute.Use(auth.RequireRole(auth.RoleAdmin, auth.RoleOwner))
-	{
-		adminRoute.GET("/overview", getALlUsers.GetAdminOverview)
-		adminRoute.GET("/users", getALlUsers.GetAllUsersAdminController)
-		adminRoute.GET("/channels", channelController.GetAllChannelsController)
-		adminRoute.POST("/notice", getALlUsers.SendNoticeAdminController)
-
-		adminRoute.GET("/config", configController.GetConfig)
-		adminRoute.PUT("/config", configController.UpdateConfig)
-
-		adminRoute.GET("/media-proxy/:fileId", mediaController.GetMediaPreview)
-		adminRoute.GET("/audit/checkbot", auditController.GetCheckBotAudit)
-		adminRoute.GET("/logs", channelEventsController.List)
-		adminRoute.DELETE("/logs", channelEventsController.DeleteAll)
-		adminRoute.POST("/audit/bulk-delete", auditController.BulkDeleteUserChannels)
-
-		adminRoute.POST("/users/:userId/admin", getALlUsers.UpdateUserAdminController)
-		adminRoute.POST("/users/:userId/blacklist", getALlUsers.UpdateUserBlacklistController)
 	}
 }

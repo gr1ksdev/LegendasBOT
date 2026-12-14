@@ -67,7 +67,15 @@ func (s *SchedulerService) Wake() {
 }
 
 // RebuildQueue recarrega todos os agendamentos pendentes do PostgreSQL e popula a fila Sorted Set do Redis.
+// Serializado entre instâncias (Frente D3): o Clear+repopulate de duas
+// instâncias ao mesmo tempo poderia deixar a fila vazia.
 func (s *SchedulerService) RebuildQueue(ctx context.Context) error {
+	return withRebuildLock(ctx, "SCHEDULER", schedulerRebuildLockKey, func() error {
+		return s.rebuildQueue(ctx)
+	})
+}
+
+func (s *SchedulerService) rebuildQueue(ctx context.Context) error {
 	// 1. Recuperar claims stale antes de reconstruir
 	if err := s.repo.RecoverStaleClaims(ctx, time.Now().Add(-5*time.Minute)); err != nil {
 		logger.Error("SCHEDULER", "Erro ao recuperar claims stale: %v", err)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	userModes "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/mymmrac/telego"
@@ -19,12 +20,6 @@ func NewAuditController(app Deps) *AuditController {
 	return &AuditController{
 		container: app,
 	}
-}
-
-type AuditResult struct {
-	UserID    int64               `json:"userId"`
-	FirstName string              `json:"firstName"`
-	Channels  []userModes.Channel `json:"channels"`
 }
 
 type BulkDeleteRequest struct {
@@ -96,7 +91,7 @@ func (c *AuditController) GetCheckBotAudit(ctx *gin.Context) {
 	wg.Wait()
 
 	// Agrupar por Usuário
-	userGroups := make(map[int64]*AuditResult)
+	userGroups := make(map[int64]*dto.AuditResultDTO)
 	var userOrder []int64
 
 	for _, ch := range foundChannels {
@@ -106,17 +101,17 @@ func (c *AuditController) GetCheckBotAudit(ctx *gin.Context) {
 			if owner != nil {
 				name = owner.FirstName
 			}
-			userGroups[ch.OwnerID] = &AuditResult{
+			userGroups[ch.OwnerID] = &dto.AuditResultDTO{
 				UserID:    ch.OwnerID,
 				FirstName: name,
-				Channels:  []userModes.Channel{},
+				Channels:  []dto.ChannelFullDTO{},
 			}
 			userOrder = append(userOrder, ch.OwnerID)
 		}
-		userGroups[ch.OwnerID].Channels = append(userGroups[ch.OwnerID].Channels, ch)
+		userGroups[ch.OwnerID].Channels = append(userGroups[ch.OwnerID].Channels, dto.ToChannelFullDTO(&ch))
 	}
 
-	results := make([]*AuditResult, 0, len(userOrder))
+	results := make([]*dto.AuditResultDTO, 0, len(userOrder))
 	for _, id := range userOrder {
 		results = append(results, userGroups[id])
 	}
@@ -149,14 +144,14 @@ func (c *AuditController) BulkDeleteUserChannels(ctx *gin.Context) {
 	}
 
 	if len(failedIDs) > 0 {
-		ctx.JSON(http.StatusMultiStatus, types.NewSuccessResponse(gin.H{
-			"deletedCount": deletedCount,
-			"failedIds":    failedIDs,
+		ctx.JSON(http.StatusMultiStatus, types.NewSuccessResponse(dto.BulkDeleteResultDTO{
+			DeletedCount: deletedCount,
+			FailedIDs:    failedIDs,
 		}, "Alguns canais não puderam ser excluídos"))
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{
-		"deletedCount": deletedCount,
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.BulkDeleteResultDTO{
+		DeletedCount: deletedCount,
 	}, "Todos os canais foram excluídos com sucesso"))
 }

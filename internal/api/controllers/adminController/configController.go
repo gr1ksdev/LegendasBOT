@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
@@ -29,7 +30,7 @@ func (ctrl *ConfigController) GetConfig(ctx *gin.Context) {
 	}
 
 	logger.Bot("Configuração recuperada com sucesso")
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(config))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToServerConfigDTO(config)))
 }
 
 func (ctrl *ConfigController) UpdateConfig(ctx *gin.Context) {
@@ -108,5 +109,5 @@ func (ctrl *ConfigController) UpdateConfig(ctx *gin.Context) {
 		}
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(config, "Configurações atualizadas com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToServerConfigDTO(config), "Configurações atualizadas com sucesso"))
 }

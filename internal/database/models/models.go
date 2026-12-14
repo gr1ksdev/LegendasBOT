@@ -1,194 +1,205 @@
+// Package models contém apenas as entidades GORM (schema do banco).
+//
+// Models NÃO são serializados para a API: sem tags json de propósito
+// (Frente C). Toda resposta HTTP passa por DTOs em internal/api/dto, que
+// reproduzem o JSON legado byte a byte (testes golden). Não adicione
+// tags json aqui nem devolva model cru de controller.
+//
+// Única serialização interna de model: o cache de canal
+// (internal/cache/channel.go) grava models.Channel em JSON no Redis com
+// chave versionada (channel:v3) — o formato é detalhe interno e a
+// versão da chave sobe se ele mudar.
 package models
 
 import "time"
 
 type ServerConfig struct {
-	ID                      uint      `gorm:"primaryKey" json:"id"`
-	Maintence               bool      `gorm:"column:maintence;default:false" json:"maintence"`
-	ForceJoin               bool      `gorm:"default:false" json:"forceJoin"`
-	GlobalDefaultCaption    string    `json:"globalDefaultCaption"`
-	GlobalNewPackCaption    string    `json:"globalNewPackCaption"`
-	FixedPostBuilderEnabled bool      `gorm:"default:true" json:"fixedPostBuilderEnabled"`
-	FixedPostBuilderKey     string    `gorm:"default:legendasbot" json:"fixedPostBuilderKey"`
-	FixedPostBuilderPayload string    `gorm:"type:text" json:"fixedPostBuilderPayload"`
-	LogRetentionDays        int       `gorm:"default:30" json:"logRetentionDays"`
-	LogsEnabled             bool      `gorm:"default:true" json:"logsEnabled"`
-	CreatedAt               time.Time `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt               time.Time `gorm:"autoUpdateTime" json:"updated_at"`
+	ID                      uint `gorm:"primaryKey"`
+	Maintence               bool `gorm:"column:maintence;default:false"`
+	ForceJoin               bool `gorm:"default:false"`
+	GlobalDefaultCaption    string
+	GlobalNewPackCaption    string
+	FixedPostBuilderEnabled bool      `gorm:"default:true"`
+	FixedPostBuilderKey     string    `gorm:"default:legendasbot"`
+	FixedPostBuilderPayload string    `gorm:"type:text"`
+	LogRetentionDays        int       `gorm:"default:30"`
+	LogsEnabled             bool      `gorm:"default:true"`
+	CreatedAt               time.Time `gorm:"autoCreateTime"`
+	UpdatedAt               time.Time `gorm:"autoUpdateTime"`
 }
 
 type User struct {
-	UserId        int64     `gorm:"primaryKey" json:"id"` // ID do Telegram
-	FirstName     string    `json:"first_name"`
-	Username      string    `gorm:"index" json:"username"`
-	IsAdmin       bool      `gorm:"default:false" json:"is_admin"`
-	IsBlacklisted bool      `gorm:"default:false" json:"is_blacklisted"`
-	IsContribute  bool      `gorm:"default:false" json:"isContribute"`
-	Features      string    `gorm:"type:text;default:'{}'" json:"features"` // legado (assinaturas removidas)
-	Channels      []Channel `gorm:"foreignKey:OwnerID" json:"channels"`
-	CreatedAt     time.Time `gorm:"autoCreateTime;index" json:"created_at"`
-	UpdatedAt     time.Time `gorm:"autoUpdateTime" json:"updated_at"`
+	UserId        int64 `gorm:"primaryKey"` // ID do Telegram
+	FirstName     string
+	Username      string    `gorm:"index"`
+	IsAdmin       bool      `gorm:"default:false"`
+	IsBlacklisted bool      `gorm:"default:false"`
+	IsContribute  bool      `gorm:"default:false"`
+	Features      string    `gorm:"type:text;default:'{}'"` // legado (assinaturas removidas)
+	Channels      []Channel `gorm:"foreignKey:OwnerID"`
+	CreatedAt     time.Time `gorm:"autoCreateTime;index"`
+	UpdatedAt     time.Time `gorm:"autoUpdateTime"`
 }
 
 type Channel struct {
-	ID                     int64           `gorm:"primaryKey" json:"id"` // ID do Telegram
-	Title                  string          `json:"title"`
-	NewPackCaption         string          `json:"newPackCaption"`
-	NewPackMessageButtons  *bool           `gorm:"default:true" json:"newPackMessageButtons"`
-	NewPackStickerButtons  *bool           `gorm:"default:true" json:"newPackStickerButtons"`
-	NewPackMessagePosition *string         `gorm:"default:above" json:"newPackMessagePosition"`
-	NewPackReplyToSticker  *bool           `gorm:"default:false" json:"newPackReplyToSticker"`
-	InviteURL              string          `json:"inviteUrl"`
-	OwnerID                int64           `gorm:"index" json:"ownerId"`
-	Owner                  *User           `gorm:"foreignKey:OwnerID" json:"owner,omitempty"`
-	DefaultCaption         *DefaultCaption `gorm:"foreignKey:OwnerChannelID;constraint:OnDelete:CASCADE;" json:"defaultCaption,omitempty"`
-	Buttons                []Button        `gorm:"foreignKey:OwnerChannelID;constraint:OnDelete:CASCADE;" json:"buttons"`
-	Separator              *Separator      `gorm:"foreignKey:OwnerChannelID;constraint:OnDelete:CASCADE;" json:"separator,omitempty"`
-	CustomCaptions         []CustomCaption `gorm:"foreignKey:OwnerChannelID;constraint:OnDelete:CASCADE;" json:"customCaptions"`
+	ID                     int64 `gorm:"primaryKey"` // ID do Telegram
+	Title                  string
+	NewPackCaption         string
+	NewPackMessageButtons  *bool   `gorm:"default:true"`
+	NewPackStickerButtons  *bool   `gorm:"default:true"`
+	NewPackMessagePosition *string `gorm:"default:above"`
+	NewPackReplyToSticker  *bool   `gorm:"default:false"`
+	InviteURL              string
+	OwnerID                int64           `gorm:"index"`
+	Owner                  *User           `gorm:"foreignKey:OwnerID"`
+	DefaultCaption         *DefaultCaption `gorm:"foreignKey:OwnerChannelID;constraint:OnDelete:CASCADE;"`
+	Buttons                []Button        `gorm:"foreignKey:OwnerChannelID;constraint:OnDelete:CASCADE;"`
+	Separator              *Separator      `gorm:"foreignKey:OwnerChannelID;constraint:OnDelete:CASCADE;"`
+	CustomCaptions         []CustomCaption `gorm:"foreignKey:OwnerChannelID;constraint:OnDelete:CASCADE;"`
 	TokenVersion           int64           `gorm:"not null;default:1"`
-	Reactions              string          `json:"reactions"`
-	ReactionPosition       int             `gorm:"default:0" json:"reactionPosition"`
-	DynamicLinks           bool            `gorm:"default:false" json:"dynamicLinks"`
-	DLBotButtons           bool            `gorm:"default:true" json:"dlBotButtons"`
-	DLBotCaptions          bool            `gorm:"default:true" json:"dlBotCaptions"`
-	DLBotReactions         bool            `gorm:"default:true" json:"dlBotReactions"`
-	NativeReactionsEnabled bool            `gorm:"default:false" json:"nativeReactionsEnabled"`
-	NativeReactions        string          `json:"nativeReactions"`
-	NativeReactionMode     string          `gorm:"default:random" json:"nativeReactionMode"`
-	CreatedAt              time.Time       `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt              time.Time       `gorm:"autoUpdateTime;index" json:"updated_at"`
+	Reactions              string
+	ReactionPosition       int  `gorm:"default:0"`
+	DynamicLinks           bool `gorm:"default:false"`
+	DLBotButtons           bool `gorm:"default:true"`
+	DLBotCaptions          bool `gorm:"default:true"`
+	DLBotReactions         bool `gorm:"default:true"`
+	NativeReactionsEnabled bool `gorm:"default:false"`
+	NativeReactions        string
+	NativeReactionMode     string    `gorm:"default:random"`
+	CreatedAt              time.Time `gorm:"autoCreateTime"`
+	UpdatedAt              time.Time `gorm:"autoUpdateTime;index"`
 }
 
 type ChannelEvent struct {
-	ID                string    `gorm:"type:text;primaryKey" json:"id"`
-	ChannelID         int64     `gorm:"index;index:idx_channel_event_channel_created" json:"channelId"`
-	ChannelTitle      string    `gorm:"index" json:"channelTitle"`
-	OwnerID           int64     `gorm:"index;index:idx_channel_event_owner_created" json:"ownerId"`
-	ActorID           int64     `gorm:"index" json:"actorId"`
-	Source            string    `gorm:"index" json:"source"`
-	EventType         string    `gorm:"index" json:"eventType"`
-	Status            string    `gorm:"index" json:"status"`
-	MessageType       string    `json:"messageType"`
-	TelegramMessageID int       `json:"telegramMessageId"`
-	SessionID         string    `gorm:"index" json:"sessionId"`
-	ErrorMessage      string    `gorm:"type:text" json:"errorMessage"`
-	Metadata          string    `gorm:"type:text" json:"metadata"`
-	CreatedAt         time.Time `gorm:"autoCreateTime;index;index:idx_channel_event_channel_created,sort:desc;index:idx_channel_event_owner_created,sort:desc" json:"created_at"`
+	ID                string `gorm:"type:text;primaryKey"`
+	ChannelID         int64  `gorm:"index;index:idx_channel_event_channel_created"`
+	ChannelTitle      string `gorm:"index"`
+	OwnerID           int64  `gorm:"index;index:idx_channel_event_owner_created"`
+	ActorID           int64  `gorm:"index"`
+	Source            string `gorm:"index"`
+	EventType         string `gorm:"index"`
+	Status            string `gorm:"index"`
+	MessageType       string
+	TelegramMessageID int
+	SessionID         string    `gorm:"index"`
+	ErrorMessage      string    `gorm:"type:text"`
+	Metadata          string    `gorm:"type:text"`
+	CreatedAt         time.Time `gorm:"autoCreateTime;index;index:idx_channel_event_channel_created,sort:desc;index:idx_channel_event_owner_created,sort:desc"`
 }
 
 type DefaultCaption struct {
-	CaptionID         string             `gorm:"type:text;primaryKey" json:"captionId"`
-	Caption           string             `json:"caption"`
-	Entities          string             `gorm:"type:text" json:"entities"`        // JSON das MessageEntities (legado, nao utilizado na edicao)
-	UseEntities       bool               `gorm:"default:false" json:"useEntities"` // Usar entities ao invés de DetectParseMode
-	MessagePermission *MessagePermission `gorm:"foreignKey:OwnerCaptionID;constraint:OnDelete:CASCADE;" json:"messagePermission,omitempty"`
-	ButtonsPermission *ButtonsPermission `gorm:"foreignKey:OwnerCaptionID;constraint:OnDelete:CASCADE;" json:"buttonsPermission,omitempty"`
-	OwnerChannelID    int64              `gorm:"unique;index" json:"ownerChannelId"`
-	CreatedAt         time.Time          `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt         time.Time          `gorm:"autoUpdateTime" json:"updated_at"`
+	CaptionID         string `gorm:"type:text;primaryKey"`
+	Caption           string
+	Entities          string             `gorm:"type:text"`     // JSON das MessageEntities (legado, nao utilizado na edicao)
+	UseEntities       bool               `gorm:"default:false"` // Usar entities ao invés de DetectParseMode
+	MessagePermission *MessagePermission `gorm:"foreignKey:OwnerCaptionID;constraint:OnDelete:CASCADE;"`
+	ButtonsPermission *ButtonsPermission `gorm:"foreignKey:OwnerCaptionID;constraint:OnDelete:CASCADE;"`
+	OwnerChannelID    int64              `gorm:"unique;index"`
+	CreatedAt         time.Time          `gorm:"autoCreateTime"`
+	UpdatedAt         time.Time          `gorm:"autoUpdateTime"`
 }
 
 type MessagePermission struct {
-	MessagePermissionID string    `gorm:"type:text;primaryKey" json:"messagePermissionId"`
-	LinkPreview         bool      `gorm:"default:true" json:"linkPreview"`
-	Message             bool      `gorm:"default:true" json:"message"`
-	Audio               bool      `gorm:"default:true" json:"audio"`
-	Video               bool      `gorm:"default:true" json:"video"`
-	Photo               bool      `gorm:"default:true" json:"photo"`
-	Document            bool      `gorm:"default:true" json:"document"`
-	Sticker             bool      `gorm:"default:true" json:"sticker"`
-	GIF                 bool      `gorm:"default:true" json:"gif"`
-	Reactions           bool      `gorm:"default:true" json:"reactions"`
-	OwnerCaptionID      string    `gorm:"unique;index" json:"ownerCaptionId"`
-	CreatedAt           time.Time `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt           time.Time `gorm:"autoUpdateTime" json:"updated_at"`
+	MessagePermissionID string    `gorm:"type:text;primaryKey"`
+	LinkPreview         bool      `gorm:"default:true"`
+	Message             bool      `gorm:"default:true"`
+	Audio               bool      `gorm:"default:true"`
+	Video               bool      `gorm:"default:true"`
+	Photo               bool      `gorm:"default:true"`
+	Document            bool      `gorm:"default:true"`
+	Sticker             bool      `gorm:"default:true"`
+	GIF                 bool      `gorm:"default:true"`
+	Reactions           bool      `gorm:"default:true"`
+	OwnerCaptionID      string    `gorm:"unique;index"`
+	CreatedAt           time.Time `gorm:"autoCreateTime"`
+	UpdatedAt           time.Time `gorm:"autoUpdateTime"`
 }
 
 type ButtonsPermission struct {
-	ButtonsPermissionID string    `gorm:"type:text;primaryKey" json:"buttonsPermissionId"`
-	Message             bool      `gorm:"default:true" json:"message"`
-	Audio               bool      `gorm:"default:true" json:"audio"`
-	Video               bool      `gorm:"default:true" json:"video"`
-	Photo               bool      `gorm:"default:true" json:"photo"`
-	Document            bool      `gorm:"default:true" json:"document"`
-	Sticker             bool      `gorm:"default:true" json:"sticker"`
-	GIF                 bool      `gorm:"default:true" json:"gif"`
-	OwnerCaptionID      string    `gorm:"unique;index" json:"ownerCaptionId"`
-	CreatedAt           time.Time `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt           time.Time `gorm:"autoUpdateTime" json:"updated_at"`
+	ButtonsPermissionID string    `gorm:"type:text;primaryKey"`
+	Message             bool      `gorm:"default:true"`
+	Audio               bool      `gorm:"default:true"`
+	Video               bool      `gorm:"default:true"`
+	Photo               bool      `gorm:"default:true"`
+	Document            bool      `gorm:"default:true"`
+	Sticker             bool      `gorm:"default:true"`
+	GIF                 bool      `gorm:"default:true"`
+	OwnerCaptionID      string    `gorm:"unique;index"`
+	CreatedAt           time.Time `gorm:"autoCreateTime"`
+	UpdatedAt           time.Time `gorm:"autoUpdateTime"`
 }
 
 type Button struct {
-	ButtonID       string    `gorm:"type:text;primaryKey" json:"buttonId"`
-	NameButton     string    `json:"nameButton"`
-	ButtonURL      string    `json:"buttonUrl"`
-	Style          string    `gorm:"type:text" json:"style,omitempty"`
-	PositionX      int       `gorm:"default:0;index:idx_button_pos" json:"positionX"`
-	PositionY      int       `gorm:"default:0;index:idx_button_pos" json:"positionY"`
-	OwnerChannelID int64     `gorm:"index" json:"ownerChannelId"`
-	CreatedAt      time.Time `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt      time.Time `gorm:"autoUpdateTime" json:"updated_at"`
+	ButtonID       string `gorm:"type:text;primaryKey"`
+	NameButton     string
+	ButtonURL      string
+	Style          string    `gorm:"type:text"`
+	PositionX      int       `gorm:"default:0;index:idx_button_pos"`
+	PositionY      int       `gorm:"default:0;index:idx_button_pos"`
+	OwnerChannelID int64     `gorm:"index"`
+	CreatedAt      time.Time `gorm:"autoCreateTime"`
+	UpdatedAt      time.Time `gorm:"autoUpdateTime"`
 }
 
 type Separator struct {
-	ID                string    `gorm:"type:text;primaryKey" json:"id"`
-	Type              string    `gorm:"type:text;default:sticker" json:"type"` // "sticker" ou "custom_emoji"
-	SeparatorID       string    `json:"separatorId"`                           // FileID do sticker (tipo "sticker")
-	SeparatorURL      string    `json:"separatorUrl"`                          // URL do sticker (tipo "sticker")
-	EmojiText         string    `json:"emojiText"`                             // caractere do emoji (tipo "custom_emoji")
-	EmojiID           string    `json:"emojiId"`                               // ID do primeiro emoji customizado (tipo "custom_emoji")
-	EmojiEntitiesJSON string    `json:"emojiEntitiesJson"`                     // JSON completo das entities custom_emoji (para multiplos emojis diferentes)
-	OwnerChannelID    int64     `gorm:"unique;index" json:"ownerChannelId"`
-	CreatedAt         time.Time `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt         time.Time `gorm:"autoUpdateTime" json:"updated_at"`
+	ID                string    `gorm:"type:text;primaryKey"`
+	Type              string    `gorm:"type:text;default:sticker"` // "sticker" ou "custom_emoji"
+	SeparatorID       string    // FileID do sticker (tipo "sticker")
+	SeparatorURL      string    // URL do sticker (tipo "sticker")
+	EmojiText         string    // caractere do emoji (tipo "custom_emoji")
+	EmojiID           string    // ID do primeiro emoji customizado (tipo "custom_emoji")
+	EmojiEntitiesJSON string    // JSON completo das entities custom_emoji (para multiplos emojis diferentes)
+	OwnerChannelID    int64     `gorm:"unique;index"`
+	CreatedAt         time.Time `gorm:"autoCreateTime"`
+	UpdatedAt         time.Time `gorm:"autoUpdateTime"`
 }
 
 type CustomCaption struct {
-	CaptionID      string                `gorm:"type:text;primaryKey" json:"captionId"`
-	Code           string                `gorm:"index:idx_hashtag_lookup" json:"code"`
-	Caption        string                `json:"caption"`
-	LinkPreview    bool                  `json:"linkPreview"`
-	Buttons        []CustomCaptionButton `gorm:"foreignKey:OwnerCaptionID;constraint:OnDelete:CASCADE;" json:"buttons"`
-	OwnerChannelID int64                 `gorm:"index;index:idx_hashtag_lookup" json:"ownerChannelId"`
-	CreatedAt      time.Time             `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt      time.Time             `gorm:"autoUpdateTime" json:"updated_at"`
+	CaptionID      string `gorm:"type:text;primaryKey"`
+	Code           string `gorm:"index:idx_hashtag_lookup"`
+	Caption        string
+	LinkPreview    bool
+	Buttons        []CustomCaptionButton `gorm:"foreignKey:OwnerCaptionID;constraint:OnDelete:CASCADE;"`
+	OwnerChannelID int64                 `gorm:"index;index:idx_hashtag_lookup"`
+	CreatedAt      time.Time             `gorm:"autoCreateTime"`
+	UpdatedAt      time.Time             `gorm:"autoUpdateTime"`
 }
 
 type CustomCaptionButton struct {
-	ButtonID       string    `gorm:"type:text;primaryKey" json:"buttonId"`
-	NameButton     string    `json:"nameButton"`
-	ButtonURL      string    `json:"buttonUrl"`
-	Style          string    `gorm:"type:text" json:"style,omitempty"`
-	PositionX      int       `gorm:"default:0" json:"positionX"`
-	PositionY      int       `gorm:"default:0" json:"positionY"`
-	OwnerCaptionID string    `gorm:"index" json:"ownerCaptionId"`
-	CreatedAt      time.Time `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt      time.Time `gorm:"autoUpdateTime" json:"updated_at"`
+	ButtonID       string `gorm:"type:text;primaryKey"`
+	NameButton     string
+	ButtonURL      string
+	Style          string    `gorm:"type:text"`
+	PositionX      int       `gorm:"default:0"`
+	PositionY      int       `gorm:"default:0"`
+	OwnerCaptionID string    `gorm:"index"`
+	CreatedAt      time.Time `gorm:"autoCreateTime"`
+	UpdatedAt      time.Time `gorm:"autoUpdateTime"`
 }
 
 // ── Custom Emoji (cache global do arquivo) ──
 type CustomEmoji struct {
-	EmojiID   string    `gorm:"primaryKey;type:text" json:"emojiId"`
-	FileData  []byte    `gorm:"type:bytea" json:"-"`                     // BLOB do arquivo (bytea no PostgreSQL)
-	FileType  string    `gorm:"type:text;default:.webp" json:"fileType"` // ".webp", ".webm" ou ".tgs"
-	CreatedAt time.Time `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt time.Time `gorm:"autoUpdateTime" json:"updated_at"`
+	EmojiID   string    `gorm:"primaryKey;type:text"`
+	FileData  []byte    `gorm:"type:bytea"`              // BLOB do arquivo (bytea no PostgreSQL)
+	FileType  string    `gorm:"type:text;default:.webp"` // ".webp", ".webm" ou ".tgs"
+	CreatedAt time.Time `gorm:"autoCreateTime"`
+	UpdatedAt time.Time `gorm:"autoUpdateTime"`
 }
 
 // ── User → Emoji Access (controle de quem pode visualizar) ──
 type UserEmojiAccess struct {
-	ID        uint      `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID    int64     `gorm:"index:idx_user_emoji,unique" json:"userId"`
-	EmojiID   string    `gorm:"index:idx_user_emoji,unique;type:text" json:"emojiId"`
-	CreatedAt time.Time `gorm:"autoCreateTime" json:"created_at"`
+	ID        uint      `gorm:"primaryKey;autoIncrement"`
+	UserID    int64     `gorm:"index:idx_user_emoji,unique"`
+	EmojiID   string    `gorm:"index:idx_user_emoji,unique;type:text"`
+	CreatedAt time.Time `gorm:"autoCreateTime"`
 }
 
 type Vote struct {
-	ID              uint   `gorm:"primaryKey" json:"id"`
-	ChatID          int64  `gorm:"index:idx_vote_user,unique;index:idx_vote_count" json:"chat_id"`
-	MessageID       int    `gorm:"index:idx_vote_user,unique;index:idx_vote_count" json:"message_id"`
-	InlineMessageID string `gorm:"index:idx_vote_user,unique;index:idx_vote_count" json:"inline_message_id"`
-	UserID          int64  `gorm:"index:idx_vote_user,unique" json:"user_id"`
-	Emoji           string `gorm:"index:idx_vote_count" json:"emoji"`
+	ID              uint   `gorm:"primaryKey"`
+	ChatID          int64  `gorm:"index:idx_vote_user,unique;index:idx_vote_count"`
+	MessageID       int    `gorm:"index:idx_vote_user,unique;index:idx_vote_count"`
+	InlineMessageID string `gorm:"index:idx_vote_user,unique;index:idx_vote_count"`
+	UserID          int64  `gorm:"index:idx_vote_user,unique"`
+	Emoji           string `gorm:"index:idx_vote_count"`
 	CreatedAt       time.Time
 }

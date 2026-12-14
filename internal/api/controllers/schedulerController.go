@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
@@ -32,7 +33,7 @@ func (ctrl *SchedulerController) GetMySchedules(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(schedules))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToScheduledPostDTOs(schedules)))
 }
 
 func (ctrl *SchedulerController) GetScheduleByID(ctx *gin.Context) {
@@ -50,7 +51,7 @@ func (ctrl *SchedulerController) GetScheduleByID(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(schedule))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToScheduledPostDTO(schedule)))
 }
 
 func (ctrl *SchedulerController) UpdateStatus(ctx *gin.Context) {
@@ -225,5 +226,5 @@ func (ctrl *SchedulerController) CreateSchedule(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(schedule, "Agendamento criado com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToScheduledPostDTO(schedule), "Agendamento criado com sucesso"))
 }

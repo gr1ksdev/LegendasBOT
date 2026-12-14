@@ -13,7 +13,15 @@ import (
 var (
 	redisClient *redis.Client
 	redisMu     sync.Mutex
+	// redisLastFailure é o cache negativo da conexão: com o Redis fora,
+	// cada GetRedisClient tentava conectar de novo (ping de até 5s sob o
+	// mutex), travando quem chama em loop (workers de fila, locks). Com
+	// o cache, a tentativa se repete no máximo a cada redisRetryInterval
+	// e os chamadores degradam (fallback/fail-open) sem esperar.
+	redisLastFailure time.Time
 )
+
+const redisRetryInterval = 2 * time.Second
 
 func GetRedisClient() *redis.Client {
 	redisMu.Lock()
@@ -22,10 +30,14 @@ func GetRedisClient() *redis.Client {
 	if redisClient != nil {
 		return redisClient
 	}
+	if !redisLastFailure.IsZero() && time.Since(redisLastFailure) < redisRetryInterval {
+		return nil
+	}
 
 	opt, err := redis.ParseURL(config.RedisAddr)
 	if err != nil {
 		logger.Error("REDIS", "URL do Redis inválida (%s): %v", config.RedisAddr, err)
+		redisLastFailure = time.Now()
 		return nil
 	}
 	opt.PoolSize = 10
@@ -43,10 +55,12 @@ func GetRedisClient() *redis.Client {
 	if err := client.Ping(ctx).Err(); err != nil {
 		logger.Error("REDIS", "Falha ao conectar no Redis (%s): %v", config.RedisAddr, err)
 		_ = client.Close()
+		redisLastFailure = time.Now()
 		return nil
 	}
 
 	redisClient = client
+	redisLastFailure = time.Time{}
 	logger.Bot("✅ Redis conectado com sucesso")
 	return redisClient
 }
@@ -55,6 +69,7 @@ func CloseRedis() error {
 	redisMu.Lock()
 	defer redisMu.Unlock()
 
+	redisLastFailure = time.Time{}
 	if redisClient != nil {
 		err := redisClient.Close()
 		redisClient = nil

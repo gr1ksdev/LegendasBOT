@@ -31,6 +31,9 @@ type BroadcastJob struct {
 	Buttons   []BroadcastButton `json:"buttons,omitempty"`
 	// Attempts conta as tentativas de envio já feitas (retry da fila durável).
 	Attempts int `json:"attempts,omitempty"`
+	// RateLimitWaits conta esperas por flood control (429) já feitas.
+	// Não queima Attempts; só existe como trava contra loop infinito.
+	RateLimitWaits int `json:"rate_limit_waits,omitempty"`
 }
 
 type AppContainer struct {

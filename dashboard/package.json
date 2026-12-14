@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "gen:types": "go run ../tools/gen-dashboard-types -spec ../internal/api/openapi.yaml -out src/types.generated.ts",
+    "check:types": "go run ../tools/gen-dashboard-types -spec ../internal/api/openapi.yaml -out src/types.generated.ts -check",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",

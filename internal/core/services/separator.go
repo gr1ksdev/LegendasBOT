@@ -2,6 +2,9 @@ package services
 
 import (
 	"context"
+	"time"
+
+	"github.com/leirbagxis/FreddyBot/internal/core/types"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
@@ -24,7 +27,20 @@ func (s *SeparatorService) GetSeparatorByTwoID(ctx context.Context, channelId in
 	return sep, nil
 }
 
-func (s *SeparatorService) SaveSeparator(ctx context.Context, separator *models.Separator) error {
+func (s *SeparatorService) SaveSeparator(ctx context.Context, input types.SeparatorInput) error {
+	now := time.Now()
+	separator := &models.Separator{
+		ID:                input.ID,
+		Type:              input.Type,
+		SeparatorID:       input.SeparatorID,
+		SeparatorURL:      input.SeparatorURL,
+		EmojiText:         input.EmojiText,
+		EmojiID:           input.EmojiID,
+		EmojiEntitiesJSON: input.EmojiEntitiesJSON,
+		OwnerChannelID:    input.OwnerChannelID,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+	}
 	if err := s.separatorRepo.SaveSeparator(ctx, separator); err != nil {
 		return errors.Internal(err)
 	}

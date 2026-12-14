@@ -12,11 +12,28 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-type Service struct{}
+type Service struct {
+	// clientFn permite injetar o cliente Redis (testes com miniredis);
+	// nil usa o singleton de GetRedisClient.
+	clientFn func() *redis.Client
+}
 
 func NewService() *Service {
 	GetRedisClient()
 	return &Service{}
+}
+
+// NewServiceWithClient cria o Service com um cliente Redis fixo
+// (útil para testes com miniredis; nil = sem Redis, só L1).
+func NewServiceWithClient(client *redis.Client) *Service {
+	return &Service{clientFn: func() *redis.Client { return client }}
+}
+
+func (s *Service) client() *redis.Client {
+	if s != nil && s.clientFn != nil {
+		return s.clientFn()
+	}
+	return GetRedisClient()
 }
 
 func (s *Service) CreateSession(ctx context.Context, payload ChannelPayload) (*Session, error) {

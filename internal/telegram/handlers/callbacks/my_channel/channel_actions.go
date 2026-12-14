@@ -3,10 +3,9 @@ package mychannel
 import (
 	"fmt"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
-	separatorModels "github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
@@ -145,11 +144,9 @@ func SetSeparatorHandlerTelego(c Deps) telegohandler.Handler {
 			return nil
 		}
 
-		separator := &separatorModels.Separator{
+		separator := types.SeparatorInput{
 			ID:             uuid.NewString(),
 			OwnerChannelID: channelId,
-			CreatedAt:      time.Now(),
-			UpdatedAt:      time.Now(),
 		}
 
 		// ── Caso 1: Sticker ──

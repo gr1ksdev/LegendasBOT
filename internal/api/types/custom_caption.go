@@ -6,9 +6,3 @@ import coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
 type CreateCustomCaptionRequest = coretypes.CreateCustomCaptionRequest
 type CustomCaptionLayoutItem = coretypes.CustomCaptionLayoutItem
 type UpdateCustomCaptionLayoutRequest = coretypes.UpdateCustomCaptionLayoutRequest
-
-type CreateCustomCaptionResponse struct {
-	Success bool                   `json:"success"`
-	Message string                 `json:"message"`
-	Data    map[string]interface{} `json:"data"`
-}

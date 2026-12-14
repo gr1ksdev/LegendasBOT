@@ -35,6 +35,8 @@ const (
 	defaultRedisAddr    = "redis://localhost:6379"
 	defaultSQLiteFile   = "database.db"
 	defaultWebhookBytes = 32
+	defaultDBMaxOpen    = 10
+	defaultDBMaxIdle    = 3
 )
 
 var (
@@ -54,6 +56,8 @@ var (
 	AppEnv               string
 	JWTIssuer            string
 	CORSAllowOrigins     []string
+	DBMaxOpenConns       int // pool do banco (DB_MAX_OPEN_CONNS, default 10)
+	DBMaxIdleConns       int // pool do banco (DB_MAX_IDLE_CONNS, default 3)
 
 	// Cloudflare R2 & Backup PostgreSQL
 	DatabaseURL         string
@@ -156,6 +160,14 @@ func Load() {
 	JWTIssuer = defaultJWTIssuer
 	CORSAllowOrigins = parseOrigins(os.Getenv("CORS_ALLOW_ORIGINS"), AppURL)
 
+	DBMaxOpenConns = parsePositiveIntEnv("DB_MAX_OPEN_CONNS", defaultDBMaxOpen)
+	DBMaxIdleConns = parsePositiveIntEnv("DB_MAX_IDLE_CONNS", defaultDBMaxIdle)
+	if DBMaxIdleConns > DBMaxOpenConns {
+		// database/sql limitaria o idle ao open de qualquer forma;
+		// normaliza aqui para o log do pool refletir o valor real.
+		DBMaxIdleConns = DBMaxOpenConns
+	}
+
 	DatabaseURL = os.Getenv("DATABASE_URL")
 	if DatabaseURL == "" {
 		DatabaseURL = DatabaseFile // alias legado (DSN em DATABASE_FILE)
@@ -167,6 +179,21 @@ func Load() {
 	R2BackupPrefix = getEnvDefault("R2_BACKUP_PREFIX", "postgres/backups")
 	BackupURLExpiration = getEnvDefault("BACKUP_URL_EXPIRATION", "15m")
 	BackupTimeout = getEnvDefault("BACKUP_TIMEOUT", "5m")
+}
+
+// parsePositiveIntEnv lê um inteiro positivo da env; vazio, inválido ou
+// não-positivo cai no default (com aviso) em vez de quebrar o boot.
+func parsePositiveIntEnv(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		logger.Warn("CONFIG", "⚠️ %s=%q inválido (esperado inteiro positivo) — usando default %d", key, raw, fallback)
+		return fallback
+	}
+	return n
 }
 
 func getEnvDefault(key, fallback string) string {

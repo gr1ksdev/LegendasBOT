@@ -7,7 +7,7 @@ import (
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
-	"github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/internal/core/types"
 	channelpost "github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/mymmrac/telego"
@@ -152,7 +152,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c D
 			return nil
 		}
 		for i, btn := range state.Buttons {
-			err = c.UserCaptionTemplateService.CreateButton(ctx, &models.UserCaptionTemplateButton{
+			_, err = c.UserCaptionTemplateService.CreateButton(ctx, types.UserCaptionTemplateButtonInput{
 				ButtonID:        fmt.Sprintf("btn_%d_%d", time.Now().UnixNano(), i),
 				NameButton:      btn.Text,
 				ButtonURL:       btn.URL,

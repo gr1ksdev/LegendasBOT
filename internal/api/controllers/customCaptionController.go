@@ -86,7 +86,7 @@ func (ctrl *CustomCaptionController) UpdateCustomCaptionController(ctx *gin.Cont
 		}(uid, body.Caption)
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"rows_affected": rowsAffected}, "Custom caption atualizada com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.RowsAffectedDTO{RowsAffected: rowsAffected}, "Custom caption atualizada com sucesso"))
 }
 
 func (ctrl *CustomCaptionController) DeleteCustomCaptionController(ctx *gin.Context) {
@@ -155,7 +155,7 @@ func (ctrl *CustomCaptionController) UpdateCustomCaptionButtonController(ctx *gi
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"rows_affected": rowsAffected}, "Botão customizado atualizado com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.RowsAffectedDTO{RowsAffected: rowsAffected}, "Botão customizado atualizado com sucesso"))
 }
 
 func (ctrl *CustomCaptionController) UpdateCustomCaptionLayoutController(ctx *gin.Context) {
@@ -179,7 +179,7 @@ func (ctrl *CustomCaptionController) UpdateCustomCaptionLayoutController(ctx *gi
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"total": total}, "Layout dos botões da custom caption atualizado com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.LayoutTotalDTO{Total: total}, "Layout dos botões da custom caption atualizado com sucesso"))
 }
 
 func (ctrl *CustomCaptionController) DeleteCustomCaptionButtonController(ctx *gin.Context) {

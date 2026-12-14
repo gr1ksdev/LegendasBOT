@@ -10,9 +10,3 @@ type ReactionPositionUpdateRequest = coretypes.ReactionPositionUpdateRequest
 type NativeReactionsUpdateRequest = coretypes.NativeReactionsUpdateRequest
 type NativeReactionModeRequest = coretypes.NativeReactionModeRequest
 type NativeReactionsEnabledRequest = coretypes.NativeReactionsEnabledRequest
-
-type CaptionUpdateResponse struct {
-	Success bool                   `json:"success"`
-	Message string                 `json:"message"`
-	Data    map[string]interface{} `json:"data,omitempty"`
-}

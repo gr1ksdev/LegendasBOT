@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
 
@@ -82,14 +83,14 @@ func (ctrl *EmojiController) ListEmojiHistory(ctx *gin.Context) {
 
 	ids, err := ctrl.container.EmojiService.ListAccessedEmojiIDs(ctx.Request.Context(), userID)
 	if err != nil {
-		ctx.JSON(http.StatusOK, gin.H{"ids": []string{}})
+		ctx.JSON(http.StatusOK, dto.EmojiHistoryDTO{IDs: []string{}})
 		return
 	}
 	if ids == nil {
 		ids = []string{}
 	}
 
-	ctx.JSON(http.StatusOK, gin.H{"ids": ids})
+	ctx.JSON(http.StatusOK, dto.EmojiHistoryDTO{IDs: ids})
 }
 
 // getUserID extrai o userID do contexto JWT.

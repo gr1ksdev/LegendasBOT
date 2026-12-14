@@ -10,6 +10,7 @@ var configEnvKeys = []string{
 	"TELEGRAM_BOT_TOKEN", "OWNER_ID", "SECRET_KEY", "REDIS_HOST",
 	"APP_ENV", "APP_PORT", "DATABASE_FILE", "DATABASE_URL",
 	"APP_URL", "WEBAPP_URL", "MODE", "TELEGRAM_WEBHOOK_SECRET",
+	"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS",
 }
 
 // preserveConfigEnv salva os valores atuais das chaves de ambiente usadas
@@ -225,6 +226,44 @@ func TestConfigValidation(t *testing.T) {
 
 		if DatabaseURL != "host=localhost user=postgres dbname=freddybot" {
 			t.Errorf("Expected DatabaseURL from DATABASE_FILE alias, got %q", DatabaseURL)
+		}
+	})
+}
+
+func TestDBPoolConfig(t *testing.T) {
+	t.Run("Defaults 10/3 sem env", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{"DB_MAX_OPEN_CONNS": "", "DB_MAX_IDLE_CONNS": ""})
+		if DBMaxOpenConns != 10 || DBMaxIdleConns != 3 {
+			t.Errorf("esperava defaults 10/3, veio %d/%d", DBMaxOpenConns, DBMaxIdleConns)
+		}
+	})
+
+	t.Run("Valores customizados", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{"DB_MAX_OPEN_CONNS": "25", "DB_MAX_IDLE_CONNS": "5"})
+		if DBMaxOpenConns != 25 || DBMaxIdleConns != 5 {
+			t.Errorf("esperava 25/5, veio %d/%d", DBMaxOpenConns, DBMaxIdleConns)
+		}
+	})
+
+	t.Run("Inválido ou não-positivo cai no default", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{"DB_MAX_OPEN_CONNS": "abc", "DB_MAX_IDLE_CONNS": "0"})
+		if DBMaxOpenConns != 10 || DBMaxIdleConns != 3 {
+			t.Errorf("esperava defaults 10/3, veio %d/%d", DBMaxOpenConns, DBMaxIdleConns)
+		}
+		setEnv(t, map[string]string{"DB_MAX_OPEN_CONNS": "-4", "DB_MAX_IDLE_CONNS": " 7 "})
+		if DBMaxOpenConns != 10 || DBMaxIdleConns != 7 {
+			t.Errorf("esperava 10/7, veio %d/%d", DBMaxOpenConns, DBMaxIdleConns)
+		}
+	})
+
+	t.Run("Idle maior que open é limitado ao open", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{"DB_MAX_OPEN_CONNS": "4", "DB_MAX_IDLE_CONNS": "9"})
+		if DBMaxOpenConns != 4 || DBMaxIdleConns != 4 {
+			t.Errorf("esperava 4/4, veio %d/%d", DBMaxOpenConns, DBMaxIdleConns)
 		}
 	})
 }

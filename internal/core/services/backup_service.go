@@ -203,6 +203,10 @@ type BackupService struct {
 	dumper    DBDumper
 	storage   ObjectStorage
 	isRunning atomic.Bool
+	// lockFn adquire o lock distribuído do backup (Frente D3). nil =
+	// sem lock distribuído (construtor de teste); em produção,
+	// acquireBackupLock. Erro do Redis = fail-open com o guard local.
+	lockFn func(ctx context.Context) (release func(), acquired bool, err error)
 }
 
 func NewBackupService(cfg BackupConfig) (*BackupService, error) {
@@ -215,6 +219,7 @@ func NewBackupService(cfg BackupConfig) (*BackupService, error) {
 		return &BackupService{
 			cfg:    cfg,
 			dumper: dumper,
+			lockFn: acquireBackupLock,
 		}, nil
 	}
 
@@ -222,6 +227,7 @@ func NewBackupService(cfg BackupConfig) (*BackupService, error) {
 		cfg:     cfg,
 		dumper:  dumper,
 		storage: storage,
+		lockFn:  acquireBackupLock,
 	}, nil
 }
 
@@ -249,6 +255,22 @@ func (s *BackupService) PerformBackup(ctx context.Context) (*BackupResult, error
 		return nil, ErrBackupInProgress
 	}
 	defer s.isRunning.Store(false)
+
+	// Lock distribuído (Frente D3): outra instância fazendo backup ao
+	// mesmo tempo recebe ErrBackupInProgress. Redis fora = fail-open:
+	// o guard local continua valendo e backup não fica refém do Redis
+	// (dois backups simultâneos desperdiçam recurso, não corrompem).
+	if s.lockFn != nil {
+		release, acquired, err := s.lockFn(ctx)
+		switch {
+		case err != nil:
+			logger.Warn("BACKUP", "Lock distribuído indisponível (%v), seguindo com guard local (fail-open)", err)
+		case !acquired:
+			return nil, ErrBackupInProgress
+		default:
+			defer release()
+		}
+	}
 
 	startTime := time.Now()
 

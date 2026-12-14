@@ -3,9 +3,9 @@ package executor
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
+	"github.com/leirbagxis/FreddyBot/pkg/tgerr"
 	"github.com/mymmrac/telego"
 )
 
@@ -210,7 +210,8 @@ func (e *BotAPIExecutor) SendMessage(
 	})
 }
 
-// retry executa fn com ate 3 tentativas em caso de rate limit.
+// retry executa fn com ate 3 tentativas em caso de rate limit,
+// esperando o retry_after do Telegram (fallback: backoff curto).
 func (e *BotAPIExecutor) retry(ctx context.Context, fn func() error) error {
 	maxRetries := 3
 	for attempt := 0; attempt < maxRetries; attempt++ {
@@ -218,38 +219,16 @@ func (e *BotAPIExecutor) retry(ctx context.Context, fn func() error) error {
 		if err == nil {
 			return nil
 		}
-
-		if isRateLimit(err) {
-			retryAfter := extractRetryAfter(err.Error())
-			if retryAfter == 0 {
-				retryAfter = (attempt + 1) * 2
-			}
-			time.Sleep(time.Duration(retryAfter) * time.Second)
-			continue
+		if !tgerr.IsRateLimit(err) || attempt == maxRetries-1 {
+			return err
 		}
-
-		return err
+		wait, ok := tgerr.RetryAfter(err)
+		if !ok {
+			wait = time.Duration(attempt+1) * 2 * time.Second
+		}
+		if !tgerr.Wait(ctx, wait) {
+			return ctx.Err()
+		}
 	}
 	return fmt.Errorf("failed after %d attempts", maxRetries)
-}
-
-func isRateLimit(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "too many requests") || strings.Contains(msg, "429")
-}
-
-func extractRetryAfter(errMsg string) int {
-	fields := strings.Fields(errMsg)
-	for i, field := range fields {
-		if strings.EqualFold(field, "after") && i+1 < len(fields) {
-			var n int
-			if _, err := fmt.Sscanf(fields[i+1], "%d", &n); err == nil && n > 0 {
-				return n
-			}
-		}
-	}
-	return 0
 }

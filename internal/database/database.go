@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/leirbagxis/FreddyBot/internal/database/migrations"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	customLogger "github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -64,45 +65,35 @@ func InitDB() (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get underlying sql.DB: %w", err)
 	}
-	sqlDB.SetMaxIdleConns(3)
-	sqlDB.SetMaxOpenConns(10)
+	sqlDB.SetMaxIdleConns(config.DBMaxIdleConns)
+	sqlDB.SetMaxOpenConns(config.DBMaxOpenConns)
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
-	customLogger.DB("⚙️ Pool de conexões configurado (Idle: 3, Open: 10)")
+	customLogger.DB("⚙️ Pool de conexões configurado (Idle: %d, Open: %d)", config.DBMaxIdleConns, config.DBMaxOpenConns)
 
 	// Garante que a tabela schema_migrations exista para rastrear DDLs executadas
 	if err := db.AutoMigrate(&models.SchemaMigration{}); err != nil {
 		return nil, fmt.Errorf("auto-migrate schema_migrations: %w", err)
 	}
 
-	// Executa migrações manuais pendentes apenas 1 vez na vida do banco
+	// Migrações manuais legadas (pré-versionamento), 1 vez na vida do
+	// banco. Rodam antes da baseline, como sempre rodaram antes do
+	// AutoMigrate (ex.: converter scheduled_posts.id de uuid p/ text).
 	if err := runManualMigrations(db, isSQLite); err != nil {
 		return nil, fmt.Errorf("executar migrações manuais: %w", err)
 	}
 
-	err = db.AutoMigrate(
-		&models.User{},
-		&models.ServerConfig{},
-		&models.Channel{},
-		&models.ChannelEvent{},
-		&models.DefaultCaption{},
-		&models.MessagePermission{},
-		&models.ButtonsPermission{},
-		&models.Button{},
-		&models.Separator{},
-		&models.CustomCaption{},
-		&models.CustomCaptionButton{},
-		&models.Vote{},
-		&models.CustomEmoji{},
-		&models.UserEmojiAccess{},
-		&models.ScheduledPost{},
-		&models.AutoDeletePost{},
-		&models.UserPostTemplate{},
-		&models.UserCaptionTemplate{},
-		&models.UserCaptionTemplateButton{},
-	)
+	// Migrações versionadas: 0001_baseline (AutoMigrate congelado do
+	// schema atual, só na primeira subida) + SQL numerado embutido.
+	// Mudança de schema nova = arquivo NNNN_*.sql em
+	// internal/database/migrations, nunca model novo esperando
+	// AutoMigrate. Ver docs/CONVENCOES.md.
+	applied, err := migrations.Run(db)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("executar migrações versionadas: %w", err)
+	}
+	for _, id := range applied {
+		customLogger.DB("✔️ Migração aplicada: %s", id)
 	}
 
 	if err := initServerConfig(db); err != nil {

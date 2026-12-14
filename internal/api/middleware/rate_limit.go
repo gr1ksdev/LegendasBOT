@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
@@ -78,10 +79,7 @@ func RateLimitStrict(limit int, window time.Duration, strictMemoryFallback bool)
 			if strictMemoryFallback || c.FullPath() == "/api/login" {
 				logger.Warn("RATELIMIT", "⚠️ Redis indisponível — usando rate limiter em memória para %s (IP: %s)", c.FullPath(), ip)
 				if !checkMemoryRateLimit(key, limit, window) {
-					c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-						"success": false,
-						"message": "Muitas requisições. Tente novamente mais tarde.",
-					})
+					c.AbortWithStatusJSON(http.StatusTooManyRequests, types.NewErrorResponse("Muitas requisições. Tente novamente mais tarde."))
 					return
 				}
 			}
@@ -94,10 +92,7 @@ func RateLimitStrict(limit int, window time.Duration, strictMemoryFallback bool)
 			if strictMemoryFallback || c.FullPath() == "/api/login" {
 				logger.Warn("RATELIMIT", "⚠️ Erro no Redis — usando rate limiter em memória para %s: %v", c.FullPath(), err)
 				if !checkMemoryRateLimit(key, limit, window) {
-					c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-						"success": false,
-						"message": "Muitas requisições. Tente novamente mais tarde.",
-					})
+					c.AbortWithStatusJSON(http.StatusTooManyRequests, types.NewErrorResponse("Muitas requisições. Tente novamente mais tarde."))
 					return
 				}
 			}
@@ -112,10 +107,7 @@ func RateLimitStrict(limit int, window time.Duration, strictMemoryFallback bool)
 		}
 
 		if count > int64(limit) {
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-				"success": false,
-				"message": "Muitas requisições. Tente novamente mais tarde.",
-			})
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, types.NewErrorResponse("Muitas requisições. Tente novamente mais tarde."))
 			return
 		}
 

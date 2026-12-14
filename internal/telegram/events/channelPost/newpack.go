@@ -2,33 +2,97 @@ package channelpost
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/leirbagxis/FreddyBot/internal/cache"
 	dbmodels "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
+	"github.com/redis/go-redis/v9"
 )
 
-// Estado por canal: quando recebeu !newpack e está aguardando sticker
+// Estado por canal: quando recebeu !newpack e está aguardando sticker.
+// Frente D4: o estado vive no Redis (TTL de 1h) para o comando e o
+// sticker poderem cair em instâncias diferentes; o mapa local é
+// fallback/cache quando o Redis está fora (comportamento anterior).
+// A expiração em 1h é a única mudança: antes o estado esperava para
+// sempre; na prática o sticker vem em segundos.
 type newPackState struct {
-	WaitingForSticker bool
-	MessageID         int
+	WaitingForSticker bool `json:"waiting_for_sticker"`
+	MessageID         int  `json:"message_id"`
 }
 
-var newPackStates sync.Map // map[int64]newPackState
+const newPackStateTTL = time.Hour
+
+type newPackStore struct {
+	clientFn func() *redis.Client
+	local    sync.Map // map[int64]newPackState
+}
+
+var globalNewPackStore = &newPackStore{clientFn: cache.GetRedisClient}
+
+func newPackKey(channelID int64) string {
+	return fmt.Sprintf("newpack:waiting:%d:v1", channelID)
+}
+
+func (s *newPackStore) store(ctx context.Context, channelID int64, state newPackState) {
+	s.local.Store(channelID, state)
+	if client := s.clientFn(); client != nil {
+		if raw, err := json.Marshal(state); err == nil {
+			if err := client.Set(ctx, newPackKey(channelID), raw, newPackStateTTL).Err(); err != nil {
+				logger.Warn("BOT", "NewPack: erro ao gravar estado no Redis (canal %d): %v", channelID, err)
+			}
+		}
+	}
+}
+
+func (s *newPackStore) load(ctx context.Context, channelID int64) (newPackState, bool) {
+	if client := s.clientFn(); client != nil {
+		raw, err := client.Get(ctx, newPackKey(channelID)).Result()
+		if err == nil {
+			var state newPackState
+			if json.Unmarshal([]byte(raw), &state) == nil {
+				s.local.Store(channelID, state)
+				return state, true
+			}
+		}
+		if errors.Is(err, redis.Nil) {
+			// Redis acessível e sem estado: ele é a autoridade (outra
+			// instância pode ter concluído/apagado). O cache local não
+			// pode ressuscitar estado apagado.
+			s.local.Delete(channelID)
+			return newPackState{}, false
+		}
+		// Erro de conexão: cai para o estado local.
+	}
+	v, ok := s.local.Load(channelID)
+	if !ok {
+		return newPackState{}, false
+	}
+	return v.(newPackState), true
+}
+
+func (s *newPackStore) delete(ctx context.Context, channelID int64) {
+	s.local.Delete(channelID)
+	if client := s.clientFn(); client != nil {
+		_ = client.Del(ctx, newPackKey(channelID)).Err()
+	}
+}
+
 var cmdNewPackRegex = regexp.MustCompile(`^[!/]newpack(?:\s|$)`)
 
 func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels.Channel, post telego.Message) (handled bool, err error) {
 	channelID := post.Chat.ID
-	mgm := GetMediaGroupManagerTelego()
 
 	if post.Text != "" && cmdNewPackRegex.MatchString(strings.TrimSpace(post.Text)) {
-		mgm.SetNewPackActive(channelID, true)
-		newPackStates.Store(channelID, newPackState{
+		globalNewPackStore.store(ctx, channelID, newPackState{
 			WaitingForSticker: true,
 			MessageID:         post.MessageID,
 		})
@@ -40,19 +104,17 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 		})
 		if err != nil {
 			logger.Error("BOT", "falha ao solicitar sticker newpack: %v", err)
-			newPackStates.Delete(channelID)
-			mgm.SetNewPackActive(channelID, false)
+			globalNewPackStore.delete(ctx, channelID)
 			return true, err
 		}
 		return true, nil
 	}
 
 	if post.Sticker != nil {
-		v, ok := newPackStates.Load(channelID)
+		state, ok := globalNewPackStore.load(ctx, channelID)
 		if !ok {
 			return false, nil
 		}
-		state := v.(newPackState)
 		if !state.WaitingForSticker {
 			return false, nil
 		}
@@ -63,8 +125,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 				ChatID: telego.ChatID{ID: channelID},
 				Text:   "Sticker não faz parte de um pack público.",
 			})
-			newPackStates.Delete(channelID)
-			mgm.SetNewPackActive(channelID, false)
+			globalNewPackStore.delete(ctx, channelID)
 			return true, nil
 		}
 
@@ -72,8 +133,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 			Name: setName,
 		})
 		if err != nil {
-			newPackStates.Delete(channelID)
-			mgm.SetNewPackActive(channelID, false)
+			globalNewPackStore.delete(ctx, channelID)
 			return true, err
 		}
 
@@ -134,8 +194,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 
 			if _, err = b.SendMessage(ctx, &sendParams); err != nil {
 				logger.Error("BOT", "falha ao enviar mensagem newpack abaixo: %v | html=%q", err, captionHTML)
-				newPackStates.Delete(channelID)
-				mgm.SetNewPackActive(channelID, false)
+				globalNewPackStore.delete(ctx, channelID)
 				return true, err
 			}
 
@@ -158,8 +217,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 
 			if _, err = b.EditMessageText(ctx, &editParams); err != nil {
 				logger.Error("BOT", "falha ao editar mensagem newpack: %v | html=%q", err, captionHTML)
-				newPackStates.Delete(channelID)
-				mgm.SetNewPackActive(channelID, false)
+				globalNewPackStore.delete(ctx, channelID)
 				return true, err
 			}
 		}
@@ -183,8 +241,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 			})
 		}
 
-		newPackStates.Delete(channelID)
-		mgm.SetNewPackActive(channelID, false)
+		globalNewPackStore.delete(ctx, channelID)
 		return true, nil
 	}
 

@@ -36,19 +36,9 @@ func GetMessageTypeTelego(post *telego.Message) MessageType {
 }
 
 var (
-	retryAfterRegex = regexp.MustCompile(`retry after (\d+)`)
-	hashtagRegex    = regexp.MustCompile(`#(\w+)`)
-	prefixRegex     = regexp.MustCompile(`!(\w+)`)
+	hashtagRegex = regexp.MustCompile(`#(\w+)`)
+	prefixRegex  = regexp.MustCompile(`!(\w+)`)
 )
-
-func extractRetryAfter(errStr string) int {
-	matches := retryAfterRegex.FindStringSubmatch(errStr)
-	if len(matches) > 1 {
-		retryAfter, _ := strconv.Atoi(matches[1])
-		return retryAfter
-	}
-	return 0
-}
 
 func extractHashtag(text string) string {
 	matches := hashtagRegex.FindStringSubmatch(text)

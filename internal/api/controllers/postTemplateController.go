@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
@@ -35,7 +36,7 @@ func (ctrl *PostTemplateController) ListTemplates(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(templates))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToUserPostTemplateDTOs(templates)))
 }
 
 func (ctrl *PostTemplateController) SaveCurrentTemplate(ctx *gin.Context) {
@@ -64,7 +65,7 @@ func (ctrl *PostTemplateController) SaveCurrentTemplate(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, types.NewSuccessResponse(tpl, "Rascunho salvo com sucesso"))
+	ctx.JSON(http.StatusCreated, types.NewSuccessResponse(dto.ToUserPostTemplateDTO(tpl), "Rascunho salvo com sucesso"))
 }
 
 func (ctrl *PostTemplateController) DeleteTemplate(ctx *gin.Context) {
@@ -104,5 +105,5 @@ func (ctrl *PostTemplateController) LoadTemplate(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(state, "Rascunho carregado com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToPostBuilderStateDTO(state), "Rascunho carregado com sucesso"))
 }

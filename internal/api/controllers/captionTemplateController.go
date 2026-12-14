@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
@@ -80,12 +81,7 @@ func (ctrl *CaptionTemplateController) Save(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, types.NewSuccessResponse(gin.H{
-		"id":           tpl.ID,
-		"name":         tpl.Name,
-		"templateData": tpl.TemplateData,
-		"createdAt":    tpl.CreatedAt,
-	}, "Template salvo"))
+	ctx.JSON(http.StatusCreated, types.NewSuccessResponse(dto.ToCaptionTemplateSavedDTO(tpl), "Template salvo"))
 }
 
 func (ctrl *CaptionTemplateController) List(ctx *gin.Context) {
@@ -101,23 +97,11 @@ func (ctrl *CaptionTemplateController) List(ctx *gin.Context) {
 		return
 	}
 
-	type templateItem struct {
-		ID           string `json:"id"`
-		Name         string `json:"name"`
-		TemplateData string `json:"templateData"`
-		CreatedAt    string `json:"createdAt"`
-		UpdatedAt    string `json:"updatedAt"`
-	}
-
-	var items []templateItem
-	for _, t := range templates {
-		items = append(items, templateItem{
-			ID:           t.ID,
-			Name:         t.Name,
-			TemplateData: t.TemplateData,
-			CreatedAt:    t.CreatedAt.Format("2006-01-02T15:04:05Z"),
-			UpdatedAt:    t.UpdatedAt.Format("2006-01-02T15:04:05Z"),
-		})
+	// Slice nil preservado de propósito: sem templates, data continua
+	// null como antes (o dashboard já trata).
+	var items []dto.CaptionTemplateListItemDTO
+	for i := range templates {
+		items = append(items, dto.ToCaptionTemplateListItemDTO(&templates[i]))
 	}
 
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(items, ""))
@@ -143,13 +127,7 @@ func (ctrl *CaptionTemplateController) Get(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{
-		"id":           tpl.ID,
-		"name":         tpl.Name,
-		"templateData": tpl.TemplateData,
-		"createdAt":    tpl.CreatedAt,
-		"updatedAt":    tpl.UpdatedAt,
-	}, ""))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToCaptionTemplateDetailDTO(tpl), ""))
 }
 
 func (ctrl *CaptionTemplateController) Apply(ctx *gin.Context) {

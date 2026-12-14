@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
@@ -131,5 +132,10 @@ func (ctrl *PermissionController) UpdateDynamicLinksController(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, types.NewSuccessResponse(body))
+	c.JSON(http.StatusOK, types.NewSuccessResponse(dto.DynamicLinksDTO{
+		DynamicLinks:   body.Active,
+		DLBotButtons:   body.DLBotButtons,
+		DLBotCaptions:  body.DLBotCaptions,
+		DLBotReactions: body.DLBotReactions,
+	}))
 }

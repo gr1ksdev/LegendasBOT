@@ -32,6 +32,7 @@ go.work.sum
 *.dat
 *.rdb
 *.sql
+!internal/database/migrations/*.sql
 *.dmp
 /tmp/*
 
@@ -67,4 +68,5 @@ Release
 
 # Internal documentation (keep only README.md)
 CHANGELOG.md
-docs/
+docs/*
+!docs/*.md

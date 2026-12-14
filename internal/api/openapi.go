@@ -10,6 +10,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
+	"github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 )
 
@@ -32,16 +33,21 @@ func registerObservabilityRoutes(r *gin.Engine, c *container.AppContainer) {
 		auth.AuthMiddlewareJWT(auth.NewDeps(c), tokens),
 		auth.RequireRole(auth.RoleAdmin, auth.RoleOwner),
 		func(ctx *gin.Context) {
-			// Profundidade das filas de broadcast lida no scrape.
+			// Profundidade das filas duráveis lida no scrape.
+			depthCtx, cancel := context.WithTimeout(ctx.Request.Context(), 2*time.Second)
 			if c.BroadcastQueue != nil {
-				depthCtx, cancel := context.WithTimeout(ctx.Request.Context(), 2*time.Second)
 				for queue, depth := range c.BroadcastQueue.Depths(depthCtx) {
 					metrics.SetGauge("broadcast_queue_depth",
 						"Profundidade das filas de broadcast (Redis e fallback).",
 						float64(depth), metrics.Labels{"queue": queue})
 				}
-				cancel()
 			}
+			for queue, depth := range channelpost.QueueDepths(depthCtx) {
+				metrics.SetGauge("channelpost_queue_depth",
+					"Profundidade das filas do pipeline channelPost (Redis e fallback).",
+					float64(depth), metrics.Labels{"queue": queue})
+			}
+			cancel()
 			ctx.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8",
 				[]byte(metrics.Default.Render()))
 		})

@@ -7,8 +7,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/database/models"
+	coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
@@ -91,8 +92,8 @@ func (ac *AuthController) Login(ctx *gin.Context) {
 			// Usuário novo: cria a partir dos dados do initData do Telegram.
 			// UpsertUser preserva flags de admin/blacklist em conflito.
 			{
-				newUser := &models.User{
-					UserId:    tgUser.ID,
+				newUser := coretypes.UserUpsertInput{
+					UserID:    tgUser.ID,
 					FirstName: utils.RemoveHTMLTags(tgUser.FirstName),
 				}
 				if tgUser.Username != "" {
@@ -142,8 +143,8 @@ func (ac *AuthController) Login(ctx *gin.Context) {
 		SameSite: sameSite,
 	})
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{
-		"role":          role,
-		"isBlacklisted": isBlacklisted,
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.LoginDataDTO{
+		IsBlacklisted: isBlacklisted,
+		Role:          string(role),
 	}, "Login realizado com sucesso"))
 }

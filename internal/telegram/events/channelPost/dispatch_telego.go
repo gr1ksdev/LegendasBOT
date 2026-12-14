@@ -3,12 +3,12 @@ package channelpost
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	dbmodels "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/telegram/executor"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
+	"github.com/leirbagxis/FreddyBot/pkg/tgerr"
 	"github.com/mymmrac/telego"
 )
 
@@ -268,29 +268,29 @@ func ProcessSeparatorTelego(ctx context.Context, b *telego.Bot, channel *dbmodel
 			return nil
 		}
 
-		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-
 		maxRetries := 2
 		for attempt := 0; attempt < maxRetries; attempt++ {
+			// Timeout por tentativa: um retry_after maior que o timeout
+			// total antigo (10s) condenava a retentativa antes dela sair.
+			sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			_, err := b.SendSticker(sendCtx, &telego.SendStickerParams{
 				ChatID:  telego.ChatID{ID: chatID},
 				Sticker: telego.InputFile{FileID: sep.SeparatorID},
 			})
+			cancel()
 			if err == nil {
 				return nil
 			}
-
-			lower := strings.ToLower(err.Error())
-			if strings.Contains(lower, "too many requests") || strings.Contains(lower, "429") {
-				retryAfter := extractRetryAfter(err.Error())
-				if retryAfter <= 0 {
-					retryAfter = (attempt + 1) * 2
-				}
-				time.Sleep(time.Duration(retryAfter) * time.Second)
-				continue
+			if !tgerr.IsRateLimit(err) || attempt == maxRetries-1 {
+				return err
 			}
-			return err
+			wait, ok := tgerr.RetryAfter(err)
+			if !ok {
+				wait = time.Duration(attempt+1) * 2 * time.Second
+			}
+			if !tgerr.Wait(ctx, wait) {
+				return ctx.Err()
+			}
 		}
 		return fmt.Errorf("failed after %d attempts", maxRetries)
 	}

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	userModes "github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -191,8 +191,8 @@ func AddChannelCommandHandlerTelego(c Deps) telegohandler.Handler {
 			return nil
 		}
 
-		_ = c.UserService.UpsertUser(ctx, &userModes.User{
-			UserId:    ownerID,
+		_ = c.UserService.UpsertUser(ctx, types.UserUpsertInput{
+			UserID:    ownerID,
 			FirstName: utils.RemoveHTMLTags(ownerInfo.FirstName),
 		})
 

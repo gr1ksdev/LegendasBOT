@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 )
@@ -45,7 +46,7 @@ func (c *ChannelEventsController) List(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(result))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToChannelEventListDTO(result.Events, result.Total, result.Limit, result.Offset)))
 }
 
 func (c *ChannelEventsController) DeleteAll(ctx *gin.Context) {
@@ -55,9 +56,9 @@ func (c *ChannelEventsController) DeleteAll(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{
-		"deleted": deleted,
-		"message": "Todos os logs foram excluídos com sucesso",
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.LogsDeletedDTO{
+		Deleted: deleted,
+		Message: "Todos os logs foram excluídos com sucesso",
 	}))
 }
 

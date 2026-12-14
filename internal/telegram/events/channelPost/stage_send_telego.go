@@ -3,11 +3,11 @@ package channelpost
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
+	"github.com/leirbagxis/FreddyBot/pkg/tgerr"
 )
 
 func StageSendTelego(c Deps) StageTelego {
@@ -49,6 +49,12 @@ func StageSendTelego(c Deps) StageTelego {
 	}
 }
 
+// waitRetry é a espera entre tentativas (injetável para teste sem sleep).
+var waitRetry = tgerr.Wait
+
+// processWithRetryTelego repete o envio em flood control (429),
+// esperando o retry_after do Telegram (fallback: backoff curto quando
+// o erro não traz o valor). Erro que não é 429 retorna na hora.
 func processWithRetryTelego(ctx context.Context, fn func() error) error {
 	maxRetries := 3
 	for attempt := 0; attempt < maxRetries; attempt++ {
@@ -56,17 +62,20 @@ func processWithRetryTelego(ctx context.Context, fn func() error) error {
 		if err == nil {
 			return nil
 		}
-
-		if strings.Contains(err.Error(), "Too Many Requests") || strings.Contains(err.Error(), "429") {
-			retryAfter := extractRetryAfter(err.Error())
-			if retryAfter == 0 {
-				retryAfter = (attempt + 1) * 2
-			}
-			logger.Bot("⏳ Rate limit Telego, aguardando %d segundos...", retryAfter)
-			time.Sleep(time.Duration(retryAfter) * time.Second)
-			continue
+		if !tgerr.IsRateLimit(err) {
+			return err
 		}
-		return err
+		if attempt == maxRetries-1 {
+			return err
+		}
+		wait, ok := tgerr.RetryAfter(err)
+		if !ok {
+			wait = time.Duration(attempt+1) * 2 * time.Second
+		}
+		logger.Bot("⏳ Rate limit Telego, aguardando %v...", wait)
+		if !waitRetry(ctx, wait) {
+			return ctx.Err()
+		}
 	}
 	return fmt.Errorf("failed after %d attempts", maxRetries)
 }

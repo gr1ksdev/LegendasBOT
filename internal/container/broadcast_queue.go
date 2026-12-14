@@ -9,6 +9,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
+	"github.com/leirbagxis/FreddyBot/pkg/tgerr"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -20,6 +21,14 @@ const (
 
 	broadcastMaxAttempts = 3
 	broadcastRateLimit   = 35 * time.Millisecond
+
+	// Flood control (429): espera o retry_after do Telegram sem queimar
+	// tentativa comum. O teto por espera evita um worker preso por horas
+	// num retry_after extremo (ao reenfileirar, o próximo 429 espera de
+	// novo); o teto de esperas evita loop infinito num chat limitado
+	// para sempre — estourado ele, a falha volta a contar como comum.
+	broadcastMaxRateLimitWait  = 5 * time.Minute
+	broadcastMaxRateLimitWaits = 20
 )
 
 // BroadcastSender envia um job (extraído para permitir teste sem Telegram).
@@ -33,6 +42,8 @@ type BroadcastQueue struct {
 	fallback  chan BroadcastJob
 	rateLimit time.Duration
 	backoff   func(attempts int) time.Duration
+	// wait dorme d respeitando o ctx; injetável para teste sem sleep real.
+	wait func(ctx context.Context, d time.Duration)
 }
 
 func NewBroadcastQueue() *BroadcastQueue {
@@ -41,6 +52,7 @@ func NewBroadcastQueue() *BroadcastQueue {
 		fallback:  make(chan BroadcastJob, 10000),
 		rateLimit: broadcastRateLimit,
 		backoff:   func(attempts int) time.Duration { return time.Duration(attempts) * 500 * time.Millisecond },
+		wait:      waitContext,
 	}
 }
 
@@ -49,7 +61,20 @@ func newBroadcastQueueWithClient(client *redis.Client) *BroadcastQueue {
 	q.clientFn = func() *redis.Client { return client }
 	q.rateLimit = 0
 	q.backoff = func(int) time.Duration { return 0 }
+	q.wait = func(context.Context, time.Duration) {}
 	return q
+}
+
+func waitContext(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
 }
 
 func (q *BroadcastQueue) client() *redis.Client {
@@ -199,7 +224,7 @@ func (q *BroadcastQueue) processRedisJob(ctx context.Context, client *redis.Clie
 
 	if err := q.send(ctx, job, sender); err != nil {
 		logger.Error("APP", "Erro ao enviar para %d: %v", job.ChatID, err)
-		q.handleFailure(ctx, client, raw, job)
+		q.handleFailure(ctx, client, raw, job, err)
 		return
 	}
 	// Ack: sai da lista de processamento.
@@ -212,7 +237,7 @@ func (q *BroadcastQueue) processRedisJob(ctx context.Context, client *redis.Clie
 func (q *BroadcastQueue) processFallbackJob(ctx context.Context, job BroadcastJob, sender BroadcastSender) {
 	if err := q.send(ctx, job, sender); err != nil {
 		logger.Error("APP", "Erro ao enviar para %d: %v", job.ChatID, err)
-		q.handleFailure(ctx, q.client(), "", job)
+		q.handleFailure(ctx, q.client(), "", job, err)
 		return
 	}
 	q.sleepRateLimit(ctx)
@@ -230,10 +255,29 @@ func (q *BroadcastQueue) send(ctx context.Context, job BroadcastJob, sender Broa
 	return err
 }
 
-// handleFailure incrementa Attempts; reenfileira com backoff se ainda há
-// tentativas, senão move pra dead-letter. raw é o payload em processamento
-// (vazio quando o job veio do fallback em memória).
-func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client, raw string, job BroadcastJob) {
+// handleFailure trata a falha de envio. Flood control (429 com
+// retry_after) espera o tempo pedido pelo Telegram e reenfileira sem
+// queimar tentativa comum. Falha comum incrementa Attempts; reenfileira
+// com backoff se ainda há tentativas, senão move pra dead-letter.
+// raw é o payload em processamento (vazio quando o job veio do fallback
+// em memória).
+func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client, raw string, job BroadcastJob, sendErr error) {
+	if wait, ok := tgerr.RetryAfter(sendErr); ok && job.RateLimitWaits < broadcastMaxRateLimitWaits {
+		job.RateLimitWaits++
+		capped := wait
+		if capped > broadcastMaxRateLimitWait {
+			capped = broadcastMaxRateLimitWait
+			logger.Warn("APP", "Broadcast: retry_after de %v para %d acima do teto, esperando %v", wait, job.ChatID, capped)
+		}
+		logger.Bot("Broadcast: flood control para %d, aguardando %v antes de reenfileirar (espera %d)", job.ChatID, capped, job.RateLimitWaits)
+		metrics.Inc("broadcast_rate_limit_waits_total", "Esperas de broadcast por flood control (429) do Telegram.", nil)
+		// O job fica na lista de processamento durante a espera: se o
+		// processo cair, recoverProcessing devolve pra fila no restart.
+		q.wait(ctx, capped)
+		q.requeue(ctx, client, raw, job)
+		return
+	}
+
 	job.Attempts++
 	if client != nil && raw != "" {
 		_ = client.LRem(ctx, BroadcastProcessingKey, 1, raw).Err()
@@ -244,30 +288,38 @@ func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client
 		logger.Error("APP", "Broadcast: job para %d falhou %d vezes, movendo pra dead-letter", job.ChatID, job.Attempts)
 		if client != nil {
 			if payload, err := json.Marshal(job); err == nil {
-				if err := client.RPush(ctx, BroadcastDeadKey, payload).Err(); err != nil {
+				if err := client.RPush(ctx, BroadcastDeadKey, payload).Err(); err == nil {
+					return
+				} else {
 					logger.Error("APP", "Broadcast: erro ao gravar dead-letter: %v", err)
 				}
-				return
 			}
 		}
 		logger.Error("APP", "Broadcast: sem Redis, job para %d descartado após %d tentativas", job.ChatID, job.Attempts)
 		return
 	}
 
-	if d := q.backoff(job.Attempts); d > 0 {
-		timer := time.NewTimer(d)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
+	q.wait(ctx, q.backoff(job.Attempts))
+	q.requeue(ctx, client, raw, job)
+}
+
+// requeue devolve o job pra fila (Redis se houver, senão o chan de
+// fallback), tirando o payload antigo da lista de processamento.
+// Usa contexto desacoplado com timeout: se o shutdown cancelou o ctx
+// durante a espera (backoff ou retry_after), o job ainda assim volta
+// pra fila em vez de sumir — antes ele era descartado nesse caminho.
+func (q *BroadcastQueue) requeue(ctx context.Context, client *redis.Client, raw string, job BroadcastJob) {
+	requeueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	if client != nil && raw != "" {
+		_ = client.LRem(requeueCtx, BroadcastProcessingKey, 1, raw).Err()
 	}
 
 	metrics.Inc("broadcast_retries_total", "Jobs de broadcast reenfileirados apos falha.", nil)
 	if client != nil {
 		if payload, err := json.Marshal(job); err == nil {
-			if err := client.RPush(ctx, BroadcastQueueKey, payload).Err(); err == nil {
+			if err := client.RPush(requeueCtx, BroadcastQueueKey, payload).Err(); err == nil {
 				return
 			} else {
 				logger.Warn("APP", "Broadcast: erro ao reenfileirar (%v), usando memória", err)
@@ -276,18 +328,13 @@ func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client
 	}
 	select {
 	case q.fallback <- job:
-	case <-ctx.Done():
+	case <-requeueCtx.Done():
+		logger.Error("APP", "Broadcast: fila de fallback cheia no requeue, job para %d descartado", job.ChatID)
 	}
 }
 
 func (q *BroadcastQueue) sleepRateLimit(ctx context.Context) {
-	if q.rateLimit <= 0 {
-		return
-	}
-	timer := time.NewTimer(q.rateLimit)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
+	if q.rateLimit > 0 {
+		q.wait(ctx, q.rateLimit)
 	}
 }

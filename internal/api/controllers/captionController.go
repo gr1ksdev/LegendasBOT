@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
@@ -64,7 +65,7 @@ func (c *CaptionController) UpdateDefaultCaptionController(ctx *gin.Context) {
 		}(uid, captionData.Caption)
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"rows_affected": rowsAffected}, "Legenda padrão atualizada com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.RowsAffectedDTO{RowsAffected: rowsAffected}, "Legenda padrão atualizada com sucesso"))
 }
 
 func (c *CaptionController) UpdateNewPackCaptionController(ctx *gin.Context) {
@@ -98,7 +99,7 @@ func (c *CaptionController) UpdateNewPackCaptionController(ctx *gin.Context) {
 		}(uid, captionText)
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"rows_affected": rowsAffected}, "Legenda de novos packs atualizada com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.RowsAffectedDTO{RowsAffected: rowsAffected}, "Legenda de novos packs atualizada com sucesso"))
 }
 
 func (c *CaptionController) UpdateReactionsController(ctx *gin.Context) {
@@ -121,7 +122,7 @@ func (c *CaptionController) UpdateReactionsController(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"rows_affected": rowsAffected}, "Reações atualizadas com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.RowsAffectedDTO{RowsAffected: rowsAffected}, "Reações atualizadas com sucesso"))
 }
 
 func (c *CaptionController) UpdateReactionPositionController(ctx *gin.Context) {
@@ -144,7 +145,7 @@ func (c *CaptionController) UpdateReactionPositionController(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"rows_affected": rowsAffected}, "Posição das reações atualizada com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.RowsAffectedDTO{RowsAffected: rowsAffected}, "Posição das reações atualizada com sucesso"))
 }
 
 func (c *CaptionController) UpdateNativeReactionsController(ctx *gin.Context) {
@@ -262,7 +263,22 @@ func (c *CaptionController) GetChannelPhotoController(ctx *gin.Context) {
 		}
 	}
 
-	// 2. Cache miss: buscar via Telegram Bot API
+	// 2. Info do canal (GetChat) cacheada por minutos: canal sem foto
+	// não bate na Bot API a cada abertura do dashboard, e com foto o
+	// file_id vem do cache. Fail-open: miss/Redis fora segue o fluxo
+	// direto abaixo. Erro do GetChat não é cacheado.
+	var photoBigFileID string
+	if c.container.CacheService != nil {
+		if info, err := c.container.CacheService.GetChatInfo(ctx.Request.Context(), channelId); err == nil && info != nil {
+			if !info.HasPhoto || info.PhotoBigFileID == "" {
+				ctx.Error(errors.New(http.StatusNotFound, "Este canal não possui foto"))
+				return
+			}
+			photoBigFileID = info.PhotoBigFileID
+		}
+	}
+
+	// 3. Cache miss: buscar via Telegram Bot API
 	bot := c.container.TelegoBot
 	if bot == nil {
 		ctx.Error(errors.New(http.StatusServiceUnavailable, "Serviço do bot indisponível"))
@@ -271,21 +287,40 @@ func (c *CaptionController) GetChannelPhotoController(ctx *gin.Context) {
 
 	tgCtx, cancel := context.WithTimeout(ctx.Request.Context(), 15*time.Second)
 	defer cancel()
-	chat, err := bot.GetChat(tgCtx, &telego.GetChatParams{
-		ChatID: telego.ChatID{ID: channelId},
-	})
-	if err != nil || chat == nil {
-		ctx.Error(errors.New(http.StatusNotFound, "Canal não encontrado ou sem foto"))
-		return
-	}
 
-	if chat.Photo == nil || chat.Photo.BigFileID == "" {
-		ctx.Error(errors.New(http.StatusNotFound, "Este canal não possui foto"))
-		return
+	if photoBigFileID == "" {
+		chat, err := bot.GetChat(tgCtx, &telego.GetChatParams{
+			ChatID: telego.ChatID{ID: channelId},
+		})
+		if err != nil || chat == nil {
+			ctx.Error(errors.New(http.StatusNotFound, "Canal não encontrado ou sem foto"))
+			return
+		}
+
+		info := &cache.CachedChatInfo{
+			ID:       channelId,
+			Title:    chat.Title,
+			Username: chat.Username,
+			Type:     chat.Type,
+		}
+		if chat.Photo != nil {
+			info.HasPhoto = chat.Photo.BigFileID != ""
+			info.PhotoBigFileID = chat.Photo.BigFileID
+			info.PhotoSmallFileID = chat.Photo.SmallFileID
+		}
+		if c.container.CacheService != nil {
+			_ = c.container.CacheService.SetChatInfo(ctx.Request.Context(), info)
+		}
+
+		if !info.HasPhoto {
+			ctx.Error(errors.New(http.StatusNotFound, "Este canal não possui foto"))
+			return
+		}
+		photoBigFileID = info.PhotoBigFileID
 	}
 
 	file, err := bot.GetFile(tgCtx, &telego.GetFileParams{
-		FileID: chat.Photo.BigFileID,
+		FileID: photoBigFileID,
 	})
 	if err != nil || file == nil || file.FilePath == "" {
 		ctx.Error(errors.New(http.StatusNotFound, "Não foi possível obter a foto"))

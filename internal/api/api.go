@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/routes"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
@@ -78,7 +79,7 @@ func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler h
 
 		// Se começar com /api ou /webhook e não foi encontrada, é 404 real
 		if (len(path) >= 4 && path[:4] == "/api") || (len(path) >= 8 && path[:8] == "/webhook") {
-			c.JSON(404, gin.H{"code": "ENDPOINT_NOT_FOUND", "message": "Endpoint de API não encontrado"})
+			c.JSON(404, dto.EndpointNotFoundDTO{Code: "ENDPOINT_NOT_FOUND", Message: "Endpoint de API não encontrado"})
 			return
 		}
 

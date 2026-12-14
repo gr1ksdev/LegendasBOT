@@ -82,7 +82,7 @@ func (c *ButtonsController) UpdateDefaultButtonController(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"rows_affected": rowsAffected}, "Botão padrao atualizado com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.RowsAffectedDTO{RowsAffected: rowsAffected}, "Botão padrao atualizado com sucesso"))
 }
 
 func (c *ButtonsController) UpdateLayoutDefaultButtons(ctx *gin.Context) {
@@ -105,5 +105,5 @@ func (c *ButtonsController) UpdateLayoutDefaultButtons(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"total": total}, "Layout dos botões atualizado com sucesso"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.LayoutTotalDTO{Total: total}, "Layout dos botões atualizado com sucesso"))
 }

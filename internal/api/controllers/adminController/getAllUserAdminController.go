@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
@@ -46,7 +47,7 @@ func (c *UsersAdminController) GetAllUsersAdminController(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(users))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToUserFullDTOs(users)))
 }
 
 func (c *UsersAdminController) UpdateUserAdminController(ctx *gin.Context) {
@@ -63,7 +64,7 @@ func (c *UsersAdminController) UpdateUserAdminController(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"isAdmin": newValue}, "Status de admin atualizado"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.UserAdminFlagDTO{IsAdmin: newValue}, "Status de admin atualizado"))
 }
 
 func (c *UsersAdminController) UpdateUserBlacklistController(ctx *gin.Context) {
@@ -80,7 +81,7 @@ func (c *UsersAdminController) UpdateUserBlacklistController(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{"isBlacklisted": newValue}, "Status de blacklist atualizado"))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.UserBlacklistFlagDTO{IsBlacklisted: newValue}, "Status de blacklist atualizado"))
 }
 
 func (c *UsersAdminController) GetAdminOverview(ctx *gin.Context) {
@@ -96,9 +97,9 @@ func (c *UsersAdminController) GetAdminOverview(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{
-		"users":    users,
-		"channels": channels,
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.AdminOverviewDTO{
+		Channels: dto.ToChannelFullDTOs(channels),
+		Users:    dto.ToUserFullDTOs(users),
 	}))
 }
 

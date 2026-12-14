@@ -15,7 +15,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
-	"github.com/leirbagxis/FreddyBot/internal/database/models"
+	coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
@@ -84,9 +84,9 @@ func (c *ChannelController) GetChannelByIDController(ctx *gin.Context) {
 		}
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{
-		"user":    userDTO,
-		"channel": dto.ToChannelDTO(channel),
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ChannelWithOwnerDTO{
+		Channel: dto.ToChannelDTO(channel),
+		User:    userDTO,
 	}))
 }
 
@@ -133,14 +133,7 @@ func (c *ChannelController) GetSeparatorByChannel(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{
-		"id":                separator.ID,
-		"type":              separator.Type,
-		"emojiText":         separator.EmojiText,
-		"emojiId":           separator.EmojiID,
-		"emojiEntitiesJSON": separator.EmojiEntitiesJSON,
-		"ownerChannelId":    separator.OwnerChannelID,
-	}))
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.ToSeparatorInfoDTO(separator)))
 }
 
 type updateSeparatorRequest struct {
@@ -197,7 +190,7 @@ func (c *ChannelController) UpdateSeparator(ctx *gin.Context) {
 		}
 	}
 
-	separator := &models.Separator{
+	separator := coretypes.SeparatorInput{
 		Type:              req.Type,
 		EmojiText:         req.EmojiText,
 		EmojiID:           req.EmojiID,
@@ -210,8 +203,8 @@ func (c *ChannelController) UpdateSeparator(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{
-		"message": "Separador atualizado com sucesso",
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.MessageDataDTO{
+		Message: "Separador atualizado com sucesso",
 	}))
 }
 
@@ -230,8 +223,8 @@ func (c *ChannelController) DeleteSeparator(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, types.NewSuccessResponse(gin.H{
-		"message": "Separador removido com sucesso",
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.MessageDataDTO{
+		Message: "Separador removido com sucesso",
 	}))
 }
 

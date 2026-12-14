@@ -108,10 +108,23 @@ func (s *UserCaptionTemplateService) Delete(ctx context.Context, id string, user
 	return s.repo.Delete(ctx, id, userID)
 }
 
-func (s *UserCaptionTemplateService) CreateButton(ctx context.Context, button *models.UserCaptionTemplateButton) error {
-	return s.repo.WithTransaction(ctx, func(tx *gorm.DB) error {
+func (s *UserCaptionTemplateService) CreateButton(ctx context.Context, input types.UserCaptionTemplateButtonInput) (*models.UserCaptionTemplateButton, error) {
+	button := &models.UserCaptionTemplateButton{
+		ButtonID:        input.ButtonID,
+		NameButton:      input.NameButton,
+		ButtonURL:       input.ButtonURL,
+		Style:           input.Style,
+		PositionX:       input.PositionX,
+		PositionY:       input.PositionY,
+		OwnerTemplateID: input.OwnerTemplateID,
+	}
+	err := s.repo.WithTransaction(ctx, func(tx *gorm.DB) error {
 		return tx.Create(button).Error
 	})
+	if err != nil {
+		return nil, err
+	}
+	return button, nil
 }
 
 func (s *UserCaptionTemplateService) UpdateButton(ctx context.Context, templateID, buttonID, name, url, style string) error {
