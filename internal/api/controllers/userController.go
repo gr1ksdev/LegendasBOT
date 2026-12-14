@@ -14,6 +14,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
+	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
 )
@@ -168,7 +169,7 @@ func (c *UserController) TransferChannelController(ctx *gin.Context) {
 		"channelName":  channel.Title,
 		"newOwnerName": newOwner.LastName,
 		"newOwnerId":   newOwnerIDStr,
-		"miniAppUrl":   auth.GenerateMiniAppUrl(newOwnerIDStr, channelID),
+		"miniAppUrl":   miniapp.GenerateMiniAppUrl(newOwnerIDStr, channelID),
 	}
 
 	textOld, buttonOld := parser.GetMessageTelego("success-old-paccess-message", data)

@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	separatorModels "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
+	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
@@ -556,7 +556,7 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 			"channelName":  channelName,
 			"newOwnerName": newOwner.LastName,
 			"newOwnerId":   newOwnerIDStr,
-			"miniAppUrl":   auth.GenerateMiniAppUrl(newOwnerIDStr, channelIDStr),
+			"miniAppUrl":   miniapp.GenerateMiniAppUrl(newOwnerIDStr, channelIDStr),
 		}
 
 		textOld, kbOld := parser.GetMessageTelego("success-old-paccess-message", data)

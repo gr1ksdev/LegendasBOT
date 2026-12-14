@@ -1,44 +1,15 @@
 package types
 
-type CaptionDefaultUpdateRequest struct {
-	Caption string `json:"caption" binding:"required"`
-}
+import coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
 
-type NewPackCaptionUpdateRequest struct {
-	Caption                string  `json:"caption"`
-	NewPackCaption         string  `json:"newPackCaption"`
-	NewPackMessageButtons  *bool   `json:"newPackMessageButtons"`
-	NewPackStickerButtons  *bool   `json:"newPackStickerButtons"`
-	NewPackMessagePosition *string `json:"newPackMessagePosition"`
-	NewPackReplyToSticker  *bool   `json:"newPackReplyToSticker"`
-}
-
-func (r NewPackCaptionUpdateRequest) Text() string {
-	if r.NewPackCaption != "" {
-		return r.NewPackCaption
-	}
-	return r.Caption
-}
-
-type ReactionsUpdateRequest struct {
-	Reactions string `json:"reactions"`
-}
-
-type ReactionPositionUpdateRequest struct {
-	ReactionPosition int `json:"reactionPosition"`
-}
-
-type NativeReactionsUpdateRequest struct {
-	NativeReactions string `json:"nativeReactions"`
-}
-
-type NativeReactionModeRequest struct {
-	Mode string `json:"mode" binding:"required"`
-}
-
-type NativeReactionsEnabledRequest struct {
-	Enabled bool `json:"enabled"`
-}
+// Tipos de entrada vivem em internal/core/types; aliases mantem o JSON.
+type CaptionDefaultUpdateRequest = coretypes.CaptionDefaultUpdateRequest
+type NewPackCaptionUpdateRequest = coretypes.NewPackCaptionUpdateRequest
+type ReactionsUpdateRequest = coretypes.ReactionsUpdateRequest
+type ReactionPositionUpdateRequest = coretypes.ReactionPositionUpdateRequest
+type NativeReactionsUpdateRequest = coretypes.NativeReactionsUpdateRequest
+type NativeReactionModeRequest = coretypes.NativeReactionModeRequest
+type NativeReactionsEnabledRequest = coretypes.NativeReactionsEnabledRequest
 
 type CaptionUpdateResponse struct {
 	Success bool                   `json:"success"`

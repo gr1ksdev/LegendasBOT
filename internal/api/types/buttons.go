@@ -1,14 +1,16 @@
 package types
 
 import (
+	coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 )
 
-type ButtonCreateRequest struct {
-	NameButton string `json:"nameButton" binding:"required"`
-	ButtonURL  string `json:"buttonUrl,omitempty"`
-	Style      string `json:"style,omitempty"`
-}
+// Tipos de entrada vivem em internal/core/types (os services os consomem);
+// aqui ficam aliases para os controllers e o JSON nao mudarem.
+type ButtonCreateRequest = coretypes.ButtonCreateRequest
+type ButtonPosition = coretypes.ButtonPosition
+type ButtonLayoutItem = coretypes.ButtonLayoutItem
+type UpdateLayoutRequest = coretypes.UpdateLayoutRequest
 
 type ButtonCreateResponse struct {
 	Success bool           `json:"success"`
@@ -20,19 +22,6 @@ type ButtonResponse struct {
 	Success bool                   `json:"success"`
 	Message string                 `json:"message"`
 	Data    map[string]interface{} `json:"data,omitempty"`
-}
-
-type ButtonPosition struct {
-	X int `json:"x"`
-	Y int `json:"y"`
-}
-
-type ButtonLayoutItem struct {
-	ID string `json:"buttonId" binding:"required"`
-}
-
-type UpdateLayoutRequest struct {
-	Layout [][]ButtonLayoutItem `json:"layout" binding:"required"`
 }
 
 type UpdateLayoutResponse struct {

@@ -6,12 +6,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	userModes "github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
+	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
@@ -100,7 +100,7 @@ func GetInfoChannelHandlerTelego(app *container.AppContainer) telegohandler.Hand
 			return nil
 		}
 
-		miniAppURL := auth.GenerateMiniAppUrl(fmt.Sprintf("%d", update.Message.From.ID), channelIDStr)
+		miniAppURL := miniapp.GenerateMiniAppUrl(fmt.Sprintf("%d", update.Message.From.ID), channelIDStr)
 		logsURL := fmt.Sprintf("%s/admin/dash?tab=logs&channelId=%d", strings.TrimRight(config.AppURL, "/"), channel.ID)
 		msg := fmt.Sprintf(
 			"ID: <code>%d</code>\nCanal: %s\nLink: %s\nDono: <a href='tg://user?id=%d'>%s</a> (<code>%d</code>)",
@@ -221,7 +221,7 @@ func AddChannelCommandHandlerTelego(c *container.AppContainer) telegohandler.Han
 			return nil
 		}
 
-		miniApp := auth.GenerateMiniAppUrl(fmt.Sprintf("%d", ownerID), fmt.Sprintf("%d", channelID))
+		miniApp := miniapp.GenerateMiniAppUrl(fmt.Sprintf("%d", ownerID), fmt.Sprintf("%d", channelID))
 		msg := fmt.Sprintf("✅ Canal salvo com sucesso - (%s - %d)\n\n%s", channel.Title, channel.ID, miniApp)
 
 		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
@@ -324,7 +324,7 @@ func RegisterTransferHandlerTelego(app *container.AppContainer) telegohandler.Ha
 			channelID,
 			html.EscapeString(tgUser.FirstName),
 			newOwnerID,
-			auth.GenerateMiniAppUrl(parts[1], parts[0]),
+			miniapp.GenerateMiniAppUrl(parts[1], parts[0]),
 		)
 
 		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{

@@ -6,11 +6,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/telegram/logs"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
+	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
@@ -171,7 +171,7 @@ func AddYesHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			"botId":       fmt.Sprintf("%d", botInfo.ID),
 			"botUsername": botInfo.Username,
 			"firstName":   update.CallbackQuery.From.FirstName,
-			"miniAppUrl":  auth.GenerateMiniAppUrl(fmt.Sprintf("%d", update.CallbackQuery.From.ID), chatIDStr),
+			"miniAppUrl":  miniapp.GenerateMiniAppUrl(fmt.Sprintf("%d", update.CallbackQuery.From.ID), chatIDStr),
 			"channelId":   chatIDStr,
 			"channelName": chat.Title,
 		}
