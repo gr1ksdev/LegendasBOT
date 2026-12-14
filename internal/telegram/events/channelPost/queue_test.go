@@ -406,3 +406,40 @@ func TestQueueSnapshotRedisErrorIsNotZero(t *testing.T) {
 		t.Errorf("profundidade desconhecida não pode virar 0: %v", depths)
 	}
 }
+
+// Lane FIFO: jobs do mesmo canal executam na ordem da fila (antes a
+// disputa dos workers pelo mutex embaralhava a ordem).
+func TestChannelPostQueueSameChannelFIFOOrder(t *testing.T) {
+	client, q := setupQueueTest(t)
+	q.workers = 4
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var mu sync.Mutex
+	var order []int
+	q.execute = func(_ context.Context, job channelPostJob) error {
+		mu.Lock()
+		order = append(order, job.Update.ChannelPost.MessageID)
+		mu.Unlock()
+		return nil
+	}
+	q.Start(ctx)
+	for i := 1; i <= 5; i++ {
+		q.enqueueJob(ctx, testJob(-1010, i))
+	}
+	waitForQueue(t, "5 jobs concluídos com ack/finalize limpos", func() bool {
+		processing, _ := client.LLen(ctx, ChannelPostProcessingKey).Result()
+		claims, _ := client.HLen(ctx, ChannelPostClaimsKey).Result()
+		lock, _ := client.Exists(ctx, "channelpost:lock:-1010:v1").Result()
+		mu.Lock()
+		defer mu.Unlock()
+		return len(order) == 5 && processing == 0 && claims == 0 && lock == 0
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	for i, id := range order {
+		if id != i+1 {
+			t.Fatalf("ordem = %v, want FIFO 1..5", order)
+		}
+	}
+}

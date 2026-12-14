@@ -32,13 +32,15 @@ import (
 
 var ErrRedisUnavailable = errors.New("redis indisponível para lock distribuído")
 
-var (
-	distLockReleaseScript = redis.NewScript(`
+const distLockReleaseSrc = `
 if redis.call("GET", KEYS[1]) == ARGV[1] then
   return redis.call("DEL", KEYS[1])
 end
-return 0`)
-	distLockRenewScript = redis.NewScript(`
+return 0`
+
+var (
+	distLockReleaseScript = redis.NewScript(distLockReleaseSrc)
+	distLockRenewScript   = redis.NewScript(`
 if redis.call("GET", KEYS[1]) == ARGV[1] then
   return redis.call("PEXPIRE", KEYS[1], ARGV[2])
 end
@@ -195,4 +197,18 @@ func (l *DistLock) Release(ctx context.Context) error {
 	close(l.stopRenew)
 	<-l.renewDone
 	return distLockReleaseScript.Run(ctx, l.client, []string{l.key}, l.token).Err()
+}
+
+// QueueRelease enfileira a liberação do lock num pipeline do chamador,
+// para ack+claim+lock saírem num único round-trip. Para a renovação
+// antes de enfileirar; se o pipeline falhar, o TTL expira o lock.
+// Idempotente como Release.
+func (l *DistLock) QueueRelease(pipe redis.Pipeliner) {
+	if !l.released.CompareAndSwap(false, true) {
+		return
+	}
+	close(l.stopRenew)
+	<-l.renewDone
+	// Eval (não EVALSHA): script em pipeline não tem fallback NOSCRIPT.
+	pipe.Eval(context.Background(), distLockReleaseSrc, []string{l.key}, l.token)
 }

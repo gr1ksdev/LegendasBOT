@@ -84,6 +84,64 @@ end
 return 0
 `)
 
+// channelSpacingScript reserva o próximo slot de espaçamento do canal
+// num único round-trip (antes GET+SET sequenciais): usa o relógio do
+// Redis, grava o slot reservado e devolve quantos ms esperar.
+var channelSpacingScript = redis.NewScript(`
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local last = tonumber(redis.call('GET', KEYS[1]) or '0')
+local target = math.max(now, last + tonumber(ARGV[1]))
+redis.call('SET', KEYS[1], target, 'PX', 60000)
+return target - now
+`)
+
+// jobTimings mede as fases fora dos stages do pipeline (lock, spacing,
+// ack) — é onde a cadência entre jobs do mesmo canal se escondia.
+type jobTimings struct {
+	claimStart  time.Duration
+	laneWait    time.Duration
+	distWait    time.Duration
+	spacing     time.Duration
+	reload      time.Duration
+	execute     time.Duration
+	finalize    time.Duration // ack+claim+lock num pipeline só
+	lockRelease time.Duration // caminho de falha (lock solto antes do retry)
+}
+
+func (t *jobTimings) observeAndLog(ctx context.Context, total time.Duration) {
+	if t == nil {
+		return
+	}
+	phases := []struct {
+		name string
+		d    time.Duration
+	}{
+		{"claim_start", t.claimStart}, {"lane_wait", t.laneWait},
+		{"dist_wait", t.distWait}, {"spacing", t.spacing},
+		{"reload", t.reload}, {"execute", t.execute},
+		{"finalize", t.finalize}, {"lock_release", t.lockRelease},
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "⏱️ [Queue] total=%dms", total.Milliseconds())
+	for _, ph := range phases {
+		fmt.Fprintf(&b, " %s=%dms", ph.name, ph.d.Milliseconds())
+		metrics.Observe("channelpost_queue_duration_seconds",
+			"Duracao das fases da fila channelPost fora dos stages (lock, spacing, ack).",
+			ph.d.Seconds(), metrics.Labels{"phase": ph.name})
+	}
+	logger.InfoCtx(ctx, "PIPELINE", "%s", b.String())
+}
+
+type jobTimingsKey struct{}
+
+func timingsFromCtx(ctx context.Context) *jobTimings {
+	if t, ok := ctx.Value(jobTimingsKey{}).(*jobTimings); ok {
+		return t
+	}
+	return nil
+}
+
 // channelPostJob é o payload serializável da fila.
 type channelPostJob struct {
 	ID            string               `json:"id"`
@@ -133,12 +191,19 @@ type MessageQueue struct {
 	fallbackMu   sync.Mutex
 	fallbackAges map[int64]int
 
-	mu           sync.Mutex
-	deps         Deps
-	configured   bool
-	startOnce    sync.Once
-	lastProcess  sync.Map // map[int64]time.Time — spacing local (fallback)
-	channelLocks sync.Map // map[int64]*sync.Mutex — serializa jobs do mesmo canal nesta instância
+	mu          sync.Mutex
+	deps        Deps
+	configured  bool
+	startOnce   sync.Once
+	lastProcess sync.Map // map[int64]time.Time — spacing local (fallback)
+	// Lanes por canal: um dispatcher único tira da fila Redis e
+	// roteia para a lane FIFO do canal. Antes 20 workers faziam
+	// BLMove e esperavam num mutex local — ordem embaralhada e
+	// workers/claims presos esperando o mesmo canal.
+	lanesMu       sync.Mutex
+	lanes         map[int64]*channelLane
+	execSem       chan struct{} // teto global de execuções simultâneas
+	dispatchSlots chan struct{} // teto de jobs despachados aguardando lane
 	// unclaimedSeen registra quando o reaper viu pela primeira vez um
 	// job em processamento sem claim (janela entre BLMOVE e o HSET do
 	// claim, ou crash nessa janela).
@@ -157,6 +222,7 @@ func NewMessageQueue() *MessageQueue {
 		backoff:      func(attempts int) time.Duration { return time.Duration(attempts) * 500 * time.Millisecond },
 		claimLease:   3 * time.Minute,
 		reaperEvery:  30 * time.Second,
+		lanes:        make(map[int64]*channelLane),
 	}
 }
 
@@ -206,11 +272,15 @@ func (q *MessageQueue) Configure(deps Deps) {
 // Start recupera jobs abandonados e sobe workers + reaper. Idempotente.
 func (q *MessageQueue) Start(ctx context.Context) {
 	q.startOnce.Do(func() {
+		if q.workers <= 0 {
+			q.workers = channelPostWorkers
+		}
+		q.execSem = make(chan struct{}, q.workers)
+		q.dispatchSlots = make(chan struct{}, 1024)
 		q.recoverExpiredClaims(ctx)
 		go q.reaperLoop(ctx)
-		for i := 0; i < q.workers; i++ {
-			go q.worker(ctx)
-		}
+		go q.dispatchRedis(ctx)
+		go q.dispatchFallback(ctx)
 	})
 }
 
@@ -396,7 +466,64 @@ func QueueSnapshot(ctx context.Context) (map[string]int64, map[string]float64, e
 	return messageQueue.Snapshot(ctx)
 }
 
-func (q *MessageQueue) worker(ctx context.Context) {
+// laneJob é um job já despachado aguardando a lane do canal, com o
+// claim já registrado (heartbeat rodando enquanto espera a vez).
+type laneJob struct {
+	client     *redis.Client
+	raw        string
+	job        channelPostJob
+	claim      *channelPostClaim
+	timings    *jobTimings
+	dispatched time.Time
+}
+
+// channelLane é a fila FIFO de um canal: um job por vez, na ordem em
+// que o dispatcher tirou da fila Redis (antes a ordem embaralhava na
+// disputa dos 20 workers pelo mutex local).
+type channelLane struct {
+	queue chan laneJob
+	refs  int // jobs despachados ainda não concluídos (protege a lane de sumir)
+}
+
+func (q *MessageQueue) laneFor(channelID int64) *channelLane {
+	q.lanesMu.Lock()
+	defer q.lanesMu.Unlock()
+	if q.lanes == nil {
+		q.lanes = make(map[int64]*channelLane)
+	}
+	lane, ok := q.lanes[channelID]
+	if !ok {
+		lane = &channelLane{queue: make(chan laneJob, 1024)}
+		q.lanes[channelID] = lane
+		go q.laneLoop(channelID, lane)
+	}
+	lane.refs++
+	return lane
+}
+
+func (q *MessageQueue) laneLoop(channelID int64, lane *channelLane) {
+	for lj := range lane.queue {
+		lj.timings.laneWait = time.Since(lj.dispatched)
+		q.execSem <- struct{}{}
+		q.processJob(context.Background(), lj)
+		<-q.execSem
+		<-q.dispatchSlots
+		q.lanesMu.Lock()
+		lane.refs--
+		if lane.refs == 0 && len(lane.queue) == 0 {
+			delete(q.lanes, channelID)
+			q.lanesMu.Unlock()
+			return
+		}
+		q.lanesMu.Unlock()
+	}
+}
+
+// dispatchRedis é o único consumidor da fila Redis: BLMove sequencial
+// preserva a ordem global e roteia cada job para a lane do canal.
+// dispatchSlots limita quantos jobs ficam em memória/processing
+// aguardando lane — o resto espera na fila do Redis.
+func (q *MessageQueue) dispatchRedis(ctx context.Context) {
 	for ctx.Err() == nil {
 		client := q.client()
 		blocking := q.blockingClient()
@@ -404,76 +531,97 @@ func (q *MessageQueue) worker(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case job := <-q.fallback:
-				q.processJob(ctx, nil, "", job)
+			case <-time.After(200 * time.Millisecond):
 			}
 			continue
 		}
-
+		select {
+		case q.dispatchSlots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
 		raw, err := blocking.BLMove(ctx, ChannelPostQueueKey, ChannelPostProcessingKey, "LEFT", "RIGHT", time.Second).Result()
 		switch {
 		case err == nil:
-			q.processRedisJob(ctx, client, raw)
-			// Não deixar job do fallback esperando atrás da fila Redis.
-			select {
-			case job := <-q.fallback:
-				q.processJob(ctx, client, "", job)
-			default:
-			}
+			q.dispatchRedisJob(ctx, client, raw)
 		case errors.Is(err, redis.Nil):
-			q.waitFallback(ctx, client, 100*time.Millisecond)
+			<-q.dispatchSlots
 		case ctx.Err() != nil:
+			<-q.dispatchSlots
 			return
 		default:
-			logger.WarnCtx(ctx, "BOT", "ChannelPost: erro no BLMOVE (%v), consumindo fallback", err)
-			q.waitFallback(ctx, client, time.Second)
+			<-q.dispatchSlots
+			logger.WarnCtx(ctx, "BOT", "ChannelPost: erro no BLMOVE (%v)", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
 		}
 	}
 }
 
-func (q *MessageQueue) waitFallback(ctx context.Context, client *redis.Client, d time.Duration) {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	case job := <-q.fallback:
-		q.processJob(ctx, client, "", job)
+func (q *MessageQueue) dispatchFallback(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case job := <-q.fallback:
+			select {
+			case q.dispatchSlots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			lane := q.laneFor(job.channelID())
+			lane.queue <- laneJob{job: job, timings: &jobTimings{}, dispatched: time.Now()}
+		}
 	}
 }
 
-func (q *MessageQueue) processRedisJob(ctx context.Context, client *redis.Client, raw string) {
+func (q *MessageQueue) dispatchRedisJob(ctx context.Context, client *redis.Client, raw string) {
 	var job channelPostJob
 	if err := json.Unmarshal([]byte(raw), &job); err != nil {
 		logger.ErrorCtx(ctx, "BOT", "ChannelPost: job inválido na fila, movendo pra dead-letter: %v", err)
-		// Destino antes do ack (B3).
-		if !pushChannelPostDead(ctx, client, raw) {
-			logger.ErrorCtx(ctx, "BOT", "ChannelPost: erro ao gravar job inválido na dead-letter (fica em processing)")
+		// Destino antes do ack (B3), num pipeline só.
+		pipe := client.TxPipeline()
+		pipe.RPush(ctx, ChannelPostDeadKey, raw)
+		pipe.LTrim(ctx, ChannelPostDeadKey, -channelPostDeadCap, -1)
+		pipe.Expire(ctx, ChannelPostDeadKey, channelPostDeadTTL)
+		pipe.LRem(ctx, ChannelPostProcessingKey, 1, raw)
+		if _, err := pipe.Exec(ctx); err != nil {
+			logger.ErrorCtx(ctx, "BOT", "ChannelPost: erro ao gravar job inválido na dead-letter (fica em processing): %v", err)
+			<-q.dispatchSlots
 			return
 		}
-		_ = client.LRem(ctx, ChannelPostProcessingKey, 1, raw).Err()
 		metrics.Inc("channelpost_dead_letter_total", "Jobs do pipeline channelPost movidos para dead-letter.", nil)
 		metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "error"})
+		<-q.dispatchSlots
 		return
 	}
-	q.processJob(ctx, client, raw, job)
+	timings := &jobTimings{}
+	claimStart := time.Now()
+	claim := q.startClaimHeartbeat(ctx, client, job.ID)
+	timings.claimStart = time.Since(claimStart)
+	lane := q.laneFor(job.channelID())
+	lane.queue <- laneJob{client: client, raw: raw, job: job, claim: claim, timings: timings, dispatched: time.Now()}
 }
 
-// processJob executa um job com claim/heartbeat (se veio do Redis),
-// serialização por canal e política de ack/retry/dead-letter.
-// raw é o payload em processamento (vazio se veio do fallback).
-func (q *MessageQueue) processJob(ctx context.Context, client *redis.Client, raw string, job channelPostJob) {
-	var claim *channelPostClaim
+// processJob executa um job da lane: lock distribuído do canal,
+// spacing, pipeline e finalização (ack+claim+lock num round-trip).
+func (q *MessageQueue) processJob(ctx context.Context, lj laneJob) {
+	job, client, raw, claim, timings := lj.job, lj.client, lj.raw, lj.claim, lj.timings
 	if raw == "" {
 		q.untrackFallback(job)
 	}
-	if client != nil && raw != "" {
-		claim = q.startClaimHeartbeat(ctx, client, job.ID)
+	if claim != nil {
 		defer claim.release(ctx)
 	}
+	ctx = logger.WithUpdateID(ctx, int64(job.Update.UpdateID))
+	ctx = context.WithValue(ctx, jobTimingsKey{}, timings)
+	ctx = context.WithValue(ctx, rawJobKey{}, raw)
 
 	start := time.Now()
-	err := q.runWithChannelLock(ctx, client, job)
+	err := q.runWithChannelLock(ctx, client, job, claim, timings)
 	metrics.ObserveJob("channelpost_processing_duration_seconds", "Duracao do pipeline de execucao de posts de canal em segundos.",
 		time.Since(start).Seconds(), metrics.Labels{"result": attemptResult(err)})
 
@@ -481,14 +629,14 @@ func (q *MessageQueue) processJob(ctx context.Context, client *redis.Client, raw
 	case err == nil:
 		metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "ok"})
 		metrics.RecordPost("channel_post", "ok")
-		q.ack(ctx, client, raw, job, claim)
+		// ack já saiu no finalize dentro do lock.
 	case errors.Is(err, errSkipJob):
 		metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "skip"})
-		q.ack(ctx, client, raw, job, claim)
 	default:
 		logger.ErrorCtx(ctx, "BOT", "❌ Erro ao processar job da fila (canal %d, tentativa %d): %v", job.channelID(), job.Attempts+1, err)
 		q.handleFailure(ctx, client, raw, job, claim)
 	}
+	timings.observeAndLog(ctx, time.Since(start))
 }
 
 func attemptResult(err error) string {
@@ -502,19 +650,49 @@ func attemptResult(err error) string {
 	}
 }
 
+// finalizeSuccess confirma o job num único round-trip: LRem de
+// processing + release do claim + release do lock distribuído num
+// pipeline só (antes eram 3 comandos sequenciais segurando a
+// cadência do canal). Crash no meio = at-least-once, como antes.
+func (q *MessageQueue) finalizeSuccess(ctx context.Context, client *redis.Client, raw string, claim *channelPostClaim, distLock *cache.DistLock, timings *jobTimings) {
+	if client == nil || raw == "" {
+		if distLock != nil {
+			_ = distLock.Release(ctx)
+		}
+		return
+	}
+	start := time.Now()
+	pipe := client.TxPipeline()
+	pipe.LRem(ctx, ChannelPostProcessingKey, 1, raw)
+	if claim != nil {
+		claim.queueRelease(pipe)
+	}
+	if distLock != nil {
+		distLock.QueueRelease(pipe)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		logger.WarnCtx(ctx, "BOT", "ChannelPost: erro no finalize do job (pode reprocessar após o claim expirar): %v", err)
+	}
+	if timings != nil {
+		timings.finalize = time.Since(start)
+	}
+}
+
+// ack confirma sem lock (caminho de falha, lock já liberado):
+// LRem + claim num pipeline só.
 func (q *MessageQueue) ack(ctx context.Context, client *redis.Client, raw string, job channelPostJob, claim *channelPostClaim) {
 	if client == nil || raw == "" {
 		return
 	}
 	ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := client.LRem(ackCtx, ChannelPostProcessingKey, 1, raw).Err(); err != nil {
-		logger.WarnCtx(ctx, "BOT", "ChannelPost: erro no ack do job %s (pode reprocessar após o claim expirar): %v", job.ID, err)
-	}
-	// Libera só o nosso claim (token): ack atrasado não apaga o claim
-	// de outra instância que assumiu o job após o lease expirar.
+	pipe := client.TxPipeline()
+	pipe.LRem(ackCtx, ChannelPostProcessingKey, 1, raw)
 	if claim != nil {
-		claim.release(ctx)
+		claim.queueRelease(pipe)
+	}
+	if _, err := pipe.Exec(ackCtx); err != nil {
+		logger.WarnCtx(ctx, "BOT", "ChannelPost: erro no ack do job %s (pode reprocessar após o claim expirar): %v", job.ID, err)
 	}
 }
 
@@ -601,12 +779,14 @@ if cur == false or string.sub(cur, 1, string.len(ARGV[2])) == ARGV[2] then
 end
 return 0`)
 
-var channelPostClaimReleaseScript = redis.NewScript(`
+const channelPostClaimReleaseSrc = `
 local cur = redis.call("HGET", KEYS[1], ARGV[1])
 if cur and string.sub(cur, 1, string.len(ARGV[2])) == ARGV[2] then
   return redis.call("HDEL", KEYS[1], ARGV[1])
 end
-return 0`)
+return 0`
+
+var channelPostClaimReleaseScript = redis.NewScript(channelPostClaimReleaseSrc)
 
 // startClaimHeartbeat registra o claim do job e renova até release.
 // Se esta instância morrer, o heartbeat para e o reaper devolve o job
@@ -650,6 +830,16 @@ func (cl *channelPostClaim) release(ctx context.Context) {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = channelPostClaimReleaseScript.Run(rctx, cl.client, []string{ChannelPostClaimsKey}, cl.jobID, cl.token+":").Err()
+	})
+}
+
+// queueRelease enfileira a liberação do claim num pipeline do
+// chamador (finalize/ack num round-trip só). Idempotente como release.
+func (cl *channelPostClaim) queueRelease(pipe redis.Pipeliner) {
+	cl.once.Do(func() {
+		close(cl.done)
+		// Eval (não EVALSHA): script em pipeline não tem fallback NOSCRIPT.
+		pipe.Eval(context.Background(), channelPostClaimReleaseSrc, []string{ChannelPostClaimsKey}, cl.jobID, cl.token+":")
 	})
 }
 
@@ -793,21 +983,10 @@ func channelPostClaimExpired(claimRaw string, now time.Time, lease time.Duration
 
 // cleanupLocalState encolhe os sync.Map históricos: lastProcess velho
 // não espaça mais nada e mutex de canal ocioso pode ser recriado.
-// Só apaga mutex que conseguir travar na hora (ninguém usando); a
-// corrida residual (outro job pegando o mesmo mutex entre TryLock e
-// Delete) só perde a serialização local daquele instante — o lock
-// distribuído continua valendo.
 func (q *MessageQueue) cleanupLocalState(now time.Time) {
 	q.lastProcess.Range(func(key, value any) bool {
 		if ts, ok := value.(time.Time); ok && now.Sub(ts) > time.Hour {
 			q.lastProcess.Delete(key)
-		}
-		return true
-	})
-	q.channelLocks.Range(func(key, value any) bool {
-		if mu, ok := value.(*sync.Mutex); ok && mu.TryLock() {
-			q.channelLocks.Delete(key)
-			mu.Unlock()
 		}
 		return true
 	})
@@ -899,9 +1078,11 @@ func (q *MessageQueue) clearDead(ctx context.Context) (int64, error) {
 	return total, nil
 }
 
-// runWithChannelLock serializa jobs do mesmo canal: mutex local primeiro
-// (reduz contenção no Redis), depois lock distribuído (D2) fail-open.
-func (q *MessageQueue) runWithChannelLock(ctx context.Context, client *redis.Client, job channelPostJob) (err error) {
+// runWithChannelLock executa o job sob o lock distribuído do canal
+// (a serialização local é da lane FIFO). Sucesso/skip finaliza
+// ack+claim+lock num pipeline só ainda sob o lock; falha libera só o
+// lock e o retry/dead-letter acontece fora, como antes.
+func (q *MessageQueue) runWithChannelLock(ctx context.Context, client *redis.Client, job channelPostJob, claim *channelPostClaim, timings *jobTimings) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic no job do canal %d: %v", job.channelID(), r)
@@ -910,60 +1091,84 @@ func (q *MessageQueue) runWithChannelLock(ctx context.Context, client *redis.Cli
 
 	channelID := job.channelID()
 	if channelID == 0 {
-		return q.executor()(ctx, job)
+		execStart := time.Now()
+		err = q.executor()(ctx, job)
+		timings.execute = time.Since(execStart)
+		if err == nil || errors.Is(err, errSkipJob) {
+			q.finalizeSuccess(ctx, client, rawFromCtx(ctx), claim, nil, timings)
+		}
+		return err
 	}
 
-	lockI, _ := q.channelLocks.LoadOrStore(channelID, &sync.Mutex{})
-	localLock := lockI.(*sync.Mutex)
-	localLock.Lock()
-	defer localLock.Unlock()
-
+	var distLock *cache.DistLock
 	if client != nil {
-		distLock, acquired, lockErr := cache.AcquireDistLockWithClient(ctx, client,
+		waitStart := time.Now()
+		lock, acquired, lockErr := cache.AcquireDistLockWithClient(ctx, client,
 			fmt.Sprintf("channelpost:lock:%d:v1", channelID), channelLockTTL, channelLockMaxWait)
+		timings.distWait = time.Since(waitStart)
 		switch {
 		case lockErr != nil:
 			// Fail-open justificado: travar o bot porque o Redis caiu é
-			// pior que perder a serialização entre instâncias; o mutex
+			// pior que perder a serialização entre instâncias; a lane
 			// local continua serializando esta instância.
 			metrics.Inc("channelpost_lock_fail_open_total", "Jobs executados sem lock distribuido de canal (Redis fora ou espera esgotada).", nil)
-			logger.WarnCtx(ctx, "BOT", "ChannelPost: lock distribuído do canal %d indisponível (%v), seguindo com lock local", channelID, lockErr)
+			logger.WarnCtx(ctx, "BOT", "ChannelPost: lock distribuído do canal %d indisponível (%v), seguindo com lane local", channelID, lockErr)
 		case !acquired:
 			metrics.Inc("channelpost_lock_fail_open_total", "Jobs executados sem lock distribuido de canal (Redis fora ou espera esgotada).", nil)
 			logger.WarnCtx(ctx, "BOT", "ChannelPost: espera pelo lock do canal %d esgotada, seguindo sem lock distribuído", channelID)
 		default:
-			defer func() {
-				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				defer cancel()
-				if err := distLock.Release(releaseCtx); err != nil {
-					logger.WarnCtx(ctx, "BOT", "ChannelPost: erro ao liberar lock do canal %d: %v", channelID, err)
-				}
-				if distLock.Lost() {
-					logger.WarnCtx(ctx, "BOT", "ChannelPost: lock do canal %d foi perdido durante o job (TTL expirou)", channelID)
-				}
-			}()
+			distLock = lock
 		}
 	}
 
+	spacingStart := time.Now()
 	q.applyChannelSpacing(ctx, client, channelID)
-	return q.executor()(ctx, job)
+	timings.spacing = time.Since(spacingStart)
+
+	execStart := time.Now()
+	err = q.executor()(ctx, job)
+	timings.execute = time.Since(execStart)
+
+	if err == nil || errors.Is(err, errSkipJob) {
+		q.finalizeSuccess(ctx, client, rawFromCtx(ctx), claim, distLock, timings)
+	} else if distLock != nil {
+		releaseStart := time.Now()
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		if rerr := distLock.Release(releaseCtx); rerr != nil {
+			logger.WarnCtx(ctx, "BOT", "ChannelPost: erro ao liberar lock do canal %d: %v", channelID, rerr)
+		}
+		cancel()
+		if distLock.Lost() {
+			logger.WarnCtx(ctx, "BOT", "ChannelPost: lock do canal %d foi perdido durante o job (TTL expirou)", channelID)
+		}
+		timings.lockRelease = time.Since(releaseStart)
+	}
+	return err
+}
+
+type rawJobKey struct{}
+
+func rawFromCtx(ctx context.Context) string {
+	if raw, ok := ctx.Value(rawJobKey{}).(string); ok {
+		return raw
+	}
+	return ""
 }
 
 // applyChannelSpacing mantém o intervalo mínimo entre jobs do canal.
-// Com Redis, o timestamp é compartilhado entre instâncias; sem, cai para
-// o registro local (comportamento anterior).
+// Com Redis, reserva o slot num script Lua de um round-trip só
+// (antes GET+SET sequenciais); sem, cai para o registro local.
 func (q *MessageQueue) applyChannelSpacing(ctx context.Context, client *redis.Client, channelID int64) {
 	if client != nil {
 		key := fmt.Sprintf("channelpost:last:%d:v1", channelID)
-		if raw, err := client.Get(ctx, key).Result(); err == nil {
-			if ts, perr := strconv.ParseInt(raw, 10, 64); perr == nil {
-				if elapsed := time.Since(time.UnixMilli(ts)); elapsed < channelSpacing {
-					sleepCtx(ctx, channelSpacing-elapsed)
-				}
+		waitMs, err := channelSpacingScript.Run(ctx, client, []string{key}, channelSpacing.Milliseconds()).Int64()
+		if err == nil {
+			if waitMs > 0 {
+				sleepCtx(ctx, time.Duration(waitMs)*time.Millisecond)
 			}
+			return
 		}
-		_ = client.Set(ctx, key, time.Now().UnixMilli(), time.Minute).Err()
-		return
+		// Redis falhou no script: cai para o spacing local abaixo.
 	}
 	if last, ok := q.lastProcess.Load(channelID); ok {
 		if elapsed := time.Since(last.(time.Time)); elapsed < channelSpacing {
@@ -1001,7 +1206,11 @@ func (q *MessageQueue) executePipelineJob(ctx context.Context, job channelPostJo
 	defer cancel()
 	jobCtx = logger.WithUpdateID(jobCtx, int64(job.Update.UpdateID))
 
+	reloadStart := time.Now()
 	channel, err := deps.ChannelService.GetChannelWithRelations(jobCtx, channelID)
+	if t := timingsFromCtx(ctx); t != nil {
+		t.reload = time.Since(reloadStart)
+	}
 	if err != nil {
 		return fmt.Errorf("recarregar canal %d: %w", channelID, err)
 	}
