@@ -220,7 +220,7 @@ func (r *ChannelRepository) UpdateDefaultCaption(ctx context.Context, channelID 
 		Where("owner_channel_id = ?", channelID).
 		Updates(map[string]interface{}{
 			"caption":      caption,
-			"entities":     "",    // limpa entities ao salvar via dashboard
+			"entities":     "[]",  // limpa entities ao salvar via dashboard (jsonb não aceita vazio)
 			"use_entities": false, // desabilita path de entities
 		})
 	return result.RowsAffected, result.Error
@@ -231,7 +231,7 @@ func (r *ChannelRepository) UpdateDefaultCaptionEntities(ctx context.Context, ch
 		Where("owner_channel_id = ?", channelID).
 		Updates(map[string]interface{}{
 			"caption":      caption,
-			"entities":     entities,
+			"entities":     models.NormalizeJSON(entities, "[]"),
 			"use_entities": true,
 		})
 	return result.RowsAffected, result.Error
