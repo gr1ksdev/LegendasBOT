@@ -37,6 +37,8 @@
   --dock-ring: transparent;
   --error-bg: #fef2f2;
   --error-text: #b91c1c;
+  --success-bg: #ecfdf5;
+  --success-text: #047857;
   --radius: 24px;
 }
 
@@ -53,6 +55,8 @@
   --dock-ring: rgba(255, 255, 255, 0.16);
   --error-bg: #402024;
   --error-text: #ffb4ab;
+  --success-bg: #123528;
+  --success-text: #6ee7b7;
 }
 
 html, body {
@@ -69,4 +73,64 @@ html, body {
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
     min-height: 2rem;
   }
+}
+
+/* Prévia formatada da legenda (CaptionPreview), adaptada da legacy
+   para as variáveis do design system novo. */
+.cp-bubble {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--text);
+}
+.cp-bubble strong { font-weight: 900; }
+.cp-bubble em { font-style: italic; }
+.cp-bubble s { text-decoration: line-through; }
+.cp-bubble u { text-decoration: underline; }
+.cp-bubble .cp-spoiler {
+  background: var(--dim);
+  color: transparent;
+  border-radius: 6px;
+  padding: 0 4px;
+}
+.cp-bubble .cp-spoiler:hover { color: inherit; background: var(--surface-soft); }
+.cp-bubble .cp-icode {
+  font-family: ui-monospace, monospace;
+  font-size: 0.88em;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 5px;
+}
+.cp-bubble .cp-pre {
+  font-family: ui-monospace, monospace;
+  font-size: 0.88em;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 6px 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+.cp-bubble .cp-a { color: var(--accent); font-weight: 800; text-decoration: none; }
+.cp-bubble .cp-a:hover { text-decoration: underline; }
+.cp-bubble .cp-bq {
+  border-left: 3px solid var(--accent);
+  padding-left: 10px;
+  margin: 4px 0;
+  color: var(--dim);
+}
+.cp-bubble .cp-li { list-style: none; }
+.cp-bubble .cp-li::before { content: "• "; }
+.cp-bubble .cp-var {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85em;
+  font-weight: 800;
+  color: var(--accent);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 1px 6px;
 }

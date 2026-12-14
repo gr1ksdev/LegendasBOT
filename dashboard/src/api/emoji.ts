@@ -1,6 +1,7 @@
 import { apiFetch } from './client';
 
-/* ===== Emoji History ===== */
+/* Histórico de emojis personalizados do usuário, com cache
+ * compartilhado entre os editores (mesmo comportamento da legacy). */
 
 let cachedEmojiHistory: string[] | null = null;
 let emojiHistoryPromise: Promise<string[]> | null = null;
@@ -13,7 +14,7 @@ export const fetchEmojiHistory = async (): Promise<string[]> => {
 
     emojiHistoryPromise = (async () => {
         try {
-            const response = await apiFetch('/api/emoji/history', { method: 'GET' });
+            const response = (await apiFetch('/api/emoji/history')) as { ids?: string[] } | null;
             cachedEmojiHistory = response?.ids || [];
             return cachedEmojiHistory;
         } catch {

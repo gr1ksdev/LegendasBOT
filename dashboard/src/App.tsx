@@ -3,6 +3,7 @@ import { Captions, Home, LayoutGrid, Moon, Plus, Settings, Sun } from "lucide-re
 import { login } from "./api/auth";
 import { disconnectChannel, fetchChannel, fetchMyChannels, fetchMySchedules } from "./api/channels";
 import { ChannelOverview, ChannelsList } from "./components/Channels";
+import { LegendasTab } from "./components/LegendasTab";
 import type { ChannelDTO, ScheduledPost } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
@@ -11,8 +12,9 @@ import "./types";
 
 /* Nova dashboard do LegendasBOT — casca visual do app de nutrição
  * aprovado (design system, proporções, temas e footer de abas).
- * Passo atual: lista de canais + overview do canal ligados na API.
- * Legendas, botões, config e admin entram nos próximos passos;
+ * Passo atual: lista de canais, overview e aba Legendas (legenda
+ * padrão + New Pack) ligados na API.
+ * Botões, config e admin entram nos próximos passos;
  * a dashboard anterior está em dashboard-legacy/. */
 
 type Tab = "inicio" | "legendas" | "botoes" | "config";
@@ -54,6 +56,10 @@ export default function App() {
   const [schedules, setSchedules] = useState<ScheduledPost[]>([]);
   const [disconnecting, setDisconnecting] = useState(false);
   const [actionError, setActionError] = useState("");
+  // Edição de legenda não salva: a aba fica montada (escondida) ao
+  // trocar de aba, então nada se perde; sair do canal pede confirmação.
+  const [captionsDirty, setCaptionsDirty] = useState(false);
+  const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null);
   const initialChannelId = useRef(routeChannelId());
   const { pref: themePref, setPref: setThemePref, isDark } = useTheme();
 
@@ -146,6 +152,31 @@ export default function App() {
     setTab("inicio");
     setActionError("");
     if (push) window.history.pushState(null, "", "/me/channels");
+  }, []);
+
+  // Sair do canal com legenda editada e não salva pede confirmação
+  // antes de descartar. Trocar de aba não descarta: a aba Legendas
+  // continua montada, só escondida.
+  const guardDiscard = useCallback(
+    (action: () => void) => {
+      if (captionsDirty) setPendingDiscard(() => action);
+      else action();
+    },
+    [captionsDirty],
+  );
+
+  useEffect(() => {
+    if (!captionsDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [captionsDirty]);
+
+  const handleChannelUpdated = useCallback((updated: ChannelDTO) => {
+    setSelected(updated);
+    setChannels((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
   }, []);
 
   // Logado: carrega a lista; se a URL já traz um canal
@@ -270,9 +301,9 @@ export default function App() {
                 channel={selected}
                 schedules={schedules}
                 loading={detailLoading}
-                onBack={() => backToChannels()}
+                onBack={() => guardDiscard(() => backToChannels())}
                 onShortcut={setTab}
-                onDisconnect={() => void handleDisconnect()}
+                onDisconnect={() => guardDiscard(() => void handleDisconnect())}
                 disconnecting={disconnecting}
               />
             )}
@@ -290,10 +321,21 @@ export default function App() {
               </section>
             )}
 
-            {tab === "legendas" && (
+            {auth === "authenticated" && selected && (
+              <div className={tab === "legendas" ? undefined : "hidden"}>
+                <LegendasTab
+                  key={selected.id}
+                  channel={selected}
+                  loading={detailLoading}
+                  onChannelUpdated={handleChannelUpdated}
+                  onDirtyChange={setCaptionsDirty}
+                />
+              </div>
+            )}
+            {tab === "legendas" && !(auth === "authenticated" && selected) && (
               <Placeholder
                 title="Legendas"
-                text={selected ? `A edição da legenda padrão e do New Pack de ${selected.title} entra aqui, num próximo passo.` : "Selecione um canal na aba Início para editar as legendas dele."}
+                text="Selecione um canal na aba Início para editar as legendas dele."
               />
             )}
             {tab === "botoes" && (
@@ -368,6 +410,47 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        {pendingDiscard && (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Descartar alterações não salvas"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center"
+            onClick={() => setPendingDiscard(null)}
+          >
+            <div
+              className="w-full max-w-[400px] rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <p className="font-black text-[var(--text)]">Descartar alterações?</p>
+              <p className="mt-1 text-sm font-semibold leading-relaxed text-[var(--dim)]">
+                Você editou uma legenda e ainda não salvou. Se sair agora, a alteração se perde.
+              </p>
+              <div className="mt-5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDiscard(null)}
+                  className="min-h-[52px] rounded-full bg-[var(--surface-soft)] px-3 font-extrabold text-[var(--text)]"
+                >
+                  Continuar editando
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const action = pendingDiscard;
+                    setPendingDiscard(null);
+                    setCaptionsDirty(false);
+                    action();
+                  }}
+                  className="min-h-[52px] rounded-full bg-[var(--error-text)] font-extrabold text-white"
+                >
+                  Descartar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {composerOpen && (
           <PostComposerSheet onClose={() => setComposerOpen(false)} />

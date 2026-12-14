@@ -1,121 +1,76 @@
-import { useRef, useEffect, useState } from 'react';
-import lottie from 'lottie-web';
+import { useEffect, useState } from "react";
 
 interface Props {
   emojiId: string;
   size?: number;
-  className?: string;
+  /** Caractere alternativo dentro da tag <tg-emoji>, se houver. */
+  fallbackChar?: string;
 }
 
-type EmojiStatus = 'loading' | 'lottie' | 'video' | 'image' | 'fallback';
-
-// EmojiRenderer: loads custom emoji from our API and renders with correct player.
-// - .tgs → Lottie (decompress gzip, play with lottie-web)
-// - .webm → <video> with blob URL
-// - .webp → <img> with blob URL
-export function EmojiRenderer({ emojiId, size = 22, className = '' }: Props) {
-  const [status, setStatus] = useState<EmojiStatus>('loading');
+/* Emoji personalizado vindo de /api/emoji/:id.
+ * .webm vira <video>, .webp/imagem vira <img>. O .tgs (Lottie
+ * animado) da legacy exigia a lib lottie-web, que ficou fora da
+ * nova dashboard para manter o bundle enxuto — nesses casos mostra
+ * o caractere alternativo da tag ou um marcador discreto. O texto
+ * salvo não muda: a tag continua intacta na legenda. */
+export function EmojiRenderer({ emojiId, size = 22, fallbackChar }: Props) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [animData, setAnimData] = useState<Record<string, unknown> | null>(null);
-  const lottieRef = useRef<HTMLDivElement>(null);
-  const animInst = useRef<object | null>(null);
+  const [kind, setKind] = useState<"loading" | "video" | "image" | "fallback">("loading");
 
   useEffect(() => {
-    if (!emojiId) { setStatus('fallback'); return; }
-
+    if (!emojiId) {
+      setKind("fallback");
+      return;
+    }
     let cancelled = false;
-    const apiUrl = `/api/emoji/${emojiId}`;
+    let objectUrl: string | null = null;
 
-    fetch(apiUrl, { credentials: 'same-origin' })
-      .then(async res => {
+    fetch(`/api/emoji/${emojiId}`, { credentials: "same-origin" })
+      .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const contentType = res.headers.get('Content-Type') || '';
+        const contentType = res.headers.get("Content-Type") || "";
         const buf = await res.arrayBuffer();
-
         if (cancelled) return;
-
-        if (contentType.includes('tgsticker')) {
-          // TGS: Lottie gzipado
-          try {
-            const blob = new Blob([buf]);
-            const ds = new DecompressionStream('gzip');
-            const decompressed = await new Response(
-              blob.stream().pipeThrough(ds)
-            ).json();
-            if (!cancelled) {
-              setAnimData(decompressed as Record<string, unknown>);
-              setStatus('lottie');
-            }
-          } catch {
-            if (!cancelled) setStatus('fallback');
-          }
-        } else if (contentType.startsWith('video/')) {
-          const url = URL.createObjectURL(new Blob([buf], { type: contentType }));
-          if (!cancelled) { setBlobUrl(url); setStatus('video'); }
-        } else if (contentType.startsWith('image/')) {
-          const url = URL.createObjectURL(new Blob([buf], { type: contentType }));
-          if (!cancelled) { setBlobUrl(url); setStatus('image'); }
+        if (contentType.includes("tgsticker")) {
+          setKind("fallback");
+        } else if (contentType.startsWith("image/")) {
+          objectUrl = URL.createObjectURL(new Blob([buf], { type: contentType }));
+          setBlobUrl(objectUrl);
+          setKind("image");
         } else {
-          const url = URL.createObjectURL(new Blob([buf], { type: 'video/webm' }));
-          if (!cancelled) { setBlobUrl(url); setStatus('video'); }
+          objectUrl = URL.createObjectURL(
+            new Blob([buf], { type: contentType.startsWith("video/") ? contentType : "video/webm" }),
+          );
+          setBlobUrl(objectUrl);
+          setKind("video");
         }
       })
       .catch(() => {
-        if (!cancelled) setStatus('fallback');
+        if (!cancelled) setKind("fallback");
       });
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
   }, [emojiId]);
 
-  // Init / destroy Lottie
-  useEffect(() => {
-    if (status === 'lottie' && lottieRef.current && animData) {
-      animInst.current = lottie.loadAnimation({
-        container: lottieRef.current,
-        animationData: animData,
-        loop: true,
-        autoplay: true,
-      });
-    }
-    return () => {
-      if (animInst.current) {
-        (animInst.current as { destroy: () => void }).destroy();
-        animInst.current = null;
-      }
-    };
-  }, [status, animData]);
-
-  // Cleanup blob URLs
-  useEffect(() => {
-    return () => { if (blobUrl) URL.revokeObjectURL(blobUrl); };
-  }, [blobUrl]);
-
-  const wrapStyle: React.CSSProperties = {
+  const style: React.CSSProperties = {
     width: size,
     height: size,
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
     flexShrink: 0,
-    verticalAlign: 'middle',
-    margin: '0 1px',
+    verticalAlign: "middle",
+    margin: "0 1px",
+    fontSize: size * 0.72,
+    lineHeight: 1,
   };
 
-  if (status === 'fallback' || !emojiId) {
-    return <span style={wrapStyle} className={className} />;
-  }
-
-  return (
-    <span className={className} style={wrapStyle}>
-      {status === 'loading' && (
-        <span style={{ fontSize: size * 0.5, opacity: 0.3 }}>⋯</span>
-      )}
-
-      {status === 'lottie' && (
-        <div ref={lottieRef} style={{ width: size, height: size }} />
-      )}
-
-      {status === 'video' && blobUrl && (
+  if (kind === "video" && blobUrl) {
+    return (
+      <span style={style} aria-hidden>
         <video
           src={blobUrl}
           autoPlay
@@ -123,18 +78,27 @@ export function EmojiRenderer({ emojiId, size = 22, className = '' }: Props) {
           muted
           playsInline
           style={{ width: size, height: size }}
-          onError={() => setStatus('fallback')}
+          onError={() => setKind("fallback")}
         />
-      )}
-
-      {status === 'image' && blobUrl && (
+      </span>
+    );
+  }
+  if (kind === "image" && blobUrl) {
+    return (
+      <span style={style} aria-hidden>
         <img
           src={blobUrl}
           alt=""
           style={{ width: size, height: size }}
-          onError={() => setStatus('fallback')}
+          onError={() => setKind("fallback")}
         />
-      )}
+      </span>
+    );
+  }
+  const char = fallbackChar?.trim();
+  return (
+    <span style={style} aria-hidden className="text-[var(--dim)]">
+      {kind === "loading" ? "⋯" : char || "◆"}
     </span>
   );
 }

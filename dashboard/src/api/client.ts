@@ -28,7 +28,16 @@ export const apiFetch = async (url: string, options: RequestInit = {}) => {
 
     if (!response.ok) {
         const errBody = await response.text().catch(() => '');
-        throw new ApiError(errBody || `API Error (${response.status})`, response.status);
+        // O backend responde { success: false, message } — mostra a
+        // mensagem limpa, não o JSON cru.
+        let message = errBody;
+        try {
+            const parsed = JSON.parse(errBody) as { message?: string };
+            if (parsed.message) message = parsed.message;
+        } catch {
+            // corpo não-JSON: mantém o texto como veio
+        }
+        throw new ApiError(message || `API Error (${response.status})`, response.status);
     }
 
     if (response.status !== 204) {

@@ -1,18 +1,34 @@
-import { useRef, useState, useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Bold, Italic, Underline, Strikethrough, Code, Terminal,
-  EyeOff, Link2, List, Quote, Undo2, Redo2, Copy, Eraser,
-  AlignLeft, ChevronDown
-} from 'lucide-react';
-import { Button } from './ui/button';
-import { EmojiRenderer } from './EmojiRenderer';
-import { fetchEmojiHistory, getCachedEmojiHistory } from '../api';
+  Bold,
+  ChevronDown,
+  Code,
+  Copy,
+  Eraser,
+  EyeOff,
+  Italic,
+  Link2,
+  List,
+  Quote,
+  Redo2,
+  Strikethrough,
+  Terminal,
+  Underline,
+  Undo2,
+} from "lucide-react";
+import { fetchEmojiHistory, getCachedEmojiHistory } from "../api/emoji";
+import { EmojiRenderer } from "./EmojiRenderer";
+
+/* Editor rico portado da dashboard-legacy, reestilizado no padrão
+ * do app de nutrição. O formato salvo é o mesmo markdown/entities
+ * que o backend já recebe — nada muda no texto gravado. */
 
 interface Props {
   value: string;
   onChange: (val: string) => void;
   rows?: number;
   placeholder?: string;
+  ariaLabel: string;
 }
 
 interface HistoryEntry {
@@ -22,366 +38,341 @@ interface HistoryEntry {
 }
 
 const FORMATS = [
-  { key: 'bold', icon: Bold, label: 'Negrito', wrap: ['*', '*'], placeholder: 'negrito' },
-  { key: 'italic', icon: Italic, label: 'Itálico', wrap: ['_', '_'], placeholder: 'itálico' },
-  { key: 'underline', icon: Underline, label: 'Sublinhado', wrap: ['<u>', '</u>'], placeholder: 'sublinhado' },
-  { key: 'strike', icon: Strikethrough, label: 'Tachado', wrap: ['~~', '~~'], placeholder: 'tachado' },
-  { key: 'mono', icon: Code, label: 'Monoespaço', wrap: ['`', '`'], placeholder: 'código' },
-  { key: 'spoiler', icon: EyeOff, label: 'Spoiler', wrap: ['||', '||'], placeholder: 'spoiler' },
+  { key: "bold", icon: Bold, label: "Negrito", wrap: ["*", "*"], placeholder: "negrito" },
+  { key: "italic", icon: Italic, label: "Itálico", wrap: ["_", "_"], placeholder: "itálico" },
+  { key: "underline", icon: Underline, label: "Sublinhado", wrap: ["<u>", "</u>"], placeholder: "sublinhado" },
+  { key: "strike", icon: Strikethrough, label: "Tachado", wrap: ["~~", "~~"], placeholder: "tachado" },
+  { key: "mono", icon: Code, label: "Monoespaço", wrap: ["`", "`"], placeholder: "código" },
+  { key: "spoiler", icon: EyeOff, label: "Spoiler", wrap: ["||", "||"], placeholder: "spoiler" },
 ] as const;
 
-export function RichTextEditor({ value, onChange, rows = 6, placeholder }: Props) {
+export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLabel }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([{ text: value, selStart: 0, selEnd: 0 }]);
   const [historyIdx, setHistoryIdx] = useState(0);
+  const historyIdxRef = useRef(0);
   const [showMore, setShowMore] = useState(false);
   const [linkMode, setLinkMode] = useState(false);
-  const [linkUrl, setLinkUrl] = useState('');
-  const [linkText, setLinkText] = useState('');
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkText, setLinkText] = useState("");
   const [recentEmojiIds, setRecentEmojiIds] = useState<string[]>(getCachedEmojiHistory());
 
-  // Carrega histórico de emojis do usuário usando cache compartilhado
   useEffect(() => {
-    fetchEmojiHistory().then(ids => {
-      if (ids && ids.length > 0) setRecentEmojiIds(ids);
+    let cancelled = false;
+    void fetchEmojiHistory().then((ids) => {
+      if (!cancelled && ids.length > 0) setRecentEmojiIds(ids);
     });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const pushHistory = useCallback((text: string, selStart: number, selEnd: number) => {
-    setHistory(prev => {
-      const next = [...prev.slice(0, historyIdx + 1), { text, selStart, selEnd }];
-      if (next.length > 50) next.shift();
-      return next;
+    const idx = historyIdxRef.current;
+    setHistory((prev) => {
+      const next = [...prev.slice(0, idx + 1), { text, selStart, selEnd }];
+      return next.length > 50 ? next.slice(next.length - 50) : next;
     });
-    setHistoryIdx(prev => Math.min(prev + 1, 50));
-  }, [historyIdx]);
+    historyIdxRef.current = Math.min(idx + 1, 49);
+    setHistoryIdx(historyIdxRef.current);
+  }, []);
 
-  const applyFormat = useCallback((before: string, after: string, placeholderText: string) => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.focus();
-
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const selected = value.substring(start, end);
-    const text = selected || placeholderText;
-
-    const newValue = value.substring(0, start) + before + text + after + value.substring(end);
-    onChange(newValue);
-    pushHistory(newValue, start + before.length, start + before.length + text.length);
-
-    requestAnimationFrame(() => {
-      ta.selectionStart = start + before.length;
-      ta.selectionEnd = start + before.length + text.length;
-      ta.focus();
-    });
-  }, [value, onChange, pushHistory]);
-
-  const insertCodeBlock = useCallback(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.focus();
-
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const selected = value.substring(start, end) || 'código aqui';
-
-    const block = '```\n' + selected + '\n```';
-    const newValue = value.substring(0, start) + block + value.substring(end);
-    onChange(newValue);
-    pushHistory(newValue, start + 4, start + 4 + selected.length);
-
-    requestAnimationFrame(() => {
-      ta.selectionStart = start + 4;
-      ta.selectionEnd = start + 4 + selected.length;
-      ta.focus();
-    });
-  }, [value, onChange, pushHistory]);
-
-  const insertLink = useCallback(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-
-    const start = ta.selectionStart;
-    const selected = value.substring(start, ta.selectionEnd);
-
-    if (linkMode) {
-      // Apply link
-      const displayText = linkText || selected || 'texto';
-      const url = linkUrl || 'https://';
-      const link = `[${displayText}](${url})`;
-      const newValue = value.substring(0, start) + link + value.substring(ta.selectionEnd);
+  const replaceSelection = useCallback(
+    (build: (selected: string) => { inserted: string; selStart: number; selEnd: number }) => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const { inserted, selStart, selEnd } = build(value.substring(start, end));
+      const newValue = value.substring(0, start) + inserted + value.substring(end);
       onChange(newValue);
-      pushHistory(newValue, start, start + link.length);
-      setLinkMode(false);
-      setLinkUrl('');
-      setLinkText('');
+      pushHistory(newValue, start + selStart, start + selEnd);
       requestAnimationFrame(() => {
-        ta.selectionStart = start;
-        ta.selectionEnd = start + link.length;
         ta.focus();
+        ta.selectionStart = start + selStart;
+        ta.selectionEnd = start + selEnd;
       });
-    } else {
-      setLinkText(selected);
-      setLinkMode(true);
-    }
-  }, [value, onChange, pushHistory, linkMode, linkUrl, linkText]);
+    },
+    [value, onChange, pushHistory],
+  );
 
-  const insertEmoji = useCallback((emojiId: string) => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.focus();
+  const applyFormat = useCallback(
+    (before: string, after: string, placeholderText: string) =>
+      replaceSelection((selected) => {
+        const text = selected || placeholderText;
+        return {
+          inserted: before + text + after,
+          selStart: before.length,
+          selEnd: before.length + text.length,
+        };
+      }),
+    [replaceSelection],
+  );
 
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const tag = `<tg-emoji emoji-id="${emojiId}"> </tg-emoji>`;
-    const newValue = value.substring(0, start) + tag + value.substring(end);
-    onChange(newValue);
-    pushHistory(newValue, start, start + tag.length);
-  }, [value, onChange, pushHistory]);
+  const insertCodeBlock = useCallback(
+    () =>
+      replaceSelection((selected) => {
+        const text = selected || "código aqui";
+        return { inserted: "```\n" + text + "\n```", selStart: 4, selEnd: 4 + text.length };
+      }),
+    [replaceSelection],
+  );
 
-  const insertQuote = useCallback(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.focus();
+  const insertQuote = useCallback(
+    () =>
+      replaceSelection((selected) => {
+        const text = (selected || "citação").split("\n").map((l) => "> " + l).join("\n");
+        return { inserted: text, selStart: 0, selEnd: text.length };
+      }),
+    [replaceSelection],
+  );
 
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const selected = value.substring(start, end) || 'citação';
-    const lines = selected.split('\n').map(l => '> ' + l).join('\n');
-    const newValue = value.substring(0, start) + lines + value.substring(end);
-    onChange(newValue);
-    pushHistory(newValue, start, start + lines.length);
-  }, [value, onChange, pushHistory]);
+  const insertList = useCallback(
+    () =>
+      replaceSelection((selected) => {
+        const text = selected
+          ? selected.split("\n").map((l) => "• " + l).join("\n")
+          : "• item 1\n• item 2\n• item 3";
+        return { inserted: text, selStart: 0, selEnd: text.length };
+      }),
+    [replaceSelection],
+  );
 
-  const insertList = useCallback(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.focus();
-
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const selected = value.substring(start, end);
-    const items = selected ? selected.split('\n').map(l => '• ' + l).join('\n') : '• item 1\n• item 2\n• item 3';
-    const newValue = value.substring(0, start) + items + value.substring(end);
-    onChange(newValue);
-    pushHistory(newValue, start, start + items.length);
-  }, [value, onChange, pushHistory]);
+  const insertEmoji = useCallback(
+    (emojiId: string) =>
+      replaceSelection(() => {
+        const tag = `<tg-emoji emoji-id="${emojiId}"> </tg-emoji>`;
+        return { inserted: tag, selStart: tag.length, selEnd: tag.length };
+      }),
+    [replaceSelection],
+  );
 
   const clearFormatting = useCallback(() => {
     const ta = textareaRef.current;
-    if (!ta) return;
-    ta.focus();
+    if (!ta || ta.selectionStart === ta.selectionEnd) return;
+    replaceSelection((selected) => {
+      const text = selected
+        .replace(/\*(.*?)\*/g, "$1")
+        .replace(/_(.*?)_/g, "$1")
+        .replace(/~~(.*?)~~/g, "$1")
+        .replace(/\|\|(.*?)\|\|/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/<u>(.*?)<\/u>/g, "$1")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/^> /gm, "")
+        .replace(/^• /gm, "");
+      return { inserted: text, selStart: 0, selEnd: text.length };
+    });
+  }, [replaceSelection]);
 
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    if (start === end) return;
+  const openLinkPanel = useCallback(() => {
+    const ta = textareaRef.current;
+    setLinkText(ta ? value.substring(ta.selectionStart, ta.selectionEnd) : "");
+    setLinkUrl("");
+    setLinkMode(true);
+  }, [value]);
 
-    let selected = value.substring(start, end);
-    // Remove common formatting markers
-    selected = selected.replace(/\*(.*?)\*/g, '$1');
-    selected = selected.replace(/_(.*?)_/g, '$1');
-    selected = selected.replace(/~~(.*?)~~/g, '$1');
-    selected = selected.replace(/\|\|(.*?)\|\|/g, '$1');
-    selected = selected.replace(/`([^`]+)`/g, '$1');
-    selected = selected.replace(/<u>(.*?)<\/u>/g, '$1');
-    selected = selected.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
-    selected = selected.replace(/^> /gm, '');
-    selected = selected.replace(/^• /gm, '');
+  const applyLink = useCallback(() => {
+    const displayText = linkText.trim() || "texto";
+    const url = linkUrl.trim() || "https://";
+    replaceSelection(() => {
+      const link = `[${displayText}](${url})`;
+      return { inserted: link, selStart: 0, selEnd: link.length };
+    });
+    setLinkMode(false);
+    setLinkUrl("");
+    setLinkText("");
+  }, [linkText, linkUrl, replaceSelection]);
 
-    const newValue = value.substring(0, start) + selected + value.substring(end);
-    onChange(newValue);
-    pushHistory(newValue, start, start + selected.length);
-  }, [value, onChange, pushHistory]);
+  const restore = useCallback(
+    (entry: HistoryEntry, idx: number) => {
+      onChange(entry.text);
+      historyIdxRef.current = idx;
+      setHistoryIdx(idx);
+      const ta = textareaRef.current;
+      if (ta) {
+        requestAnimationFrame(() => {
+          ta.focus();
+          ta.selectionStart = entry.selStart;
+          ta.selectionEnd = entry.selEnd;
+        });
+      }
+    },
+    [onChange],
+  );
 
   const undo = useCallback(() => {
     if (historyIdx <= 0) return;
     const prev = history[historyIdx - 1];
-    if (prev) {
-      onChange(prev.text);
-      setHistoryIdx(historyIdx - 1);
-      const ta = textareaRef.current;
-      if (ta) {
-        requestAnimationFrame(() => {
-          ta.selectionStart = prev.selStart;
-          ta.selectionEnd = prev.selEnd;
-          ta.focus();
-        });
-      }
-    }
-  }, [history, historyIdx, onChange]);
+    if (prev) restore(prev, historyIdx - 1);
+  }, [history, historyIdx, restore]);
 
   const redo = useCallback(() => {
     if (historyIdx >= history.length - 1) return;
     const next = history[historyIdx + 1];
-    if (next) {
-      onChange(next.text);
-      setHistoryIdx(historyIdx + 1);
-      const ta = textareaRef.current;
-      if (ta) {
-        requestAnimationFrame(() => {
-          ta.selectionStart = next.selStart;
-          ta.selectionEnd = next.selEnd;
-          ta.focus();
-        });
-      }
-    }
-  }, [history, historyIdx, onChange]);
+    if (next) restore(next, historyIdx + 1);
+  }, [history, historyIdx, restore]);
 
-  const copyAll = useCallback(() => {
-    navigator.clipboard?.writeText(value);
-  }, [value]);
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const key = e.key.toLowerCase();
+    if (key === "z") {
       e.preventDefault();
       if (e.shiftKey) redo();
       else undo();
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === 'b') {
+    } else if (key === "b") {
       e.preventDefault();
-      applyFormat('*', '*', 'negrito');
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === 'i') {
+      applyFormat("*", "*", "negrito");
+    } else if (key === "i") {
       e.preventDefault();
-      applyFormat('_', '_', 'itálico');
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === 'u') {
+      applyFormat("_", "_", "itálico");
+    } else if (key === "u") {
       e.preventDefault();
-      applyFormat('<u>', '</u>', 'sublinhado');
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+      applyFormat("<u>", "</u>", "sublinhado");
+    } else if (key === "k") {
       e.preventDefault();
-      insertLink();
+      openLinkPanel();
     }
-  }, [undo, redo, applyFormat, insertLink]);
+  };
+
+  const toolBtn =
+    "flex h-10 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] active:scale-90 disabled:opacity-30";
+  const toolBtnActive = "bg-[var(--surface-soft)] text-[var(--accent)]";
 
   return (
-    <div className="rte-container">
-      {/* Main toolbar */}
-      <div className="rte-toolbar">
-        <div className="rte-toolbar-group">
-          {FORMATS.map(f => (
-            <button
-              key={f.key}
-              className="rte-btn"
-              title={f.label}
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => applyFormat(f.wrap[0], f.wrap[1], f.placeholder)}
-            >
-              <f.icon size={16} />
-            </button>
-          ))}
-        </div>
-
-        <div className="rte-divider" />
-
-        <div className="rte-toolbar-group">
-          <button className="rte-btn" title="Bloco de código" onMouseDown={e => e.preventDefault()} onClick={insertCodeBlock}>
-            <Terminal size={16} />
+    <div className="overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--surface-soft)] focus-within:border-[var(--accent)]">
+      <div
+        role="toolbar"
+        aria-label="Formatação"
+        className="flex flex-wrap items-center gap-0.5 border-b border-[var(--border)] px-1.5 py-1"
+      >
+        {FORMATS.map((f) => (
+          <button
+            key={f.key}
+            type="button"
+            title={f.label}
+            aria-label={f.label}
+            className={toolBtn}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyFormat(f.wrap[0], f.wrap[1], f.placeholder)}
+          >
+            <f.icon size={18} />
           </button>
-          <button className={`rte-btn ${linkMode ? 'rte-btn-active' : ''}`} title="Link [texto](url)" onMouseDown={e => e.preventDefault()} onClick={insertLink}>
-            <Link2 size={16} />
-          </button>
-        </div>
-
-        <div className="rte-divider" />
-
+        ))}
+        <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-[var(--border)]" />
         <button
-          className={`rte-btn rte-btn-more ${showMore ? 'rte-btn-active' : ''}`}
-          title="Mais opções"
-          onClick={() => setShowMore(!showMore)}
+          type="button"
+          title="Bloco de código"
+          aria-label="Bloco de código"
+          className={toolBtn}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={insertCodeBlock}
         >
-          <ChevronDown size={16} className={`transition-transform ${showMore ? 'rotate-180' : ''}`} />
+          <Terminal size={18} />
+        </button>
+        <button
+          type="button"
+          title="Link"
+          aria-label="Inserir link"
+          aria-expanded={linkMode}
+          className={`${toolBtn} ${linkMode ? toolBtnActive : ""}`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => (linkMode ? setLinkMode(false) : openLinkPanel())}
+        >
+          <Link2 size={18} />
+        </button>
+        <button
+          type="button"
+          title="Mais opções"
+          aria-label="Mais opções de formatação"
+          aria-expanded={showMore}
+          className={`${toolBtn} ml-auto ${showMore ? toolBtnActive : ""}`}
+          onClick={() => setShowMore((v) => !v)}
+        >
+          <ChevronDown size={18} className={showMore ? "rotate-180 transition-transform" : "transition-transform"} />
         </button>
       </div>
 
-      {/* Extended toolbar */}
       {showMore && (
-        <div className="rte-toolbar rte-toolbar-extended">
-          <button className="rte-btn" title="Lista" onMouseDown={e => e.preventDefault()} onClick={insertList}>
-            <List size={16} />
+        <div role="toolbar" aria-label="Mais formatação" className="flex flex-wrap items-center gap-0.5 border-b border-[var(--border)] px-1.5 py-1">
+          <button type="button" title="Lista" aria-label="Lista" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={insertList}>
+            <List size={18} />
           </button>
-          <button className="rte-btn" title="Citação" onMouseDown={e => e.preventDefault()} onClick={insertQuote}>
-            <Quote size={16} />
+          <button type="button" title="Citação" aria-label="Citação" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={insertQuote}>
+            <Quote size={18} />
           </button>
-
-          <div className="rte-divider" />
-
-          <button className="rte-btn" title="Desfazer (Ctrl+Z)" onMouseDown={e => e.preventDefault()} onClick={undo} disabled={historyIdx <= 0}>
-            <Undo2 size={16} />
+          <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-[var(--border)]" />
+          <button type="button" title="Desfazer" aria-label="Desfazer" className={toolBtn} disabled={historyIdx <= 0} onMouseDown={(e) => e.preventDefault()} onClick={undo}>
+            <Undo2 size={18} />
           </button>
-          <button className="rte-btn" title="Refazer (Ctrl+Shift+Z)" onMouseDown={e => e.preventDefault()} onClick={redo} disabled={historyIdx >= history.length - 1}>
-            <Redo2 size={16} />
+          <button type="button" title="Refazer" aria-label="Refazer" className={toolBtn} disabled={historyIdx >= history.length - 1} onMouseDown={(e) => e.preventDefault()} onClick={redo}>
+            <Redo2 size={18} />
           </button>
-
-          <div className="rte-divider" />
-
-          <button className="rte-btn" title="Limpar formatação" onMouseDown={e => e.preventDefault()} onClick={clearFormatting}>
-            <Eraser size={16} />
+          <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-[var(--border)]" />
+          <button type="button" title="Limpar formatação" aria-label="Limpar formatação" className={toolBtn} onMouseDown={(e) => e.preventDefault()} onClick={clearFormatting}>
+            <Eraser size={18} />
           </button>
-          <button className="rte-btn" title="Copiar tudo" onMouseDown={e => e.preventDefault()} onClick={copyAll}>
-            <Copy size={16} />
+          <button
+            type="button"
+            title="Copiar tudo"
+            aria-label="Copiar tudo"
+            className={toolBtn}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void navigator.clipboard?.writeText(value)}
+          >
+            <Copy size={18} />
           </button>
         </div>
       )}
 
-      {/* Link insertion panel */}
       {linkMode && (
-        <div className="rte-link-panel">
-          <div className="flex items-center gap-2 mb-2">
-            <Link2 size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-            <span className="text-xs font-semibold" style={{ color: 'var(--accent)' }}>Inserir Link</span>
-          </div>
-          <div className="rte-link-fields">
-            <div className="rte-link-field">
-              <label className="text-[11px] font-medium text-muted-foreground">
-                <AlignLeft size={11} className="inline mr-1" />
-                Texto
-              </label>
-              <input
-                className="rte-link-input"
-                value={linkText}
-                onChange={e => setLinkText(e.target.value)}
-                placeholder="texto do link"
-                autoFocus
-              />
-            </div>
-            <div className="rte-link-field">
-              <label className="text-[11px] font-medium text-muted-foreground">
-                <Link2 size={11} className="inline mr-1" />
-                URL
-              </label>
-              <input
-                className="rte-link-input"
-                value={linkUrl}
-                onChange={e => setLinkUrl(e.target.value)}
-                placeholder="https://"
-              />
-            </div>
-          </div>
-          <div className="flex gap-2 mt-3">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="flex-1"
-              onClick={() => { setLinkMode(false); setLinkUrl(''); setLinkText(''); }}
+        <div className="flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 py-3">
+          <p className="flex items-center gap-1.5 text-sm font-extrabold text-[var(--accent)]">
+            <Link2 size={15} /> Inserir link
+          </p>
+          <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
+            Texto
+            <input
+              value={linkText}
+              onChange={(e) => setLinkText(e.target.value)}
+              placeholder="texto do link"
+              className="min-h-[48px] rounded-[14px] border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-base font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
+            URL
+            <input
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+              placeholder="https://"
+              inputMode="url"
+              className="min-h-[48px] rounded-[14px] border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-base font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setLinkMode(false)}
+              className="min-h-[48px] rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--text)]"
             >
               Cancelar
-            </Button>
-            <Button variant="default" size="sm" className="flex-1" onClick={insertLink}>
+            </button>
+            <button
+              type="button"
+              onClick={applyLink}
+              className="min-h-[48px] rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)]"
+            >
               Inserir
-            </Button>
+            </button>
           </div>
         </div>
       )}
 
-      {/* Textarea */}
       <textarea
         ref={textareaRef}
-        className="rte-textarea"
+        aria-label={ariaLabel}
         value={value}
-        onChange={e => {
+        onChange={(e) => {
           onChange(e.target.value);
           pushHistory(e.target.value, e.target.selectionStart, e.target.selectionEnd);
         }}
@@ -389,18 +380,19 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder }: Props
         rows={rows}
         placeholder={placeholder}
         spellCheck={false}
+        className="block w-full resize-y bg-transparent px-4 py-3.5 font-mono text-base leading-relaxed text-[var(--text)] outline-none placeholder:text-[var(--dim)]"
       />
 
-      {/* Emoji bar — sempre visível abaixo do input */}
       {recentEmojiIds.length > 0 && (
-        <div className="rte-emoji-bar">
-          {recentEmojiIds.slice(-30).map(id => (
+        <div aria-label="Emojis recentes" className="flex max-h-[52px] flex-wrap gap-0.5 overflow-y-auto border-t border-[var(--border)] px-2 py-1.5">
+          {recentEmojiIds.slice(-30).map((id) => (
             <button
               key={id}
               type="button"
-              className="rte-emoji-bar-item"
               title="Inserir emoji"
-              onMouseDown={e => e.preventDefault()}
+              aria-label="Inserir emoji recente"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:scale-90"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => insertEmoji(id)}
             >
               <EmojiRenderer emojiId={id} size={22} />
@@ -408,7 +400,6 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder }: Props
           ))}
         </div>
       )}
-
     </div>
   );
 }
