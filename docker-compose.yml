@@ -4,10 +4,12 @@ services:
     image: redis:alpine
     container_name: redis_freddybot
     restart: always
+    # AOF: fila de broadcast/dedup sobrevivem a restart do container
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
-      - redis-data:/freddybot/data
+      - redis-data:/data
     networks:
       - app-network
 
@@ -22,7 +24,7 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/freddybot/data
+      - postgres_data:/var/lib/postgresql/data
     networks:
       - app-network
 
