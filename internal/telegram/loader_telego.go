@@ -39,7 +39,8 @@ type loaderDeps struct {
 
 func LoadHandlersTelegoWithBH(bh *telegohandler.BotHandler, c *container.AppContainer) {
 	deps := loaderDeps{UserService: c.UserService, CacheService: c.CacheService}
-	// Middlewares
+	// Middlewares (correlação primeiro: update_id no ctx pros demais)
+	bh.Use(middleware.CorrelationMiddlewareTelego())
 	bh.Use(middleware.SaveUserMiddlewareTelego(middleware.NewDeps(c)))
 	bh.Use(middleware.CheckBlacklistMiddlewareTelego(middleware.NewDeps(c)))
 	bh.Use(middleware.CheckMaintenanceMiddlewareTelego(middleware.NewDeps(c)))

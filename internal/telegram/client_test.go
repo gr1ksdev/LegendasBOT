@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/mymmrac/telego"
 	"github.com/redis/go-redis/v9"
 )
@@ -80,6 +82,9 @@ func TestWebhookDedupBlocksSecondSameUpdate(t *testing.T) {
 	}
 	if len(updates) != 1 {
 		t.Fatalf("updates enfileirados = %d, want 1 (segundo é retry duplicado)", len(updates))
+	}
+	if out := metrics.Default.Render(); !strings.Contains(out, `webhook_updates_total{result="duplicate"}`) {
+		t.Errorf("métrica de duplicado não registrada:\n%s", out)
 	}
 
 	// Update diferente passa normalmente.

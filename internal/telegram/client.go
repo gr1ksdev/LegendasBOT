@@ -11,6 +11,7 @@ import (
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/container"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -155,6 +156,8 @@ func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func
 			http.Error(w, "Bad Request", http.StatusBadRequest)
 			return
 		}
+		metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "received"})
+		updCtx := logger.WithUpdateID(r.Context(), int64(update.UpdateID))
 
 		// Dedup: SET NX com TTL de 24h por update_id.
 		var dedupClient *redis.Client
@@ -168,6 +171,8 @@ func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func
 					logger.Warn("BOT", "Dedup de webhook indisponível (fail-open): %v", err)
 				case !ok:
 					// Retry do Telegram de update já aceito: confirma sem reprocessar.
+					metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "duplicate"})
+					logger.WarnCtx(updCtx, "BOT", "Update duplicado descartado (dedup)")
 					w.WriteHeader(http.StatusOK)
 					return
 				default:
@@ -184,10 +189,11 @@ func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func
 			if dedupClient != nil {
 				_ = dedupClient.Del(context.WithoutCancel(r.Context()), dedupKey).Err()
 			}
-			logger.Warn("BOT", "Webhook recusado: fila de updates cheia")
+			metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "rejected_full"})
+			logger.WarnCtx(updCtx, "BOT", "Webhook recusado: fila de updates cheia")
 			http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		logger.Bot("✅ Webhook processado com sucesso")
+		logger.BotCtx(updCtx, "✅ Webhook processado com sucesso")
 	})
 }

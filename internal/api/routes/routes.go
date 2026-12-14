@@ -14,7 +14,9 @@ import (
 )
 
 func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
+	r.Use(middleware.RequestID())
 	r.Use(gin.Recovery())
+	r.Use(middleware.Metrics())
 	r.Use(middleware.ErrorHandler())
 
 	api := r.Group("/api")

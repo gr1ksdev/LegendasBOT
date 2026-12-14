@@ -1,0 +1,3676 @@
+# Contrato OpenAPI 3.1 da API do LegendasBOT.
+# Fonte da verdade: internal/api/routes/routes.go + controllers/types/dto/models.
+# Ao adicionar/remover rota em RegisterRoutes, atualize este arquivo
+# (o teste de contrato compara spec x rotas registradas).
+openapi: 3.1.0
+info:
+  title: LegendasBOT API
+  version: 2.0.0
+  description: 'API HTTP do LegendasBOT (FreddyBot V2, tag v2.0.0) usada pelo dashboard/Mini App.
+
+
+    Autenticação: JWT emitido em `POST /api/login` no cookie HttpOnly `token`; o middleware aceita o cookie
+    `token` ou o header `Authorization: Bearer <jwt>` (cookie tem prioridade). Roles derivadas do banco
+    a cada request: `user`, `admin`, `owner`. Usuário na blacklist recebe 403 em qualquer rota autenticada.
+
+
+    Envelope padrão: `{success, message, data}` (`message`/`data` omitidos quando vazios); erros usam
+    `{success: false, message}`. Exceções sem envelope: `/healthz`, `/readyz`, `/api/ping`, `/api/emoji/history`,
+    binarios (photo/emoji/separator/media-proxy) e os erros `{error}` do media-proxy.
+
+
+    Limites globais em `/api/*`: rate limit de 120 req/mín por IP (429) e corpo máximo de 1 MiB (413).
+    Erros de service não mapeados sobem pelo ErrorHandler com o código do AppError ou 500 genérico.
+
+
+    Fora deste spec: o dashboard estático servido pelo mesmo processo e o `POST /webhook` do Telegram
+    (updates do bot, não e API de cliente).'
+servers:
+- url: /
+  description: Mesma origem do dashboard
+tags:
+- name: Health
+- name: Auth
+- name: User
+- name: Emoji
+- name: Templates
+- name: PostTemplates
+- name: Schedule
+- name: Channel
+- name: Captions
+- name: Buttons
+- name: CustomCaptions
+- name: CaptionTemplates
+- name: Separator
+- name: Admin
+- name: Observability
+security:
+- bearerAuth: []
+paths:
+  /healthz:
+    get:
+      tags:
+      - Health
+      operationId: healthz
+      summary: Liveness do processo
+      responses:
+        '200':
+          description: Processo vivo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+      security: []
+  /readyz:
+    get:
+      tags:
+      - Health
+      operationId: readyz
+      summary: Prontidão (banco + Redis)
+      responses:
+        '200':
+          description: Pronto para trafego
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessStatus'
+        '503':
+          description: Banco ou Redis indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessStatus'
+      security: []
+  /openapi.yaml:
+    get:
+      tags:
+      - Observability
+      operationId: getOpenAPISpec
+      summary: Este contrato OpenAPI
+      responses:
+        '200':
+          description: Spec OpenAPI 3.1 em YAML
+          content:
+            application/yaml:
+              schema:
+                type: string
+      security: []
+  /metrics:
+    get:
+      tags:
+      - Observability
+      operationId: getMetrics
+      summary: Métricas Prometheus
+      responses:
+        '200':
+          description: Exposição de métricas em texto (formato Prometheus)
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401': &id009
+          $ref: '#/components/responses/Unauthorized'
+        '403': &id010
+          $ref: '#/components/responses/Forbidden'
+      description: Exige JWT com role admin ou owner.
+      x-required-role: &id011
+      - admin
+      - owner
+  /api/login:
+    post:
+      tags:
+      - Auth
+      operationId: login
+      summary: Login via Telegram Mini App (initData)
+      responses:
+        '200':
+          description: Login realizado; JWT emitido no cookie `token` (HttpOnly, 12h)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/LoginData'
+          headers:
+            Set-Cookie:
+              description: Cookie `token` HttpOnly com o JWT (Max-Age 43200; SameSite=None+Secure fora
+                de dev, Lax em dev)
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      description: 'Valida o initData do Telegram (header `x-telegram-init-data`, expira em 3600s) e confere
+        que o `user.id` do initData e igual ao `userID` do corpo. Emite JWT de 12h no cookie `token`.
+        Rate limit estrito: 15/mín por IP.'
+      parameters:
+      - $ref: '#/components/parameters/TelegramInitData'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      security: []
+  /api/log/client-error:
+    post:
+      tags:
+      - Auth
+      operationId: logClientError
+      summary: Log de erro do frontend
+      responses:
+        '204':
+          description: Erro registrado (fire-and-forget)
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      description: 'Sem auth (captura erros antes do login). Limite próprio: 20/mín por IP, corpo máx.
+        16 KiB.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Payload livre do frontend; o corpo bruto (máx. 16 KiB) e apenas logado, sem
+                validação de campos.
+      security: []
+  /api/ping:
+    get:
+      tags:
+      - User
+      operationId: ping
+      summary: Ping autenticado
+      responses:
+        '200':
+          description: Pong
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PingResponse'
+        '401': &id001
+          $ref: '#/components/responses/Unauthorized'
+  /api/me/channels:
+    get:
+      tags:
+      - User
+      operationId: getMyChannels
+      summary: Canais do usuário autenticado
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ChannelDTO'
+        '401': *id001
+      description: '`data` pode vir `null` quando o usuário não tem canais (slice nil no controller).'
+  /api/user/info/{userParams}:
+    get:
+      tags:
+      - User
+      operationId: getUserInfo
+      summary: Buscar usuário por ID ou username
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/UserLookupDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - name: userParams
+        in: path
+        required: true
+        description: ID numérico do Telegram ou username (mín. 5 caracteres)
+        schema:
+          type: string
+          minLength: 5
+  /api/channel/transfer:
+    post:
+      tags:
+      - User
+      operationId: transferChannel
+      summary: Transferir canal para novo dono
+      responses:
+        '200':
+          description: Dono migrado com sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      description: O novo dono precisa ter iniciado o bot, não ser o próprio bot nem o dono atual e ser
+        administrador/criador do canal no Telegram. Admin/owner pode transferir canal de terceiros.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferChannelRequest'
+  /api/emoji/history:
+    get:
+      tags:
+      - Emoji
+      operationId: listEmojiHistory
+      summary: IDs de emojis já usados pelo usuário
+      responses:
+        '200':
+          description: Lista de IDs (sem envelope)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: private, max-age=300
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmojiHistory'
+        '401': *id001
+      description: Em erro interno retorna 200 com `ids` vazio.
+  /api/emoji/{id}:
+    get:
+      tags:
+      - Emoji
+      operationId: serveEmoji
+      summary: Arquivo do emoji customizado
+      responses:
+        '200':
+          description: Binário do emoji
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: public, max-age=86400
+            X-Emoji-Format:
+              schema:
+                type: string
+              description: 'Extensao real: .webp, .webm ou .tgs'
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            video/webm:
+              schema:
+                type: string
+                format: binary
+            application/x-tgsticker:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: 'ID numérico do emoji, com extensão opcional (ex.: `123` ou `123.tgs`); se a extensão
+          não bater com o arquivo, 404'
+        schema:
+          type: string
+          pattern: ^\d+(\.[a-z0-9]{1,5})?$
+  /api/me/templates:
+    get:
+      tags:
+      - Templates
+      operationId: listMyTemplates
+      summary: Listar templates de legenda do usuário
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UserCaptionTemplate'
+        '401': *id001
+    post:
+      tags:
+      - Templates
+      operationId: createMyTemplate
+      summary: Criar template de legenda
+      responses:
+        '201':
+          description: Template criado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/UserCaptionTemplate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCaptionTemplateRequest'
+  /api/me/templates/{id}:
+    get:
+      tags:
+      - Templates
+      operationId: getMyTemplate
+      summary: Obter template do usuário
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/UserCaptionTemplate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/TemplateId'
+    put:
+      tags:
+      - Templates
+      operationId: updateMyTemplate
+      summary: Atualizar template do usuário
+      responses:
+        '200':
+          description: Template atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/TemplateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCaptionTemplateRequest'
+    delete:
+      tags:
+      - Templates
+      operationId: deleteMyTemplate
+      summary: Excluir template do usuário
+      responses:
+        '200':
+          description: Template excluído
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '401': *id001
+      parameters:
+      - $ref: '#/components/parameters/TemplateId'
+  /api/me/templates/{id}/buttons:
+    post:
+      tags:
+      - Templates
+      operationId: createMyTemplateButton
+      summary: Adicionar botão ao template
+      responses:
+        '201':
+          description: Botão adicionado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/UserCaptionTemplateButton'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/TemplateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ButtonCreateRequest'
+  /api/me/templates/{id}/buttons/{buttonId}:
+    put:
+      tags:
+      - Templates
+      operationId: updateMyTemplateButton
+      summary: Atualizar botão do template
+      responses:
+        '200':
+          description: Botão atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/TemplateId'
+      - $ref: '#/components/parameters/ButtonId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ButtonCreateRequest'
+    delete:
+      tags:
+      - Templates
+      operationId: deleteMyTemplateButton
+      summary: Remover botão do template
+      responses:
+        '200':
+          description: Botão removido
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/TemplateId'
+      - $ref: '#/components/parameters/ButtonId'
+  /api/me/templates/{id}/layout:
+    put:
+      tags:
+      - Templates
+      operationId: updateMyTemplateLayout
+      summary: Reordenar botões do template
+      responses:
+        '200':
+          description: Layout atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/TemplateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLayoutRequest'
+  /api/me/post-templates:
+    get:
+      tags:
+      - PostTemplates
+      operationId: listPostTemplates
+      summary: Listar rascunhos do PostBuilder
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UserPostTemplate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags:
+      - PostTemplates
+      operationId: savePostTemplate
+      summary: Salvar sessão atual do PostBuilder como rascunho
+      responses:
+        '201':
+          description: Rascunho salvo
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/UserPostTemplate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      description: Salva o estado atual da sessão do PostBuilder (cache); 400 se não houver sessão ativa.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveTemplateRequest'
+  /api/me/post-templates/{id}:
+    delete:
+      tags:
+      - PostTemplates
+      operationId: deletePostTemplate
+      summary: Excluir rascunho
+      responses:
+        '200':
+          description: Rascunho excluído
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      parameters:
+      - $ref: '#/components/parameters/PostTemplateId'
+  /api/me/post-templates/{id}/load:
+    post:
+      tags:
+      - PostTemplates
+      operationId: loadPostTemplate
+      summary: Carregar rascunho na sessão do PostBuilder
+      responses:
+        '200':
+          description: Rascunho carregado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/PostBuilderState'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      description: Grava o estado no cache da sessão (menu/prompt/step zerados) e o devolve em `data`.
+      parameters:
+      - $ref: '#/components/parameters/PostTemplateId'
+  /api/schedule:
+    get:
+      tags:
+      - Schedule
+      operationId: listSchedules
+      summary: Agendamentos do usuário
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ScheduledPost'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags:
+      - Schedule
+      operationId: createSchedule
+      summary: Criar agendamento a partir da sessão do PostBuilder
+      responses:
+        '200':
+          description: Agendamento criado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ScheduledPost'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      description: O conteúdo do post vem da sessão atual do PostBuilder no cache (400 se expirada). Retorna
+        200, não 201. `scheduledAt`/`repeatUntil` em RFC 3339.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScheduleRequest'
+  /api/schedule/{id}:
+    get:
+      tags:
+      - Schedule
+      operationId: getSchedule
+      summary: Obter agendamento
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ScheduledPost'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+    delete:
+      tags:
+      - Schedule
+      operationId: deleteSchedule
+      summary: Excluir agendamento
+      responses:
+        '200':
+          description: Agendamento removido
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+    patch:
+      tags:
+      - Schedule
+      operationId: editSchedule
+      summary: Editar agendamento (parcial)
+      responses:
+        '200':
+          description: Agendamento atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      description: Aplica apenas os campos presentes. `nextRunAt` em RFC 3339.
+      parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditScheduleRequest'
+  /api/schedule/{id}/status:
+    put:
+      tags:
+      - Schedule
+      operationId: updateScheduleStatus
+      summary: Pausar/retomar/cancelar agendamento
+      responses:
+        '200':
+          description: Status atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateScheduleStatusRequest'
+  /api/channel/{channelId}:
+    get:
+      tags:
+      - Channel
+      operationId: getChannel
+      summary: Detalhes do canal e do dono
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ChannelWithOwner'
+        '400': &id002
+          $ref: '#/components/responses/BadRequest'
+        '401': &id003
+          $ref: '#/components/responses/Unauthorized'
+        '403': &id004
+          $ref: '#/components/responses/Forbidden'
+        '404': &id005
+          $ref: '#/components/responses/NotFound'
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      x-channel-access: owner-or-admin
+    delete:
+      tags:
+      - Channel
+      operationId: disconnectChannel
+      summary: Desconectar canal
+      responses:
+        '204':
+          description: Canal desconectado
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/photo:
+    get:
+      tags:
+      - Channel
+      operationId: getChannelPhoto
+      summary: Foto do canal (proxy com cache/ETag)
+      responses:
+        '200':
+          description: Foto do canal (binário)
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+              description: public, max-age=86400, stale-while-revalidate=604800
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: Não modificado (If-None-Match confere com o ETag)
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+        Content-Type segue a extensão do arquivo no Telegram (fallback image/jpeg).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/IfNoneMatch'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/caption:
+    put:
+      tags:
+      - Captions
+      operationId: updateDefaultCaption
+      summary: Atualizar legenda padrão
+      responses:
+        '200': &id006
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/RowsAffected'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptionDefaultUpdateRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/newpackcaption:
+    put:
+      tags:
+      - Captions
+      operationId: updateNewPackCaption
+      summary: Atualizar legenda de novos packs
+      responses:
+        '200': *id006
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewPackCaptionUpdateRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/reactions:
+    put:
+      tags:
+      - Captions
+      operationId: updateReactions
+      summary: Atualizar reações (texto)
+      responses:
+        '200': *id006
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReactionsUpdateRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/reactions/active:
+    put:
+      tags:
+      - Captions
+      operationId: updateReactionsActive
+      summary: Ativar/desativar reações
+      responses:
+        '200': &id007
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: integer
+                    format: int64
+                    description: Linhas afetadas (retorno cru do service)
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReactionsActiveRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/reactions/position:
+    put:
+      tags:
+      - Captions
+      operationId: updateReactionPosition
+      summary: Posição das reações
+      responses:
+        '200': *id006
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReactionPositionUpdateRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/native-reactions:
+    put:
+      tags:
+      - Captions
+      operationId: updateNativeReactions
+      summary: Atualizar reações nativas
+      responses:
+        '200':
+          description: Reações nativas atualizadas
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NativeReactionsUpdateRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/native-reactions/mode:
+    put:
+      tags:
+      - Captions
+      operationId: updateNativeReactionMode
+      summary: Modo das reações nativas
+      responses:
+        '200':
+          description: Modo atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NativeReactionModeRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/native-reactions/enabled:
+    put:
+      tags:
+      - Captions
+      operationId: updateNativeReactionsEnabled
+      summary: Ativar/desativar reações nativas
+      responses:
+        '200':
+          description: Reações nativas ativadas/desativadas
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NativeReactionsEnabledRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/dynamic-links:
+    put:
+      tags:
+      - Captions
+      operationId: updateDynamicLinks
+      summary: Configurar links dinâmicos
+      responses:
+        '200':
+          description: Ecoa o corpo recebido
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/DynamicLinksRequest'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DynamicLinksRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/caption/permissions:
+    put:
+      tags:
+      - Captions
+      operationId: updateCaptionPermissions
+      summary: Permissões da legenda por tipo de mídia
+      responses:
+        '200': *id007
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+        Corpo limitado a 64 KiB neste endpoint.
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMessagePermissionRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/buttons/permissions:
+    put:
+      tags:
+      - Buttons
+      operationId: updateButtonsPermissions
+      summary: Permissões dos botões por tipo de mídia
+      responses:
+        '200': *id007
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+        Corpo limitado a 64 KiB neste endpoint.
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateButtonsPermissionRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/buttons:
+    post:
+      tags:
+      - Buttons
+      operationId: createChannelButton
+      summary: Criar botão padrão do canal
+      responses:
+        '200':
+          description: Botão criado (retorna 200, não 201)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ButtonDTO'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ButtonCreateRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/buttons/{buttonId}:
+    put:
+      tags:
+      - Buttons
+      operationId: updateChannelButton
+      summary: Atualizar botão padrão
+      responses:
+        '200': *id006
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/ButtonId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ButtonCreateRequest'
+      x-channel-access: owner-or-admin
+    delete:
+      tags:
+      - Buttons
+      operationId: deleteChannelButton
+      summary: Excluir botão padrão
+      responses:
+        '200':
+          description: Botão deletado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/ButtonId'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/buttons/layout:
+    put:
+      tags:
+      - Buttons
+      operationId: updateChannelButtonsLayout
+      summary: Reordenar botões padrão
+      responses:
+        '200': &id008
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/LayoutTotal'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+        Rota literal `layout`; não confundir com `{buttonId}`.
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLayoutRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/custom-captions:
+    post:
+      tags:
+      - CustomCaptions
+      operationId: createCustomCaption
+      summary: Criar legenda customizada
+      responses:
+        '201':
+          description: Custom caption criada
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/CustomCaptionDTO'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCustomCaptionRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/custom-captions/{captionId}:
+    put:
+      tags:
+      - CustomCaptions
+      operationId: updateCustomCaption
+      summary: Atualizar legenda customizada
+      responses:
+        '200': *id006
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/CaptionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCustomCaptionRequest'
+      x-channel-access: owner-or-admin
+    delete:
+      tags:
+      - CustomCaptions
+      operationId: deleteCustomCaption
+      summary: Excluir legenda customizada
+      responses:
+        '200':
+          description: Custom caption deletada
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/CaptionId'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/custom-captions/{captionId}/buttons:
+    post:
+      tags:
+      - CustomCaptions
+      operationId: createCustomCaptionButton
+      summary: Criar botão da legenda customizada
+      responses:
+        '201':
+          description: Botão criado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ButtonDTO'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/CaptionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ButtonCreateRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/custom-captions/{captionId}/buttons/{buttonId}:
+    put:
+      tags:
+      - CustomCaptions
+      operationId: updateCustomCaptionButton
+      summary: Atualizar botão da legenda customizada
+      responses:
+        '200': *id006
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/CaptionId'
+      - $ref: '#/components/parameters/ButtonId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ButtonCreateRequest'
+      x-channel-access: owner-or-admin
+    delete:
+      tags:
+      - CustomCaptions
+      operationId: deleteCustomCaptionButton
+      summary: Excluir botão da legenda customizada
+      responses:
+        '200':
+          description: Botão deletado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/CaptionId'
+      - $ref: '#/components/parameters/ButtonId'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/custom-captions/{captionId}/layout:
+    put:
+      tags:
+      - CustomCaptions
+      operationId: updateCustomCaptionLayout
+      summary: Reordenar botões da legenda customizada
+      responses:
+        '200': *id008
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/CaptionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCustomCaptionLayoutRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/caption-templates:
+    get:
+      tags:
+      - CaptionTemplates
+      operationId: listCaptionTemplates
+      summary: Listar templates salvos do usuário
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CaptionTemplateListItem'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+        Lista os templates do usuário autenticado (mesma base dos rascunhos); `data` pode vir `null` se
+        vazio.
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      x-channel-access: owner-or-admin
+    post:
+      tags:
+      - CaptionTemplates
+      operationId: saveCaptionTemplate
+      summary: Salvar snapshot das legendas do canal como template
+      responses:
+        '201':
+          description: Template salvo
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/CaptionTemplateSaved'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveTemplateRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/caption-templates/{templateId}:
+    get:
+      tags:
+      - CaptionTemplates
+      operationId: getCaptionTemplate
+      summary: Obter template salvo
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/CaptionTemplateDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/CaptionTemplateId'
+      x-channel-access: owner-or-admin
+    delete:
+      tags:
+      - CaptionTemplates
+      operationId: deleteCaptionTemplate
+      summary: Excluir template salvo
+      responses:
+        '200':
+          description: Template excluído
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/CaptionTemplateId'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/caption-templates/{templateId}/apply:
+    post:
+      tags:
+      - CaptionTemplates
+      operationId: applyCaptionTemplate
+      summary: Aplicar template ao canal
+      responses:
+        '200':
+          description: Template aplicado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+        Substitui a legenda padrão e as custom captions do canal pelo snapshot do template.
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - $ref: '#/components/parameters/CaptionTemplateId'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/separator:
+    get:
+      tags:
+      - Separator
+      operationId: getSeparatorByChannel
+      summary: Separador atual do canal
+      responses:
+        '200':
+          description: '`data: null` quando o canal não tem separador'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    oneOf:
+                    - $ref: '#/components/schemas/SeparatorInfo'
+                    - type: 'null'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      x-channel-access: owner-or-admin
+    put:
+      tags:
+      - Separator
+      operationId: updateSeparator
+      summary: Criar/atualizar separador do canal
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/MessageData'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSeparatorRequest'
+      x-channel-access: owner-or-admin
+    delete:
+      tags:
+      - Separator
+      operationId: deleteSeparator
+      summary: Remover separador do canal
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/MessageData'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/separator/{separatorId}:
+    get:
+      tags:
+      - Separator
+      operationId: getSeparatorFile
+      summary: Arquivo do sticker separador
+      responses:
+        '200':
+          description: Binário do sticker (Content-Type pela extensão; fallback application/octet-stream)
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: inline; filename=sticker<ext>
+          content:
+            video/webm:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
+      description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+        Formato .tgs retorna 501; arquivo acima de 10 MiB retorna 413.
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - name: separatorId
+        in: path
+        required: true
+        schema:
+          type: string
+      x-channel-access: owner-or-admin
+  /api/admin/overview:
+    get:
+      tags:
+      - Admin
+      operationId: adminOverview
+      summary: Visão geral (usuários + canais, models crus)
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/AdminOverview'
+        '401': *id009
+        '403': *id010
+      x-required-role: *id011
+  /api/admin/users:
+    get:
+      tags:
+      - Admin
+      operationId: adminListUsers
+      summary: Todos os usuários com canais (model cru)
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+        '401': *id009
+        '403': *id010
+      x-required-role: *id011
+  /api/admin/channels:
+    get:
+      tags:
+      - Admin
+      operationId: adminListChannels
+      summary: Todos os canais (DTO)
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ChannelDTO'
+        '401': *id009
+        '403': *id010
+      description: '`data` pode vir `null` quando não ha canais.'
+      x-required-role: *id011
+  /api/admin/notice:
+    post:
+      tags:
+      - Admin
+      operationId: adminSendNotice
+      summary: Broadcast (aviso) assíncrono
+      responses:
+        '200':
+          description: Broadcast iniciado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id009
+        '403': *id010
+      description: Responde de imediato e enfileira o envio em background (fila durável no Redis).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoticeRequest'
+      x-required-role: *id011
+  /api/admin/config:
+    get:
+      tags:
+      - Admin
+      operationId: adminGetConfig
+      summary: Configuração global do bot
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ServerConfig'
+        '401': *id009
+        '403': *id010
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-required-role: *id011
+    put:
+      tags:
+      - Admin
+      operationId: adminUpdateConfig
+      summary: Atualizar configuração global
+      responses:
+        '200':
+          description: Configurações atualizadas
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ServerConfig'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id009
+        '403': *id010
+        '500':
+          $ref: '#/components/responses/InternalError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateConfigRequest'
+      x-required-role: *id011
+  /api/admin/media-proxy/{fileId}:
+    get:
+      tags:
+      - Admin
+      operationId: adminMediaProxy
+      summary: Proxy de mídia do Telegram por fileId
+      responses:
+        '200':
+          description: Binário da mídia; Content-Type copiado do Telegram (fallback application/octet-stream)
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+              description: public, max-age=31536000, immutable
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: Não modificado (If-None-Match confere)
+        '400':
+          $ref: '#/components/responses/MediaErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/MediaErrorResponse'
+        '500':
+          $ref: '#/components/responses/MediaErrorResponse'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+      description: 'Erros deste endpoint usam `{error: string}`, fora do envelope padrão. Limite de 20
+        MiB.'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IfNoneMatch'
+      x-required-role: *id011
+  /api/admin/audit/checkbot:
+    get:
+      tags:
+      - Admin
+      operationId: adminCheckBotAudit
+      summary: Canais onde o bot e admin, agrupados por dono
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditResult'
+        '401': *id009
+        '403': *id010
+      description: Consulta o Telegram canal a canal (4 workers); pode demorar com muitos canais.
+      x-required-role: *id011
+  /api/admin/logs:
+    get:
+      tags:
+      - Admin
+      operationId: adminListLogs
+      summary: Logs de eventos de canal (paginado)
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ChannelEventListResult'
+        '401': *id009
+        '403': *id010
+      description: Valores inválidos de filtro numérico/data sao ignorados (viram zero/sem filtro), sem
+        erro 400.
+      parameters:
+      - name: channelId
+        in: query
+        required: false
+        description: Filtra por canal
+        schema:
+          type: integer
+          format: int64
+      - name: ownerId
+        in: query
+        required: false
+        description: Filtra por dono do canal
+        schema:
+          type: integer
+          format: int64
+      - name: actorId
+        in: query
+        required: false
+        description: Filtra por autor do evento
+        schema:
+          type: integer
+          format: int64
+      - name: source
+        in: query
+        required: false
+        description: 'Origem do evento (ex.: channel_post, post_builder)'
+        schema:
+          type: string
+      - name: eventType
+        in: query
+        required: false
+        description: Tipo do evento
+        schema:
+          type: string
+      - name: status
+        in: query
+        required: false
+        description: Status (success, error, skipped, info)
+        schema:
+          type: string
+      - name: sessionId
+        in: query
+        required: false
+        description: Sessão do PostBuilder
+        schema:
+          type: string
+      - name: q
+        in: query
+        required: false
+        description: Busca textual livre
+        schema:
+          type: string
+      - name: dateFrom
+        in: query
+        required: false
+        description: Início do período (RFC 3339 ou YYYY-MM-DD)
+        schema:
+          type: string
+      - name: dateTo
+        in: query
+        required: false
+        description: Fim do período (RFC 3339 ou YYYY-MM-DD)
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 50
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 0
+      x-required-role: *id011
+    delete:
+      tags:
+      - Admin
+      operationId: adminDeleteLogs
+      summary: Apagar todos os logs
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/LogsDeleted'
+        '401': *id009
+        '403': *id010
+      x-required-role: *id011
+  /api/admin/audit/bulk-delete:
+    post:
+      tags:
+      - Admin
+      operationId: adminBulkDeleteChannels
+      summary: Desconectar vários canais de um usuário
+      responses:
+        '200':
+          description: Todos excluídos
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/BulkDeleteResult'
+        '207':
+          description: Exclusão parcial; ver failedIds
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/BulkDeleteResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id009
+        '403': *id010
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkDeleteRequest'
+      x-required-role: *id011
+  /api/admin/users/{userId}/admin:
+    post:
+      tags:
+      - Admin
+      operationId: adminToggleUserAdmin
+      summary: Alternar flag de admin do usuário
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                    - isAdmin
+                    properties:
+                      isAdmin:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id009
+        '403': *id010
+      description: Sem corpo; alterna (toggle) o valor atual e devolve o novo.
+      parameters:
+      - $ref: '#/components/parameters/UserId'
+      x-required-role: *id011
+  /api/admin/users/{userId}/blacklist:
+    post:
+      tags:
+      - Admin
+      operationId: adminToggleUserBlacklist
+      summary: Alternar blacklist do usuário
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                    - isBlacklisted
+                    properties:
+                      isBlacklisted:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id009
+        '403': *id010
+      description: Sem corpo; alterna (toggle) o valor atual e devolve o novo.
+      parameters:
+      - $ref: '#/components/parameters/UserId'
+      x-required-role: *id011
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'JWT de 12h. Na pratica o cliente usa o cookie HttpOnly `token` emitido no login; o
+        middleware também aceita `Authorization: Bearer <jwt>` como fallback.'
+  parameters:
+    ChannelId:
+      name: channelId
+      in: path
+      required: true
+      description: 'ID do canal no Telegram (negativo, ex.: -1001234567890)'
+      schema: &id013
+        type: integer
+        format: int64
+    ButtonId:
+      name: buttonId
+      in: path
+      required: true
+      schema: &id012
+        type: string
+    CaptionId:
+      name: captionId
+      in: path
+      required: true
+      schema: *id012
+    TemplateId:
+      name: id
+      in: path
+      required: true
+      description: ID do template de legenda do usuário
+      schema: *id012
+    PostTemplateId:
+      name: id
+      in: path
+      required: true
+      description: ID do rascunho do PostBuilder
+      schema: *id012
+    ScheduleId:
+      name: id
+      in: path
+      required: true
+      description: ID do agendamento
+      schema: *id012
+    CaptionTemplateId:
+      name: templateId
+      in: path
+      required: true
+      schema: *id012
+    UserId:
+      name: userId
+      in: path
+      required: true
+      description: ID do usuário no Telegram
+      schema: *id013
+    TelegramInitData:
+      name: x-telegram-init-data
+      in: header
+      required: true
+      description: initData assinado do Telegram Mini App
+      schema: *id012
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: ETag recebido antes; se conferir, responde 304
+      schema: *id012
+  responses:
+    BadRequest:
+      description: Dados inválidos / ID inválido
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Sem JWT valido, sessão expirada ou usuário inexistente
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Sem permissão (role, dono do canal ou blacklist)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Recurso não encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PayloadTooLarge:
+      description: Corpo/arquivo acima do limite
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: Rate limit excedido
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: Erro interno
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    BadGateway:
+      description: Falha ao baixar arquivo do Telegram
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable:
+      description: Serviço indisponível
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotImplemented:
+      description: Formato não suportado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    MediaErrorResponse:
+      description: Erro do media-proxy (fora do envelope)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MediaError'
+  schemas:
+    ErrorResponse:
+      description: Envelope de erro (types.NewErrorResponse / middleware). `data` nunca vem em erro.
+      type: object
+      required:
+      - success
+      - message
+      properties:
+        success:
+          type: boolean
+          example: false
+        message: *id012
+    HealthStatus:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+    ReadinessStatus:
+      type: object
+      required:
+      - status
+      - database
+      - redis
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          - unavailable
+        database:
+          type: string
+          enum:
+          - up
+          - down
+        redis:
+          type: string
+          enum:
+          - up
+          - down
+    PingResponse:
+      type: object
+      required:
+      - ping
+      properties:
+        ping:
+          type: string
+          example: pong
+    EmojiHistory:
+      type: object
+      required:
+      - ids
+      properties:
+        ids:
+          type: array
+          items: *id012
+    MediaError:
+      description: Erro fora do envelope (media-proxy).
+      type: object
+      required:
+      - error
+      properties:
+        error: *id012
+    RowsAffected:
+      type: object
+      required:
+      - rows_affected
+      properties:
+        rows_affected: *id013
+    LayoutTotal:
+      type: object
+      required:
+      - total
+      properties:
+        total: *id013
+    MessageData:
+      type: object
+      required:
+      - message
+      properties:
+        message: *id012
+    LoginRequest:
+      description: Sem binding required no Go; divergência com o initData retorna 403.
+      type: object
+      properties:
+        userID: *id013
+    LoginData:
+      type: object
+      required:
+      - role
+      - isBlacklisted
+      properties:
+        role:
+          type: string
+          enum:
+          - user
+          - admin
+          - owner
+        isBlacklisted: &id015
+          type: boolean
+    TransferChannelRequest:
+      type: object
+      required:
+      - newOwnerId
+      - channelId
+      properties:
+        newOwnerId: *id013
+        channelId: *id013
+    UserCaptionTemplateRequest:
+      type: object
+      required:
+      - code
+      properties:
+        code: *id012
+        caption: *id012
+        reactions: *id012
+    ButtonCreateRequest:
+      description: Mesmo corpo para botões de canal, custom caption e template de usuário.
+      type: object
+      required:
+      - nameButton
+      properties:
+        nameButton: *id012
+        buttonUrl: *id012
+        style: *id012
+    ButtonLayoutItem:
+      type: object
+      required:
+      - buttonId
+      properties:
+        buttonId: *id012
+    UpdateLayoutRequest:
+      description: 'Grade de botões: linhas de itens {buttonId}.'
+      type: object
+      required:
+      - layout
+      properties:
+        layout:
+          type: array
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/ButtonLayoutItem'
+    UpdateCustomCaptionLayoutRequest:
+      type: object
+      required:
+      - layout
+      properties:
+        layout:
+          type: array
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/ButtonLayoutItem'
+    SaveTemplateRequest:
+      type: object
+      required:
+      - name
+      properties:
+        name: *id012
+    CreateScheduleRequest:
+      type: object
+      required:
+      - channelId
+      - scheduleType
+      properties:
+        channelId: *id013
+        scheduleType:
+          type: string
+          enum:
+          - once
+          - daily
+          - weekly
+          - queue
+          - interval
+        scheduleTime: *id012
+        scheduledAt: *id012
+        scheduleDays:
+          type: array
+          items: &id014
+            type: integer
+        repeatUntil: *id012
+        intervalMin: *id014
+        windowStart: *id012
+        windowEnd: *id012
+        loopQueue: *id015
+        pinMessage: *id015
+        autoDeleteMin: *id014
+    UpdateScheduleStatusRequest:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - paused
+          - pending
+          - cancelled
+    EditScheduleRequest:
+      type: object
+      properties:
+        nextRunAt: *id012
+        scheduleTime: *id012
+        intervalMin:
+          oneOf:
+          - *id014
+          - type: 'null'
+        windowStart:
+          oneOf:
+          - *id012
+          - type: 'null'
+        windowEnd:
+          oneOf:
+          - *id012
+          - type: 'null'
+        pinMessage:
+          oneOf:
+          - *id015
+          - type: 'null'
+        autoDeleteMin:
+          oneOf:
+          - *id014
+          - type: 'null'
+    CaptionDefaultUpdateRequest:
+      type: object
+      required:
+      - caption
+      properties:
+        caption: *id012
+    NewPackCaptionUpdateRequest:
+      description: 'Texto efetivo: newPackCaption se preenchido, senão caption.'
+      type: object
+      properties:
+        caption: *id012
+        newPackCaption: *id012
+        newPackMessageButtons:
+          oneOf:
+          - *id015
+          - type: 'null'
+        newPackStickerButtons:
+          oneOf:
+          - *id015
+          - type: 'null'
+        newPackMessagePosition:
+          oneOf:
+          - *id012
+          - type: 'null'
+          description: Sem validação no servidor; dashboard usa above/below.
+        newPackReplyToSticker:
+          oneOf:
+          - *id015
+          - type: 'null'
+    ReactionsUpdateRequest:
+      type: object
+      properties:
+        reactions: *id012
+    ReactionPositionUpdateRequest:
+      type: object
+      properties:
+        reactionPosition: *id014
+    NativeReactionsUpdateRequest:
+      type: object
+      properties:
+        nativeReactions: *id012
+    NativeReactionModeRequest:
+      description: 'Sem enum validado no servidor (default do model: random).'
+      type: object
+      required:
+      - mode
+      properties:
+        mode: *id012
+    NativeReactionsEnabledRequest:
+      type: object
+      properties:
+        enabled: *id015
+    ReactionsActiveRequest:
+      type: object
+      properties:
+        active: *id015
+    DynamicLinksRequest:
+      type: object
+      properties:
+        dynamicLinks: *id015
+        dlBotButtons: *id015
+        dlBotCaptions: *id015
+        dlBotReactions: *id015
+    UpdateMessagePermissionRequest:
+      type: object
+      required:
+      - linkPreview
+      - message
+      - audio
+      - video
+      - photo
+      - document
+      - sticker
+      - gif
+      - reactions
+      properties:
+        linkPreview:
+          oneOf:
+          - *id015
+          - type: 'null'
+        message:
+          oneOf:
+          - *id015
+          - type: 'null'
+        audio:
+          oneOf:
+          - *id015
+          - type: 'null'
+        video:
+          oneOf:
+          - *id015
+          - type: 'null'
+        photo:
+          oneOf:
+          - *id015
+          - type: 'null'
+        document:
+          oneOf:
+          - *id015
+          - type: 'null'
+        sticker:
+          oneOf:
+          - *id015
+          - type: 'null'
+        gif:
+          oneOf:
+          - *id015
+          - type: 'null'
+        reactions:
+          oneOf:
+          - *id015
+          - type: 'null'
+    UpdateButtonsPermissionRequest:
+      type: object
+      required:
+      - message
+      - audio
+      - video
+      - photo
+      - document
+      - sticker
+      - gif
+      properties:
+        message:
+          oneOf:
+          - *id015
+          - type: 'null'
+        audio:
+          oneOf:
+          - *id015
+          - type: 'null'
+        video:
+          oneOf:
+          - *id015
+          - type: 'null'
+        photo:
+          oneOf:
+          - *id015
+          - type: 'null'
+        document:
+          oneOf:
+          - *id015
+          - type: 'null'
+        sticker:
+          oneOf:
+          - *id015
+          - type: 'null'
+        gif:
+          oneOf:
+          - *id015
+          - type: 'null'
+    CreateCustomCaptionRequest:
+      type: object
+      required:
+      - code
+      - caption
+      properties:
+        code: *id012
+        caption: *id012
+        linkPreview: *id015
+    UpdateSeparatorRequest:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - sticker
+          - custom_emoji
+          description: Vazio vira custom_emoji.
+        emojiText: *id012
+        emojiId: *id012
+        emojiEntitiesJSON:
+          type: string
+          description: 'String com JSON array de entities {type: custom_emoji, offset, length, emoji_id};
+            validado se preenchido.'
+    NoticeButton:
+      type: object
+      properties:
+        text: *id012
+        type: *id012
+        value: *id012
+    NoticeRequest:
+      type: object
+      properties:
+        message: *id012
+        target:
+          type: string
+          enum:
+          - single
+          - user_ids
+          - channel_ids
+          - users
+          - channels
+          - all
+          description: Alvo desconhecido não envia nada (sem erro).
+        targetId: *id013
+        targetIds:
+          type: array
+          items: *id013
+        imageUrl: *id012
+        mediaType: *id012
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/NoticeButton'
+    UpdateConfigRequest:
+      type: object
+      properties:
+        maintence:
+          type: boolean
+          description: Grafia real do campo no código (sem o segundo 'n').
+        forceJoin: *id015
+        globalDefaultCaption: *id012
+        globalNewPackCaption: *id012
+        fixedPostBuilderEnabled: *id015
+        fixedPostBuilderKey:
+          type: string
+          description: Vazio vira 'legendasbot'; sem espaços nem '/'.
+        fixedPostBuilderPayload:
+          type: string
+          description: String JSON de um PostBuilderState; obrigatória se fixedPostBuilderEnabled.
+        logRetentionDays: *id014
+        logsEnabled:
+          oneOf:
+          - *id015
+          - type: 'null'
+          description: Ausente mantém o valor atual.
+    BulkDeleteRequest:
+      description: channelIds vazio retorna 400.
+      type: object
+      properties:
+        userId: *id013
+        channelIds:
+          type: array
+          items: *id013
+    UserDTO:
+      type: object
+      properties:
+        id: *id013
+        first_name: *id012
+        username: *id012
+        is_admin: *id015
+        is_blacklisted: *id015
+        isContribute: *id015
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelDTO'
+    UserLookupDTO:
+      type: object
+      properties:
+        id: *id013
+        first_name: *id012
+        username: *id012
+    ChannelDTO:
+      type: object
+      properties:
+        id: *id013
+        title: *id012
+        newPackCaption: *id012
+        newPackMessageButtons: *id015
+        newPackStickerButtons: *id015
+        newPackMessagePosition: *id012
+        newPackReplyToSticker: *id015
+        inviteUrl: *id012
+        ownerId: *id013
+        reactions: *id012
+        reactionPosition: *id014
+        dynamicLinks: *id015
+        dlBotButtons: *id015
+        dlBotCaptions: *id015
+        dlBotReactions: *id015
+        nativeReactionsEnabled: *id015
+        nativeReactions: *id012
+        nativeReactionMode: *id012
+        defaultCaption:
+          $ref: '#/components/schemas/DefaultCaptionDTO'
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ButtonDTO'
+        customCaptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomCaptionDTO'
+        created_at: &id016
+          type: string
+          format: date-time
+        updated_at: *id016
+    DefaultCaptionDTO:
+      type: object
+      properties:
+        captionId: *id012
+        caption: *id012
+        messagePermission:
+          $ref: '#/components/schemas/PermissionDTO'
+        buttonsPermission:
+          $ref: '#/components/schemas/PermissionDTO'
+        created_at: *id016
+    PermissionDTO:
+      type: object
+      properties:
+        linkPreview: *id015
+        message: *id015
+        audio: *id015
+        video: *id015
+        photo: *id015
+        document: *id015
+        sticker: *id015
+        gif: *id015
+        reactions: *id015
+    ButtonDTO:
+      type: object
+      properties:
+        buttonId: *id012
+        nameButton: *id012
+        buttonUrl: *id012
+        style: *id012
+        positionX: *id014
+        positionY: *id014
+    CustomCaptionDTO:
+      type: object
+      properties:
+        captionId: *id012
+        code: *id012
+        caption: *id012
+        linkPreview: *id015
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ButtonDTO'
+        created_at: *id016
+    ChannelWithOwner:
+      type: object
+      required:
+      - user
+      - channel
+      properties:
+        user:
+          $ref: '#/components/schemas/UserDTO'
+        channel:
+          $ref: '#/components/schemas/ChannelDTO'
+    User:
+      description: Model GORM cru (admin/overview e admin/users).
+      type: object
+      properties:
+        id: *id013
+        first_name: *id012
+        username: *id012
+        is_admin: *id015
+        is_blacklisted: *id015
+        isContribute: *id015
+        features: *id012
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/Channel'
+        created_at: *id016
+        updated_at: *id016
+    Channel:
+      description: Model GORM cru.
+      type: object
+      properties:
+        id: *id013
+        title: *id012
+        newPackCaption: *id012
+        newPackMessageButtons:
+          oneOf:
+          - *id015
+          - type: 'null'
+        newPackStickerButtons:
+          oneOf:
+          - *id015
+          - type: 'null'
+        newPackMessagePosition:
+          oneOf:
+          - *id012
+          - type: 'null'
+        newPackReplyToSticker:
+          oneOf:
+          - *id015
+          - type: 'null'
+        inviteUrl: *id012
+        ownerId: *id013
+        owner:
+          $ref: '#/components/schemas/User'
+        defaultCaption:
+          $ref: '#/components/schemas/DefaultCaption'
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/Button'
+        separator:
+          $ref: '#/components/schemas/Separator'
+        customCaptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomCaption'
+        TokenVersion:
+          type: integer
+          format: int64
+          description: Sem tag JSON no model; serializa com o nome do campo Go.
+        reactions: *id012
+        reactionPosition: *id014
+        dynamicLinks: *id015
+        dlBotButtons: *id015
+        dlBotCaptions: *id015
+        dlBotReactions: *id015
+        nativeReactionsEnabled: *id015
+        nativeReactions: *id012
+        nativeReactionMode: *id012
+        created_at: *id016
+        updated_at: *id016
+    DefaultCaption:
+      type: object
+      properties:
+        captionId: *id012
+        caption: *id012
+        entities: *id012
+        useEntities: *id015
+        messagePermission:
+          $ref: '#/components/schemas/MessagePermission'
+        buttonsPermission:
+          $ref: '#/components/schemas/ButtonsPermission'
+        ownerChannelId: *id013
+        created_at: *id016
+        updated_at: *id016
+    MessagePermission:
+      type: object
+      properties:
+        messagePermissionId: *id012
+        linkPreview: *id015
+        message: *id015
+        audio: *id015
+        video: *id015
+        photo: *id015
+        document: *id015
+        sticker: *id015
+        gif: *id015
+        reactions: *id015
+        ownerCaptionId: *id012
+        created_at: *id016
+        updated_at: *id016
+    ButtonsPermission:
+      type: object
+      properties:
+        buttonsPermissionId: *id012
+        message: *id015
+        audio: *id015
+        video: *id015
+        photo: *id015
+        document: *id015
+        sticker: *id015
+        gif: *id015
+        ownerCaptionId: *id012
+        created_at: *id016
+        updated_at: *id016
+    Button:
+      type: object
+      properties:
+        buttonId: *id012
+        nameButton: *id012
+        buttonUrl: *id012
+        style: *id012
+        positionX: *id014
+        positionY: *id014
+        ownerChannelId: *id013
+        created_at: *id016
+        updated_at: *id016
+    Separator:
+      description: Model cru; note emojiEntitiesJson (minúsculo) aqui, diferente do SeparatorInfo.
+      type: object
+      properties:
+        id: *id012
+        type: *id012
+        separatorId: *id012
+        separatorUrl: *id012
+        emojiText: *id012
+        emojiId: *id012
+        emojiEntitiesJson: *id012
+        ownerChannelId: *id013
+        created_at: *id016
+        updated_at: *id016
+    SeparatorInfo:
+      description: gin.H montado no controller (emojiEntitiesJSON maiúsculo).
+      type: object
+      properties:
+        id: *id012
+        type: *id012
+        emojiText: *id012
+        emojiId: *id012
+        emojiEntitiesJSON: *id012
+        ownerChannelId: *id013
+    CustomCaption:
+      type: object
+      properties:
+        captionId: *id012
+        code: *id012
+        caption: *id012
+        linkPreview: *id015
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomCaptionButton'
+        ownerChannelId: *id013
+        created_at: *id016
+        updated_at: *id016
+    CustomCaptionButton:
+      type: object
+      properties:
+        buttonId: *id012
+        nameButton: *id012
+        buttonUrl: *id012
+        style: *id012
+        positionX: *id014
+        positionY: *id014
+        ownerCaptionId: *id012
+        created_at: *id016
+        updated_at: *id016
+    UserCaptionTemplate:
+      type: object
+      properties:
+        id: *id012
+        userId: *id013
+        code: *id012
+        caption: *id012
+        reactions: *id012
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserCaptionTemplateButton'
+        createdAt: *id016
+        updatedAt: *id016
+    UserCaptionTemplateButton:
+      type: object
+      properties:
+        buttonId: *id012
+        nameButton: *id012
+        buttonUrl: *id012
+        style: *id012
+        positionX: *id014
+        positionY: *id014
+        ownerTemplateId: *id012
+    UserPostTemplate:
+      type: object
+      properties:
+        id: *id012
+        ownerId: *id013
+        name: *id012
+        templateData: *id012
+        createdAt: *id016
+        updatedAt: *id016
+    CaptionTemplateListItem:
+      description: Datas formatadas como string '2006-01-02T15:04:05Z' no controller.
+      type: object
+      properties:
+        id: *id012
+        name: *id012
+        templateData: *id012
+        createdAt: *id012
+        updatedAt: *id012
+    CaptionTemplateSaved:
+      type: object
+      properties:
+        id: *id012
+        name: *id012
+        templateData: *id012
+        createdAt: *id016
+    CaptionTemplateDetail:
+      type: object
+      properties:
+        id: *id012
+        name: *id012
+        templateData: *id012
+        createdAt: *id016
+        updatedAt: *id016
+    ScheduledPost:
+      description: Model GORM cru.
+      type: object
+      properties:
+        id: *id012
+        ownerId: *id013
+        channelId: *id013
+        channelTitle: *id012
+        postData:
+          type: string
+          description: JSON serializado do PostBuilderState.
+        scheduleType: *id012
+        scheduleTime: *id012
+        scheduledAt:
+          oneOf:
+          - *id016
+          - type: 'null'
+        scheduleDays:
+          type: string
+          description: 'JSON em string, ex.: ''[1,3,5]''.'
+        nextRunAt: *id016
+        repeatUntil:
+          oneOf:
+          - *id016
+          - type: 'null'
+        intervalMin: *id014
+        windowStart: *id012
+        windowEnd: *id012
+        queueGroupId: *id012
+        queuePosition: *id014
+        loopQueue: *id015
+        pinMessage: *id015
+        autoDeleteMin: *id014
+        status:
+          type: string
+          enum:
+          - pending
+          - processing
+          - sent
+          - cancelled
+          - paused
+          - failed
+        processingAt: *id016
+        sentAt:
+          oneOf:
+          - *id016
+          - type: 'null'
+        sentCount: *id014
+        lastError: *id012
+        retryCount: *id014
+        createdAt: *id016
+        updatedAt: *id016
+    ServerConfig:
+      description: Model GORM cru.
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        maintence: *id015
+        forceJoin: *id015
+        globalDefaultCaption: *id012
+        globalNewPackCaption: *id012
+        fixedPostBuilderEnabled: *id015
+        fixedPostBuilderKey: *id012
+        fixedPostBuilderPayload: *id012
+        logRetentionDays: *id014
+        logsEnabled: *id015
+        created_at: *id016
+        updated_at: *id016
+    ChannelEvent:
+      type: object
+      properties:
+        id: *id012
+        channelId: *id013
+        channelTitle: *id012
+        ownerId: *id013
+        actorId: *id013
+        source: *id012
+        eventType: *id012
+        status: *id012
+        messageType: *id012
+        telegramMessageId: *id014
+        sessionId: *id012
+        errorMessage: *id012
+        metadata: *id012
+        created_at: *id016
+    ChannelEventListResult:
+      type: object
+      required:
+      - events
+      - total
+      - limit
+      - offset
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChannelEvent'
+        total: *id013
+        limit: *id014
+        offset: *id014
+    AuditResult:
+      type: object
+      properties:
+        userId: *id013
+        firstName: *id012
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/Channel'
+    AdminOverview:
+      type: object
+      required:
+      - users
+      - channels
+      properties:
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/Channel'
+    BulkDeleteResult:
+      type: object
+      required:
+      - deletedCount
+      properties:
+        deletedCount: *id014
+        failedIds:
+          type: array
+          items: *id013
+    LogsDeleted:
+      type: object
+      required:
+      - deleted
+      - message
+      properties:
+        deleted: *id013
+        message: *id012
+    PostBuilderButton:
+      type: object
+      properties:
+        text: *id012
+        url: *id012
+        style: *id012
+        custom_emoji_id: *id012
+    PostBuilderState:
+      description: Estado da sessão do PostBuilder (cache).
+      type: object
+      properties:
+        media_type: *id012
+        media_file_id: *id012
+        menu_message_id: *id014
+        prompt_message_id: *id014
+        title: *id012
+        body: *id012
+        footer: *id012
+        reactions: *id012
+        buttons:
+          type: array
+          items:
+            $ref: '#/components/schemas/PostBuilderButton'
+        step: *id012
+        template_session_id: *id012
+        auto_delete_min: *id014

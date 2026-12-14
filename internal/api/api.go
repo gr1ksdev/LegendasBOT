@@ -25,13 +25,14 @@ func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler h
 	router.Use(cors.New(cors.Config{
 		AllowOrigins:     config.CORSAllowOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
-		AllowHeaders:     []string{"Content-Type", "Authorization", "x-telegram-init-data"},
-		ExposeHeaders:    []string{"Content-Length"},
+		AllowHeaders:     []string{"Content-Type", "Authorization", "x-telegram-init-data", "X-Request-ID"},
+		ExposeHeaders:    []string{"Content-Length", "X-Request-ID"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}))
 
 	routes.RegisterRoutes(router, app)
+	registerObservabilityRoutes(router, app)
 
 	// Rota de Webhook real (usa handler do bot)
 	if config.Mode == config.ModeWebhook && webhookHandler != nil {

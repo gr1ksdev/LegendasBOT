@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
@@ -41,7 +42,19 @@ func (j PipelineJobTelego) Run() error {
 	defer cancel()
 	jobCtx := *j.Ctx
 	jobCtx.Ctx = ctx
-	return j.Pipeline.Execute(&jobCtx)
+	start := time.Now()
+	err := j.Pipeline.Execute(&jobCtx)
+	result := "ok"
+	switch {
+	case err != nil:
+		result = "error"
+	case jobCtx.StopPipeline:
+		result = "skip"
+	}
+	metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": result})
+	metrics.Observe("channelpost_processing_duration_seconds", "Duracao do pipeline de execucao de posts de canal em segundos.",
+		time.Since(start).Seconds(), metrics.Labels{"result": result})
+	return err
 }
 
 func (j PipelineJobTelego) GetChannelID() int64 {
@@ -122,6 +135,7 @@ func (mq *MessageQueue) AddTelegoToQueue(pCtx *ProcessingContextTelego, pipeline
 	case mq.queue <- PipelineJobTelego{Ctx: pCtx, Pipeline: pipeline}:
 		logger.Bot("📥 Mensagem Telego adicionada à fila (tamanho: %d)", len(mq.queue))
 	default:
+		metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "dropped_queue_full"})
 		logger.Bot("⚠️ Fila cheia, descartando mensagem Telego")
 	}
 }
@@ -129,12 +143,13 @@ func (mq *MessageQueue) AddTelegoToQueue(pCtx *ProcessingContextTelego, pipeline
 func HandlerTelego(c Deps) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.EditedChannelPost != nil {
-			logger.Bot("⏭️ Edição de post de canal ignorada: %d", update.EditedChannelPost.MessageID)
+			metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "skip_edited"})
+			logger.BotCtx(ctx.Context(), "⏭️ Edição de post de canal ignorada: %d", update.EditedChannelPost.MessageID)
 			return nil
 		}
 
 		if update.ChannelPost != nil {
-			logger.Bot("🚀 [%d] Novo post recebido no canal %d (Telego)", update.ChannelPost.MessageID, update.ChannelPost.Chat.ID)
+			logger.BotCtx(ctx.Context(), "🚀 [%d] Novo post recebido no canal %d (Telego)", update.ChannelPost.MessageID, update.ChannelPost.Chat.ID)
 			c.ChannelEventService.Record(ctx, services.ChannelEventRecordInput{
 				ChannelID:         update.ChannelPost.Chat.ID,
 				ChannelTitle:      update.ChannelPost.Chat.Title,

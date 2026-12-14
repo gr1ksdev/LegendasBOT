@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/redis/go-redis/v9"
 )
@@ -65,6 +66,7 @@ func (q *BroadcastQueue) Enqueue(ctx context.Context, job BroadcastJob) error {
 		raw, err := json.Marshal(job)
 		if err == nil {
 			if err := client.RPush(ctx, BroadcastQueueKey, raw).Err(); err == nil {
+				metrics.Inc("broadcast_enqueue_total", "Jobs de broadcast enfileirados por backend.", metrics.Labels{"backend": "redis"})
 				return nil
 			} else {
 				logger.Warn("APP", "Broadcast: Redis falhou no enqueue (%v), usando fila em memória", err)
@@ -77,10 +79,35 @@ func (q *BroadcastQueue) Enqueue(ctx context.Context, job BroadcastJob) error {
 	}
 	select {
 	case q.fallback <- job:
+		metrics.Inc("broadcast_enqueue_total", "Jobs de broadcast enfileirados por backend.", metrics.Labels{"backend": "fallback"})
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// Depths devolve a profundidade atual das filas para o scrape de
+// /metrics: listas Redis (queue/processing/dead) e o chan de fallback.
+// Sem Redis, as listas Redis reportam 0.
+func (q *BroadcastQueue) Depths(ctx context.Context) map[string]int64 {
+	depths := map[string]int64{
+		"queue":      0,
+		"processing": 0,
+		"dead":       0,
+		"fallback":   int64(len(q.fallback)),
+	}
+	if client := q.client(); client != nil {
+		for name, key := range map[string]string{
+			"queue":      BroadcastQueueKey,
+			"processing": BroadcastProcessingKey,
+			"dead":       BroadcastDeadKey,
+		} {
+			if n, err := client.LLen(ctx, key).Result(); err == nil {
+				depths[name] = n
+			}
+		}
+	}
+	return depths
 }
 
 // Start recupera jobs presos em processamento (crash anterior) e sobe os workers.
@@ -166,6 +193,7 @@ func (q *BroadcastQueue) processRedisJob(ctx context.Context, client *redis.Clie
 		logger.Error("APP", "Broadcast: job inválido na fila, movendo pra dead-letter: %v", err)
 		_ = client.LRem(ctx, BroadcastProcessingKey, 1, raw).Err()
 		_ = client.RPush(ctx, BroadcastDeadKey, raw).Err()
+		metrics.Inc("broadcast_dead_letter_total", "Jobs de broadcast movidos para dead-letter.", nil)
 		return
 	}
 
@@ -193,7 +221,13 @@ func (q *BroadcastQueue) processFallbackJob(ctx context.Context, job BroadcastJo
 func (q *BroadcastQueue) send(ctx context.Context, job BroadcastJob, sender BroadcastSender) error {
 	sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return sender(sendCtx, job)
+	err := sender(sendCtx, job)
+	result := "sent"
+	if err != nil {
+		result = "failed"
+	}
+	metrics.Inc("broadcast_send_attempts_total", "Tentativas de envio de broadcast por resultado.", metrics.Labels{"result": result})
+	return err
 }
 
 // handleFailure incrementa Attempts; reenfileira com backoff se ainda há
@@ -206,6 +240,7 @@ func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client
 	}
 
 	if job.Attempts >= broadcastMaxAttempts {
+		metrics.Inc("broadcast_dead_letter_total", "Jobs de broadcast movidos para dead-letter.", nil)
 		logger.Error("APP", "Broadcast: job para %d falhou %d vezes, movendo pra dead-letter", job.ChatID, job.Attempts)
 		if client != nil {
 			if payload, err := json.Marshal(job); err == nil {
@@ -229,6 +264,7 @@ func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client
 		}
 	}
 
+	metrics.Inc("broadcast_retries_total", "Jobs de broadcast reenfileirados apos falha.", nil)
 	if client != nil {
 		if payload, err := json.Marshal(job); err == nil {
 			if err := client.RPush(ctx, BroadcastQueueKey, payload).Err(); err == nil {
