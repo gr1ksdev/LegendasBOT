@@ -995,12 +995,12 @@ func (q *MessageQueue) executePipelineJob(ctx context.Context, job channelPostJo
 		return errSkipJob
 	}
 
-	executionPipeline := NewPipelineTelego(
+	executionPipeline := NewNamedPipelineTelego(
 		"Execution",
-		StageTransformTelego(deps),
-		StageDecorateTelego(deps),
-		StageSendTelego(deps),
-		StageNativeReactionsTelego(deps),
+		Named("transform", StageTransformTelego(deps)),
+		Named("decorate", StageDecorateTelego(deps)),
+		Named("send", StageSendTelego(deps)),
+		Named("native_reactions", StageNativeReactionsTelego(deps)),
 	)
 	pCtx := &ProcessingContextTelego{
 		Ctx:           jobCtx,

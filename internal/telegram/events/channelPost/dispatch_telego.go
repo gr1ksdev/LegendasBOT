@@ -155,10 +155,14 @@ func ProcessMediaGroupDispatchTelego(pCtx *ProcessingContextTelego) error {
 }
 
 func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
-	for i, m := range pCtx.GroupMessages {
-		if i > 0 {
-			time.Sleep(time.Duration(200+i*150) * time.Millisecond)
-		}
+	// Sem sleeps entre itens nem antes de deletar (antes: 200+i*150ms
+	// entre envios + 200ms antes do delete, segurando o lock do
+	// canal). Não são anti-flood essenciais: os envios já são
+	// sequenciais (um RTT cada, ordem preservada) e flood control
+	// de verdade vem como 429 com retry_after, tratado pelo
+	// processWithRetryTelego do stage de envio. Deletar logo após o
+	// envio confirmar é seguro — o Send já retornou a mensagem nova.
+	for _, m := range pCtx.GroupMessages {
 
 		var err error
 
@@ -191,7 +195,6 @@ func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
 			continue
 		}
 
-		time.Sleep(200 * time.Millisecond)
 		_ = pCtx.Bot.DeleteMessage(pCtx.Ctx, &telego.DeleteMessageParams{
 			ChatID:    telego.ChatID{ID: pCtx.Channel.ID},
 			MessageID: m.MessageID,

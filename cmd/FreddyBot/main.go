@@ -6,6 +6,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/api"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
@@ -58,6 +59,15 @@ func main() {
 
 	// 2. Aguarda o encerramento gracioso do servidor HTTP (srv.Shutdown com 5s timeout)
 	wg.Wait()
+
+	// 2.5 Drena a fila assíncrona de eventos de canal antes de fechar
+	// o banco (Record é assíncrono; sem isto o shutdown perderia os
+	// eventos ainda enfileirados).
+	if app.ChannelEventService != nil {
+		drainCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		app.ChannelEventService.Shutdown(drainCtx)
+		cancel()
+	}
 
 	// 3. Fecha conexões com o Redis
 	if err := cache.CloseRedis(); err != nil {

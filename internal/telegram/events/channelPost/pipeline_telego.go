@@ -3,8 +3,11 @@ package channelpost
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	dbmodels "github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
@@ -37,6 +40,17 @@ type ProcessingContextTelego struct {
 	Pipeline     *PipelineTelego
 	StopPipeline bool // If true, remaining stages are skipped
 	Error        error
+
+	// StageTimings é preenchido pelo ExecuteFrom com a duração de
+	// cada stage executado (instrumentação; também vai para log e
+	// histograma channelpost_stage_duration_seconds).
+	StageTimings []StageTiming
+}
+
+// StageTiming é a medição de um stage executado.
+type StageTiming struct {
+	Name     string
+	Duration time.Duration
 }
 
 // MediaMessageTelego é uma mensagem de álbum acumulada. As tags JSON
@@ -53,18 +67,40 @@ type MediaMessageTelego struct {
 // StageTelego defines a single step in the processing pipeline using telego.
 type StageTelego func(ctx *ProcessingContextTelego) error
 
+// NamedStage é um stage com nome estável para medição/log/métrica.
+// O nome vira label de métrica: use valores fechados e minúsculos
+// (preflight, transform, send...), nunca IDs.
+type NamedStage struct {
+	Name string
+	Run  StageTelego
+}
+
+// Named nomeia um stage para instrumentação.
+func Named(name string, run StageTelego) NamedStage {
+	return NamedStage{Name: name, Run: run}
+}
+
 // PipelineTelego orchestrates the execution of multiple stages for telego.
 type PipelineTelego struct {
 	Name   string
-	stages []StageTelego
+	stages []NamedStage
 }
 
 // NewPipelineTelego initializes a pipeline with the provided stages.
+// Stages sem nome são medidos como stage_<posição> (1-based); os
+// pipelines de produção usam NewNamedPipelineTelego.
 func NewPipelineTelego(name string, stages ...StageTelego) *PipelineTelego {
-	return &PipelineTelego{
-		Name:   name,
-		stages: stages,
+	named := make([]NamedStage, len(stages))
+	for i, s := range stages {
+		named[i] = NamedStage{Name: fmt.Sprintf("stage_%d", i+1), Run: s}
 	}
+	return &PipelineTelego{Name: name, stages: named}
+}
+
+// NewNamedPipelineTelego monta o pipeline com stages nomeados
+// (medição por stage em log + histograma).
+func NewNamedPipelineTelego(name string, stages ...NamedStage) *PipelineTelego {
+	return &PipelineTelego{Name: name, stages: stages}
 }
 
 // Execute runs the pipeline for a given context starting from the first stage.
@@ -77,29 +113,60 @@ func (p *PipelineTelego) Execute(ctx *ProcessingContextTelego) error {
 // preenche err no recover — antes retornava nil e o consumidor da
 // fila confirmava (ack) um job que quebrou no meio, sem retry.
 func (p *PipelineTelego) ExecuteFrom(ctx *ProcessingContextTelego, startIndex int) (err error) {
+	start := time.Now()
+	timingsStart := len(ctx.StageTimings)
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCtx(ctx.Ctx, "PIPELINE", "[%s] Recovered from panic: %v", p.Name, r)
 			err = fmt.Errorf("pipeline panic: %v", r)
 			ctx.Error = err
 		}
+		p.logSummary(ctx, start, ctx.StageTimings[timingsStart:])
 	}()
 
 	for i := startIndex; i < len(p.stages); i++ {
 		if ctx.StopPipeline {
-			logger.BotCtx(ctx.Ctx, "⏹️ Pipeline [%s] stopped at stage %d", p.Name, i+1)
+			logger.BotCtx(ctx.Ctx, "⏹️ Pipeline [%s] stopped at stage %s", p.Name, p.stages[i].Name)
 			break
 		}
 
-		if stageErr := p.stages[i](ctx); stageErr != nil {
-			err := stageErr
-			ctx.Error = err
-			logger.ErrorCtx(ctx.Ctx, "PIPELINE", "[%s] Error at stage %d: %v", p.Name, i+1, err)
-			return err
+		stage := p.stages[i]
+		// Medição em defer interno: stage que panica também é medido
+		// antes de o recover do ExecuteFrom transformar em erro.
+		stageErr := func() error {
+			stageStart := time.Now()
+			defer func() {
+				elapsed := time.Since(stageStart)
+				ctx.StageTimings = append(ctx.StageTimings, StageTiming{Name: stage.Name, Duration: elapsed})
+				metrics.Observe("channelpost_stage_duration_seconds",
+					"Duracao de cada stage do pipeline channelPost.",
+					elapsed.Seconds(),
+					metrics.Labels{"pipeline": strings.ToLower(p.Name), "stage": stage.Name})
+			}()
+			return stage.Run(ctx)
+		}()
+
+		if stageErr != nil {
+			ctx.Error = stageErr
+			logger.ErrorCtx(ctx.Ctx, "PIPELINE", "[%s] Error at stage %s: %v", p.Name, stage.Name, stageErr)
+			return stageErr
 		}
 	}
 
 	return nil
+}
+
+// logSummary emite UMA linha por pipeline executado com o total e o
+// tempo de cada stage — é o que permite ver onde os segundos de um
+// post foram gastos sem ligar profiler. Sem IDs (correlação pelo
+// update_id do contexto, como o resto do log).
+func (p *PipelineTelego) logSummary(ctx *ProcessingContextTelego, start time.Time, timings []StageTiming) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "⏱️ [%s] total=%dms", p.Name, time.Since(start).Milliseconds())
+	for _, t := range timings {
+		fmt.Fprintf(&b, " %s=%dms", t.Name, t.Duration.Milliseconds())
+	}
+	logger.InfoCtx(ctx.Ctx, "PIPELINE", "%s", b.String())
 }
 
 // NewProcessingContextTelego creates a fresh context for a telego update.

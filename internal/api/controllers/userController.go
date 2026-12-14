@@ -11,6 +11,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
 	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
+	"github.com/leirbagxis/FreddyBot/internal/botidentity"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/miniapp"
@@ -116,7 +117,7 @@ func (c *UserController) TransferChannelController(ctx *gin.Context) {
 	}
 
 	// Verifica se o novo dono é um bot
-	botInfo, err := c.container.TelegoBot.GetMe(ctx)
+	botInfo, err := botidentity.Get(ctx.Request.Context(), c.container.TelegoBot)
 	if err != nil || botInfo == nil {
 		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao obter dados do bot via GetMe: %v", err)
 		ctx.Error(errors.New(http.StatusInternalServerError, "Erro ao obter dados do bot"))

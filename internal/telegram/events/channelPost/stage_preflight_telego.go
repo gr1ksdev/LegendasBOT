@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leirbagxis/FreddyBot/internal/botidentity"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -18,8 +19,9 @@ func StagePreflightTelego(c Deps) StageTelego {
 			return nil
 		}
 
-		// 1. Basic Filters
-		botInfo, err := pCtx.Bot.GetMe(pCtx.Ctx)
+		// 1. Basic Filters. Identidade do bot é imutável por token:
+		// vem do cache (botidentity), sem ida de rede por post.
+		botInfo, err := botidentity.Get(pCtx.Ctx, pCtx.Bot)
 		if err != nil || botInfo == nil {
 			logger.ErrorCtx(pCtx.Ctx, "PIPELINE", "❌ Falha ao obter dados do Bot em GetMe: %v", err)
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusError, map[string]any{"reason": "get_me_failed"}, err)

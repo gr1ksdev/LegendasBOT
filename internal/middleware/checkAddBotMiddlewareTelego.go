@@ -2,27 +2,23 @@ package middleware
 
 import (
 	"context"
-	"sync"
 
+	"github.com/leirbagxis/FreddyBot/internal/botidentity"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-var (
-	botUserCache     *telego.BotFullInfo
-	botUserCacheOnce sync.Once
-)
-
+// getBotUser usa o cache compartilhado de identidade (botidentity).
+// O cache local anterior (sync.Once) tinha um defeito: se a primeira
+// chamada falhasse, devolvia nil para sempre, sem tentar de novo.
 func getBotUser(ctx context.Context, b *telego.Bot) *telego.BotFullInfo {
-	botUserCacheOnce.Do(func() {
-		info, err := b.GetMe(ctx)
-		if err == nil {
-			botUserCache = info
-		}
-	})
-	return botUserCache
+	info, err := botidentity.Get(ctx, b)
+	if err != nil {
+		return nil
+	}
+	return info
 }
 
 func CheckAddBotMiddlewareTelego(c Deps) telegohandler.Handler {

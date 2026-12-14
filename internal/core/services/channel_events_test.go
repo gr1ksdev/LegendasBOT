@@ -2,17 +2,20 @@ package services
 
 import (
 	"context"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"gorm.io/gorm"
 )
 
 func TestChannelEventService_DeleteAll(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("failed to connect database: %v", err)
 	}
@@ -38,6 +41,8 @@ func TestChannelEventService_DeleteAll(t *testing.T) {
 		EventType: "postbuilder_saved",
 		Status:    ChannelEventStatusSuccess,
 	})
+
+	svc.Flush() // Record é assíncrono: espera o worker gravar
 
 	// Verify events exist
 	list, err := svc.ListAdmin(ctx, ChannelEventListFilters{})
@@ -68,7 +73,7 @@ func TestChannelEventService_DeleteAll(t *testing.T) {
 }
 
 func TestChannelEventService_CleanupOld(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("failed to connect database: %v", err)
 	}
@@ -100,6 +105,8 @@ func TestChannelEventService_CleanupOld(t *testing.T) {
 		Status:    ChannelEventStatusSuccess,
 	})
 
+	svc.Flush()
+
 	// Cleanup with 30 days retention
 	svc.CleanupOld(ctx, 30)
 
@@ -114,7 +121,7 @@ func TestChannelEventService_CleanupOld(t *testing.T) {
 }
 
 func TestChannelEventService_LogsDisabled(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("failed to connect database: %v", err)
 	}
@@ -136,6 +143,7 @@ func TestChannelEventService_LogsDisabled(t *testing.T) {
 		Status:    ChannelEventStatusSuccess,
 	})
 
+	svc.Flush()
 	list, err := svc.ListAdmin(ctx, ChannelEventListFilters{})
 	if err != nil {
 		t.Fatalf("failed to list: %v", err)
@@ -153,11 +161,127 @@ func TestChannelEventService_LogsDisabled(t *testing.T) {
 		Status:    ChannelEventStatusSuccess,
 	})
 
+	svc.Flush()
 	list, err = svc.ListAdmin(ctx, ChannelEventListFilters{})
 	if err != nil {
 		t.Fatalf("failed to list: %v", err)
 	}
 	if list.Total != 1 {
 		t.Errorf("expected 1 event when logs enabled, got %d", list.Total)
+	}
+}
+
+// Record não pode bloquear o job: com o worker ocupado e a fila
+// cheia, o evento excedente é descartado (com métrica) e o Record
+// retorna na hora; os demais são gravados pelo worker.
+func TestChannelEventService_RecordAsyncDropWhenFull(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to connect database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.ChannelEvent{}); err != nil {
+		t.Fatalf("failed to migrate: %v", err)
+	}
+
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	var once sync.Once
+	svc := NewChannelEventService(repositories.NewChannelEventRepository(db),
+		func(context.Context) bool {
+			once.Do(func() {
+				entered <- struct{}{}
+				<-release // segura o worker na primeira gravação
+			})
+			return true
+		})
+	svc.queue = make(chan queuedChannelEvent, 1) // fila mínima p/ o teste
+	ctx := context.Background()
+	input := ChannelEventRecordInput{
+		ChannelID: 1001,
+		Source:    ChannelEventSourceChannelPost,
+		EventType: "post_received",
+		Status:    ChannelEventStatusInfo,
+	}
+
+	svc.Record(ctx, input) // worker pega e bloqueia
+	<-entered
+	svc.Record(ctx, input) // enche o buffer (1)
+
+	done := make(chan struct{})
+	go func() {
+		svc.Record(ctx, input) // fila cheia: drop, sem bloquear
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Record bloqueou com a fila cheia")
+	}
+
+	close(release)
+	svc.Flush()
+
+	list, err := svc.ListAdmin(ctx, ChannelEventListFilters{})
+	if err != nil {
+		t.Fatalf("failed to list: %v", err)
+	}
+	if list.Total != 2 {
+		t.Fatalf("expected 2 events written by worker (1 dropped), got %d", list.Total)
+	}
+	if out := metrics.Default.Render(); !strings.Contains(out, `channel_events_dropped_total{reason="queue_full"}`) {
+		t.Errorf("métrica de drop ausente:\n%s", out)
+	}
+}
+
+// Auditoria é síncrona (não passa pela fila) e o Shutdown drena os
+// eventos assíncronos pendentes antes de fechar.
+func TestChannelEventService_AuditSyncAndShutdownDrains(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to connect database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.ChannelEvent{}); err != nil {
+		t.Fatalf("failed to migrate: %v", err)
+	}
+	svc := NewChannelEventService(repositories.NewChannelEventRepository(db))
+	ctx := context.Background()
+
+	svc.RecordAdminAudit(ctx, 777, "test_action", "user:1", nil)
+	list, err := svc.ListAdmin(ctx, ChannelEventListFilters{})
+	if err != nil {
+		t.Fatalf("failed to list: %v", err)
+	}
+	if list.Total != 1 {
+		t.Fatalf("auditoria deveria estar gravada na hora (síncrona), total=%d", list.Total)
+	}
+
+	svc.Record(ctx, ChannelEventRecordInput{
+		ChannelID: 1001,
+		Source:    ChannelEventSourceChannelPost,
+		EventType: "post_processed",
+		Status:    ChannelEventStatusSuccess,
+	})
+	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	svc.Shutdown(shutdownCtx)
+
+	list, err = svc.ListAdmin(ctx, ChannelEventListFilters{})
+	if err != nil {
+		t.Fatalf("failed to list after shutdown: %v", err)
+	}
+	if list.Total != 2 {
+		t.Fatalf("Shutdown deveria drenar a fila, total=%d", list.Total)
+	}
+
+	// Depois do shutdown, Record descarta sem bloquear nem gravar.
+	svc.Record(ctx, ChannelEventRecordInput{
+		ChannelID: 1001,
+		Source:    ChannelEventSourceChannelPost,
+		EventType: "post_processed",
+		Status:    ChannelEventStatusSuccess,
+	})
+	list, _ = svc.ListAdmin(ctx, ChannelEventListFilters{})
+	if list.Total != 2 {
+		t.Fatalf("Record pós-shutdown não deveria gravar, total=%d", list.Total)
 	}
 }

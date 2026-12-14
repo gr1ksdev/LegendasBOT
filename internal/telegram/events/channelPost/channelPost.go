@@ -52,12 +52,12 @@ func HandlerTelego(c Deps) telegohandler.Handler {
 		// instância que consumir a fila (queue.go: executePipelineJob),
 		// com os mesmos stages de antes (Transform, Decorate, Send,
 		// NativeReactions).
-		discoveryPipeline := NewPipelineTelego(
+		discoveryPipeline := NewNamedPipelineTelego(
 			"Discovery",
-			StagePreflightTelego(c),
-			StageSpecialFlowsTelego(c),
-			StageMediaGroupingTelego(c),
-			StageQueueTelego(c),
+			Named("preflight", StagePreflightTelego(c)),
+			Named("special_flows", StageSpecialFlowsTelego(c)),
+			Named("media_grouping", StageMediaGroupingTelego(c)),
+			Named("queue", StageQueueTelego(c)),
 		)
 
 		pCtx := NewProcessingContextTelego(ctx, ctx.Bot(), update, discoveryPipeline)

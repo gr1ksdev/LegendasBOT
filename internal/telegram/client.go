@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/leirbagxis/FreddyBot/internal/botidentity"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
@@ -37,6 +38,9 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("get Telegram bot info: %w", err)
 	}
+	// Pré-carrega o cache de identidade: nenhum handler/post paga
+	// GetMe na rede depois disto.
+	botidentity.Seed(tb, botInfo)
 	logger.BotCtx(ctx, "🤖 Bot iniciado (Telego): %s", botInfo.Username)
 
 	// Updates channel

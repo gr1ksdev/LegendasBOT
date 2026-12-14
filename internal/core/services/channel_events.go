@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +30,12 @@ const (
 
 	ChannelEventRetentionDays  = 90
 	maxChannelEventMetadataLen = 12000
+
+	// channelEventQueueSize é o buffer da fila assíncrona do Record.
+	// Evento é log operacional (não é dado de negócio): com o banco
+	// lento/caído, é melhor descartar evento (com métrica) do que
+	// segurar o job do pipeline esperando INSERT.
+	channelEventQueueSize = 512
 )
 
 type ChannelEventRecordInput struct {
@@ -56,9 +63,25 @@ type ChannelEventListResult struct {
 	Offset int                   `json:"offset"`
 }
 
+type queuedChannelEvent struct {
+	ctx   context.Context // desacoplado (WithoutCancel): preserva correlação, não o prazo do job
+	input ChannelEventRecordInput
+}
+
 type ChannelEventService struct {
 	repo          *repositories.ChannelEventRepository
 	isLogsEnabled func(ctx context.Context) bool
+
+	// Fila assíncrona do Record (worker único, iniciado lazy).
+	// mu protege closed/pending e serializa o envio não-bloqueante
+	// contra o Shutdown (nunca enviar em canal fechado).
+	mu         sync.Mutex
+	cond       *sync.Cond
+	queue      chan queuedChannelEvent
+	workerOnce sync.Once
+	workerDone chan struct{}
+	closed     bool
+	pending    int // enfileirados ainda não gravados (Flush/Shutdown)
 }
 
 func NewChannelEventService(repo *repositories.ChannelEventRepository, isLogsEnabled ...func(ctx context.Context) bool) *ChannelEventService {
@@ -66,18 +89,126 @@ func NewChannelEventService(repo *repositories.ChannelEventRepository, isLogsEna
 	if len(isLogsEnabled) > 0 {
 		enabledFn = isLogsEnabled[0]
 	}
-	return &ChannelEventService{
+	svc := &ChannelEventService{
 		repo:          repo,
 		isLogsEnabled: enabledFn,
+		queue:         make(chan queuedChannelEvent, channelEventQueueSize),
+		workerDone:    make(chan struct{}),
 	}
+	svc.cond = sync.NewCond(&svc.mu)
+	return svc
 }
 
 func (s *ChannelEventService) SetLogsEnabledFunc(fn func(ctx context.Context) bool) {
 	s.isLogsEnabled = fn
 }
 
+// Record enfileira o evento para gravação assíncrona e retorna na
+// hora: o job do pipeline nunca espera INSERT de log. Fila cheia (ou
+// serviço já encerrado) descarta o evento com métrica + log — evento
+// operacional pode perder, post não pode atrasar por causa dele.
+//
+// Risco residual: crash/kill -9 do processo perde o que ainda estiver
+// na fila (até channelEventQueueSize eventos). Shutdown normal drena
+// a fila antes de fechar o banco (ver Shutdown e main.go). Auditoria
+// administrativa NÃO passa por aqui: RecordAdminAudit é síncrono.
 func (s *ChannelEventService) Record(ctx context.Context, input ChannelEventRecordInput) {
-	s.record(ctx, input, false)
+	if s == nil || s.repo == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.startWorker()
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		s.dropEvent(ctx, input, "shutdown")
+		return
+	}
+	select {
+	case s.queue <- queuedChannelEvent{ctx: context.WithoutCancel(ctx), input: input}:
+		s.pending++
+		s.mu.Unlock()
+	default:
+		s.mu.Unlock()
+		s.dropEvent(ctx, input, "queue_full")
+	}
+}
+
+func (s *ChannelEventService) dropEvent(ctx context.Context, input ChannelEventRecordInput, reason string) {
+	metrics.Inc("channel_events_dropped_total",
+		"Eventos de canal descartados sem gravar (fila cheia ou shutdown).",
+		metrics.Labels{"reason": reason})
+	logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Evento %s/%s descartado (%s)", input.Source, input.EventType, reason)
+}
+
+func (s *ChannelEventService) startWorker() {
+	s.workerOnce.Do(func() {
+		go s.eventWorker()
+	})
+}
+
+// eventWorker grava os eventos enfileirados, um a um (ordem de
+// chegada preservada). Cada gravação tem timeout próprio dentro do
+// record (3s) sobre o contexto desacoplado do job.
+func (s *ChannelEventService) eventWorker() {
+	defer close(s.workerDone)
+	for ev := range s.queue {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.ErrorCtx(ev.ctx, "CHANNEL_EVENTS", "Panic ao gravar evento %s/%s: %v", ev.input.Source, ev.input.EventType, r)
+				}
+			}()
+			s.record(ev.ctx, ev.input, false)
+		}()
+		s.mu.Lock()
+		s.pending--
+		if s.pending == 0 {
+			s.cond.Broadcast()
+		}
+		s.mu.Unlock()
+	}
+}
+
+// Flush espera a fila esvaziar (tudo que foi enfileirado até aqui
+// gravado ou descartado). Para shutdown e testes — não usar no
+// caminho quente, é justamente o bloqueio que o Record evita.
+func (s *ChannelEventService) Flush() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for s.pending > 0 {
+		s.cond.Wait()
+	}
+}
+
+// Shutdown fecha a fila e espera o worker drenar o que restou, até o
+// prazo do ctx. Depois dele, Record descarta com métrica. Chamar
+// antes de fechar o banco no encerramento gracioso.
+func (s *ChannelEventService) Shutdown(ctx context.Context) {
+	if s == nil || s.repo == nil {
+		return
+	}
+	s.startWorker() // garante workerDone fechável mesmo sem nenhum Record
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	s.mu.Unlock()
+	close(s.queue)
+
+	select {
+	case <-s.workerDone:
+	case <-ctx.Done():
+		logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Shutdown com eventos ainda na fila (prazo esgotado)")
+	}
 }
 
 // RecordAdminAudit registra uma ação administrativa (S1) no log
@@ -86,6 +217,8 @@ func (s *ChannelEventService) Record(ctx context.Context, input ChannelEventReco
 // "user:123", "channel:-100...", "config"); metadata leva detalhes
 // não sensíveis (nunca segredos, links de backup ou conteúdo de
 // broadcast). Falha ao gravar não bloqueia a ação, mas fica logada.
+// SÍNCRONO de propósito: auditoria não pode perder em fila/crash —
+// não passa pela fila assíncrona do Record.
 func (s *ChannelEventService) RecordAdminAudit(ctx context.Context, actorID int64, action, target string, metadata map[string]any) {
 	logger.WarnCtx(ctx, "AUDIT", "actor=%d action=%s target=%s", actorID, action, target)
 	if s == nil {

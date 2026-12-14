@@ -1,6 +1,7 @@
 package channelpost
 
 import (
+	"context"
 	"math/rand"
 	"strings"
 	"time"
@@ -61,29 +62,45 @@ func StageNativeReactionsTelego(c Deps) StageTelego {
 			return nil
 		}
 
-		// 4. Delay aleatório de 500ms-2s para parecer natural
+		// 4. Delay natural (500ms-2s) + chamada FORA do job: dormir
+		// aqui segurava o lock do canal e atrasava o próximo post em
+		// até ~2s + RTT. A goroutine mantém o delay e a tolerância a
+		// falha; o job libera o canal na hora. Contexto desacoplado
+		// com prazo próprio (delay + chamada).
 		delay := time.Duration(500+rand.Intn(1500)) * time.Millisecond
-		time.Sleep(delay)
+		bot, baseCtx := pCtx.Bot, pCtx.Ctx
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.ErrorCtx(baseCtx, "NATIVE_REACTIONS", "Panic recuperado ao reagir à mensagem %d: %v", messageID, r)
+				}
+			}()
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), delay+15*time.Second)
+			defer cancel()
 
-		// 5. Chamar SetMessageReaction
-		reaction := &telego.ReactionTypeEmoji{
-			Type:  telego.ReactionEmoji,
-			Emoji: selectedEmoji,
-		}
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 
-		err := pCtx.Bot.SetMessageReaction(pCtx.Ctx, &telego.SetMessageReactionParams{
-			ChatID:    telego.ChatID{ID: chatID},
-			MessageID: messageID,
-			Reaction:  []telego.ReactionType{reaction},
-			IsBig:     false,
-		})
-
-		if err != nil {
-			logger.WarnCtx(pCtx.Ctx, "NATIVE_REACTIONS", "Erro ao reagir à mensagem %d: %v", messageID, err)
-			return nil // tolerante a falha — não bloquear pipeline
-		}
-
-		logger.BotCtx(pCtx.Ctx, "🎯 Reação nativa aplicada: %s na mensagem %d (modo: %s)", selectedEmoji, messageID, mode)
+			err := bot.SetMessageReaction(ctx, &telego.SetMessageReactionParams{
+				ChatID:    telego.ChatID{ID: chatID},
+				MessageID: messageID,
+				Reaction: []telego.ReactionType{&telego.ReactionTypeEmoji{
+					Type:  telego.ReactionEmoji,
+					Emoji: selectedEmoji,
+				}},
+				IsBig: false,
+			})
+			if err != nil {
+				logger.WarnCtx(ctx, "NATIVE_REACTIONS", "Erro ao reagir à mensagem %d: %v", messageID, err)
+				return // tolerante a falha
+			}
+			logger.BotCtx(ctx, "🎯 Reação nativa aplicada: %s na mensagem %d (modo: %s)", selectedEmoji, messageID, mode)
+		}()
 		return nil
 	}
 }
