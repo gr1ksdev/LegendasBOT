@@ -8,8 +8,8 @@ import { RichTextEditor } from "./RichTextEditor";
 
 /* Aba Legendas: legenda padrão + New Pack do canal selecionado.
  * Os cards só mostram a prévia salva; editar abre uma janela igual
- * à do botão "+" (bottom sheet 80%), com editor rico, prévia ao
- * vivo e Cancelar/Salvar fixos embaixo. Fechar a janela sem salvar
+ * à do botão "+" (bottom sheet 80%), com editor rico e
+ * Cancelar/Salvar fixos embaixo. Fechar a janela sem salvar
  * preserva o rascunho (o card avisa); Cancelar descarta.
  * Reações, customizadas e separador entram num passo seguinte.
  * Salvar texto vazio continua bloqueado, como na dashboard antiga
@@ -72,21 +72,41 @@ export function LegendasTab({
   }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
-  // Detalhe do canal chegando depois (ou salvamento) atualiza os
-  // rascunhos só de quem não tem alteração — nunca apaga digitação.
-  const dirtyRef = useRef({ dirtyDefault, dirtyNewPack });
-  dirtyRef.current = { dirtyDefault, dirtyNewPack };
+  // Detalhe do canal chegando depois (a aba monta com o canal da
+  // lista, ainda sem a legenda; o detalhe vem em seguida) atualiza
+  // o rascunho só se ele ainda estiver igual ao valor salvo
+  // anterior — ou seja, sem digitação do usuário. Comparar com o
+  // salvo NOVO marcaria o rascunho vazio como "alterado" e ele
+  // nunca receberia a legenda real (bug do editor abrindo vazio).
+  const prevSavedDefaultRef = useRef(savedDefault);
   useEffect(() => {
-    if (!dirtyRef.current.dirtyDefault) setDraftDefault(savedDefault);
+    const prevSaved = prevSavedDefaultRef.current;
+    prevSavedDefaultRef.current = savedDefault;
+    setDraftDefault((draft) => (draft === prevSaved ? savedDefault : draft));
   }, [savedDefault]);
+
+  const prevSavedNewPackRef = useRef({
+    caption: savedNewPack,
+    messageButtons: channel.newPackMessageButtons,
+    stickerButtons: channel.newPackStickerButtons,
+    position: positionOf(channel),
+    replyToSticker: channel.newPackReplyToSticker,
+  });
   useEffect(() => {
-    if (!dirtyRef.current.dirtyNewPack) {
-      setDraftNewPack(savedNewPack);
-      setMessageButtons(channel.newPackMessageButtons);
-      setStickerButtons(channel.newPackStickerButtons);
-      setPosition(positionOf(channel));
-      setReplyToSticker(channel.newPackReplyToSticker);
-    }
+    const prev = prevSavedNewPackRef.current;
+    const next = {
+      caption: savedNewPack,
+      messageButtons: channel.newPackMessageButtons,
+      stickerButtons: channel.newPackStickerButtons,
+      position: positionOf(channel),
+      replyToSticker: channel.newPackReplyToSticker,
+    };
+    prevSavedNewPackRef.current = next;
+    setDraftNewPack((draft) => (draft === prev.caption ? next.caption : draft));
+    setMessageButtons((v) => (v === prev.messageButtons ? next.messageButtons : v));
+    setStickerButtons((v) => (v === prev.stickerButtons ? next.stickerButtons : v));
+    setPosition((v) => (v === prev.position ? next.position : v));
+    setReplyToSticker((v) => (v === prev.replyToSticker ? next.replyToSticker : v));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     savedNewPack,
@@ -201,7 +221,6 @@ export function LegendasTab({
           <CardHeader
             icon={FileText}
             title="Legenda padrão"
-            desc="Aplicada em todas as mensagens do canal"
             active={Boolean(savedDefault.trim())}
             dirty={dirtyDefault}
             editDisabled={loading}
@@ -233,7 +252,6 @@ export function LegendasTab({
           <CardHeader
             icon={Package}
             title="New Pack"
-            desc="Mensagem enviada quando um pack novo é detectado"
             active={Boolean(savedNewPack.trim())}
             dirty={dirtyNewPack}
             editDisabled={loading}
@@ -292,7 +310,7 @@ export function LegendasTab({
               <RichTextEditor
                 value={draftDefault}
                 onChange={setDraftDefault}
-                rows={6}
+                rows={14}
                 placeholder="Legenda padrão…"
                 ariaLabel="Texto da legenda padrão"
               />
@@ -302,8 +320,6 @@ export function LegendasTab({
                 </p>
               )}
             </div>
-
-            <LivePreview text={draftDefault} />
 
             {feedbackDefault?.kind === "error" && <FeedbackBanner feedback={feedbackDefault} inSheet />}
           </div>
@@ -332,7 +348,7 @@ export function LegendasTab({
               <RichTextEditor
                 value={draftNewPack}
                 onChange={setDraftNewPack}
-                rows={6}
+                rows={14}
                 placeholder="Template do New Pack…"
                 ariaLabel="Texto do New Pack"
               />
@@ -342,8 +358,6 @@ export function LegendasTab({
                 </p>
               )}
             </div>
-
-            <LivePreview text={draftNewPack} />
 
             <div>
               <SectionLabel>Botões e posição</SectionLabel>
@@ -435,7 +449,6 @@ export function LegendasTab({
 function CardHeader({
   icon: Icon,
   title,
-  desc,
   active,
   dirty,
   editDisabled,
@@ -443,40 +456,40 @@ function CardHeader({
 }: {
   icon: typeof FileText;
   title: string;
-  desc: string;
   active: boolean;
   dirty: boolean;
   editDisabled: boolean;
   onEdit: () => void;
 }) {
   return (
-    <div className="flex items-start gap-4">
-      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
-        <Icon size={22} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-          <span className="font-extrabold leading-snug text-[var(--text)]">{title}</span>
-          <span className="rounded-full bg-[var(--surface-soft)] px-3 py-1 text-xs font-extrabold text-[var(--accent)]">
-            {active ? "Ativa" : "Desativada"}
-          </span>
-          {dirty && (
-            <span className="rounded-full bg-[var(--surface-soft)] px-3 py-1 text-xs font-extrabold text-[var(--dim)]">
-              Alterações não salvas
-            </span>
-          )}
+    <div>
+      <div className="flex items-center gap-4">
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
+          <Icon size={22} />
         </span>
-        <span className="mt-1.5 block text-sm font-semibold leading-relaxed text-[var(--dim)]">{desc}</span>
-      </span>
-      <button
-        type="button"
-        disabled={editDisabled}
-        onClick={onEdit}
-        aria-haspopup="dialog"
-        className="flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--surface-soft)] px-4 font-extrabold text-[var(--accent)] active:scale-95 disabled:opacity-50"
-      >
-        <Pencil size={15} /> Editar
-      </button>
+        <span className="min-w-0 flex-1 truncate font-extrabold leading-snug text-[var(--text)]">
+          {title}
+        </span>
+        <button
+          type="button"
+          disabled={editDisabled}
+          onClick={onEdit}
+          aria-haspopup="dialog"
+          className="flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--surface-soft)] px-4 font-extrabold text-[var(--accent)] active:scale-95 disabled:opacity-50"
+        >
+          <Pencil size={15} /> Editar
+        </button>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <span className="whitespace-nowrap rounded-full bg-[var(--surface-soft)] px-3 py-1 text-xs font-extrabold text-[var(--accent)]">
+          {active ? "Ativa" : "Desativada"}
+        </span>
+        {dirty && (
+          <span className="whitespace-nowrap rounded-full bg-[var(--surface-soft)] px-3 py-1 text-xs font-extrabold text-[var(--dim)]">
+            Alterações não salvas
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -501,17 +514,6 @@ function FeedbackBanner({ feedback, inSheet = false }: { feedback: Feedback; inS
       {success ? <Check size={17} className="shrink-0" /> : <X size={17} className="shrink-0" />}
       {feedback.text}
     </p>
-  );
-}
-
-function LivePreview({ text }: { text: string }) {
-  return (
-    <div>
-      <SectionLabel>Prévia</SectionLabel>
-      <div className="rounded-[18px] bg-[var(--surface-soft)] px-5 py-5 leading-relaxed">
-        <CaptionPreview text={text} emptyText="A prévia aparece aqui conforme você digita." />
-      </div>
-    </div>
   );
 }
 
