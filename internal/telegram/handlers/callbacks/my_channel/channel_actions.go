@@ -1,7 +1,6 @@
 package mychannel
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -26,9 +25,9 @@ func AskStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandler.H
 
 		bot := ctx.Bot()
 		userId := update.CallbackQuery.From.ID
-		session, err := c.CacheService.GetSelectedChannel(context.Background(), userId)
+		session, err := c.CacheService.GetSelectedChannel(ctx, userId)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Seção Expirada. Selecione o canal novamente!",
 				ShowAlert:       true,
@@ -36,9 +35,9 @@ func AskStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandler.H
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userId, session)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, session)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
 				ShowAlert:       true,
@@ -61,9 +60,9 @@ func AskStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandler.H
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 		return nil
@@ -78,9 +77,9 @@ func RequireStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandl
 
 		bot := ctx.Bot()
 		userId := update.CallbackQuery.From.ID
-		session, err := c.CacheService.GetSelectedChannel(context.Background(), userId)
+		session, err := c.CacheService.GetSelectedChannel(ctx, userId)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Seção Expirada. Selecione o canal novamente!",
 				ShowAlert:       true,
@@ -88,9 +87,9 @@ func RequireStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandl
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userId, session)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, session)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
 				ShowAlert:       true,
@@ -98,7 +97,7 @@ func RequireStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandl
 			return nil
 		}
 
-		c.CacheService.SetAwaitingStickerSeparator(context.Background(), userId, session)
+		c.CacheService.SetAwaitingStickerSeparator(ctx, userId, session)
 
 		channelName := channel.Title
 		if channelName == "" {
@@ -120,9 +119,9 @@ func RequireStickerSeparatorHandlerTelego(c *container.AppContainer) telegohandl
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 		return nil
@@ -137,12 +136,12 @@ func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 
 		bot := ctx.Bot()
 		userId := update.Message.From.ID
-		channelId, _ := c.CacheService.GetAwaitingStickerSeparator(context.Background(), userId)
+		channelId, _ := c.CacheService.GetAwaitingStickerSeparator(ctx, userId)
 		if channelId == 0 {
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userId, channelId)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, channelId)
 		if err != nil {
 			return nil
 		}
@@ -159,7 +158,7 @@ func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 			separator.Type = "sticker"
 			separator.SeparatorID = update.Message.Sticker.FileID
 
-			file, err := bot.GetFile(context.Background(), &telego.GetFileParams{FileID: separator.SeparatorID})
+			file, err := bot.GetFile(ctx, &telego.GetFileParams{FileID: separator.SeparatorID})
 			if err != nil {
 				logger.Error("BOT", "erro ao obter sticker: %v", err)
 			}
@@ -174,7 +173,7 @@ func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 			return nil
 		}
 
-		if err = c.SeparatorService.SaveSeparator(context.Background(), separator); err != nil {
+		if err = c.SeparatorService.SaveSeparator(ctx, separator); err != nil {
 			text, kb := parser.GetMessageTelego("failed-save-separator", map[string]string{
 				"channelId": fmt.Sprintf("%d", channelId),
 			})
@@ -190,14 +189,14 @@ func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 			if kb != nil {
 				params.ReplyMarkup = kb
 			}
-			_, _ = bot.SendMessage(context.Background(), params)
+			_, _ = bot.SendMessage(ctx, params)
 			return nil
 		}
 
 		// Invalidar cache do canal para forcar recarga com o Separator
-		_ = c.CacheService.InvalidateChannel(context.Background(), channelId)
+		_ = c.CacheService.InvalidateChannel(ctx, channelId)
 
-		c.CacheService.DeleteAwaitingStickerSeparator(context.Background(), userId)
+		c.CacheService.DeleteAwaitingStickerSeparator(ctx, userId)
 
 		channelName := channel.Title
 		if channelName == "" {
@@ -222,7 +221,7 @@ func SetSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		_, _ = bot.SendMessage(context.Background(), params)
+		_, _ = bot.SendMessage(ctx, params)
 		return nil
 	}
 }
@@ -235,9 +234,9 @@ func DeleteSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handl
 
 		bot := ctx.Bot()
 		userId := update.CallbackQuery.From.ID
-		session, err := c.CacheService.GetSelectedChannel(context.Background(), userId)
+		session, err := c.CacheService.GetSelectedChannel(ctx, userId)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Seção Expirada. Selecione o canal novamente!",
 				ShowAlert:       true,
@@ -245,9 +244,9 @@ func DeleteSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handl
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userId, session)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, session)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
 				ShowAlert:       true,
@@ -255,9 +254,9 @@ func DeleteSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handl
 			return nil
 		}
 
-		separator, err := c.SeparatorService.GetSeparatorByOwnerChannelID(context.Background(), channel.ID)
+		separator, err := c.SeparatorService.GetSeparatorByOwnerChannelID(ctx, channel.ID)
 		if separator == nil || err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Você ainda não possui nenhum separador vinculado.",
 				ShowAlert:       true,
@@ -265,14 +264,14 @@ func DeleteSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handl
 			return nil
 		}
 
-		err = c.SeparatorService.DeleteSeparatorByOwnerChannelId(context.Background(), session)
+		err = c.SeparatorService.DeleteSeparatorByOwnerChannelId(ctx, session)
 		if err != nil {
 			logger.Error("BOT", "Erro ao excluir separator: %v", err)
 			return nil
 		}
 
 		// Invalidar cache do canal apos remover o Separator
-		_ = c.CacheService.InvalidateChannel(context.Background(), session)
+		_ = c.CacheService.InvalidateChannel(ctx, session)
 
 		channelName := channel.Title
 		if channelName == "" {
@@ -294,9 +293,9 @@ func DeleteSeparatorHandlerTelego(c *container.AppContainer) telegohandler.Handl
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "✅ Separador excluido com sucesso!",
 		})
@@ -314,9 +313,9 @@ func AskTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 
 		bot := ctx.Bot()
 		userId := update.CallbackQuery.From.ID
-		session, err := c.CacheService.GetSelectedChannel(context.Background(), userId)
+		session, err := c.CacheService.GetSelectedChannel(ctx, userId)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Seção Expirada. Selecione o canal novamente!",
 				ShowAlert:       true,
@@ -324,9 +323,9 @@ func AskTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userId, session)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, session)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
 				ShowAlert:       true,
@@ -343,7 +342,7 @@ func AskTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 			"channelName": channelName,
 			"channelId":   fmt.Sprintf("%d", session),
 		}
-		_ = c.CacheService.SetTransferChannel(context.Background(), userId, session)
+		_ = c.CacheService.SetTransferChannel(ctx, userId, session)
 
 		text, kb := parser.GetMessageTelego("ask-paccess-message", data)
 		params := &telego.EditMessageTextParams{
@@ -355,9 +354,9 @@ func AskTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 		return nil
@@ -372,9 +371,9 @@ func TransferAcessHandlerTelego(c *container.AppContainer) telegohandler.Handler
 
 		bot := ctx.Bot()
 		userId := update.CallbackQuery.From.ID
-		session, err := c.CacheService.GetTransferChannel(context.Background(), userId)
+		session, err := c.CacheService.GetTransferChannel(ctx, userId)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Seção Expirada. Selecione o canal novamente!",
 				ShowAlert:       true,
@@ -382,9 +381,9 @@ func TransferAcessHandlerTelego(c *container.AppContainer) telegohandler.Handler
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userId, session)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, session)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
 				ShowAlert:       true,
@@ -397,7 +396,7 @@ func TransferAcessHandlerTelego(c *container.AppContainer) telegohandler.Handler
 			channelName = fmt.Sprintf("Canal %d", session)
 		}
 
-		user, _ := c.UserService.GetUserByID(context.Background(), userId)
+		user, _ := c.UserService.GetUserByID(ctx, userId)
 		data := map[string]string{
 			"channelName": channelName,
 			"channelId":   fmt.Sprintf("%d", session),
@@ -415,9 +414,9 @@ func TransferAcessHandlerTelego(c *container.AppContainer) telegohandler.Handler
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 		return nil
@@ -431,22 +430,22 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 		}
 
 		bot := ctx.Bot()
-		botInfo, _ := bot.GetMe(context.Background())
+		botInfo, _ := bot.GetMe(ctx)
 		userId := update.Message.From.ID
 
-		channelId, err := c.CacheService.GetTransferChannel(context.Background(), userId)
+		channelId, err := c.CacheService.GetTransferChannel(ctx, userId)
 		if err != nil {
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userId, channelId)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, channelId)
 		if err != nil || channel == nil {
 			return nil
 		}
 
 		newOwnerID, err := strconv.ParseInt(update.Message.Text, 10, 64)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ ID de usuário inválido! Tente novamente com um ID válido.",
 				ParseMode: telego.ModeHTML,
@@ -458,7 +457,7 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 		}
 
 		if newOwnerID == userId {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ O novo dono precisa ser diferente de voce.",
 				ParseMode: telego.ModeHTML,
@@ -469,9 +468,9 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 			return nil
 		}
 
-		newOwner, err := bot.GetChat(context.Background(), &telego.GetChatParams{ChatID: telego.ChatID{ID: newOwnerID}})
+		newOwner, err := bot.GetChat(ctx, &telego.GetChatParams{ChatID: telego.ChatID{ID: newOwnerID}})
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ O novo dono precisa iniciar o bot pelo menos uma vez.",
 				ParseMode: telego.ModeHTML,
@@ -483,7 +482,7 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 		}
 
 		if newOwnerID == botInfo.ID {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ O novo dono não pode ser eu.",
 				ParseMode: telego.ModeHTML,
@@ -494,11 +493,11 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 			return nil
 		}
 
-		admins, err := bot.GetChatAdministrators(context.Background(), &telego.GetChatAdministratorsParams{
+		admins, err := bot.GetChatAdministrators(ctx, &telego.GetChatAdministratorsParams{
 			ChatID: telego.ChatID{ID: channelId},
 		})
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ Erro ao consultar administradores do canal.",
 				ParseMode: telego.ModeHTML,
@@ -527,7 +526,7 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 		}
 
 		if !isAdmin {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ O novo dono precisa ser administrador do canal.",
 				ParseMode: telego.ModeHTML,
@@ -538,8 +537,8 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 			return nil
 		}
 
-		_ = c.SeparatorService.DeleteSeparatorByOwnerChannelId(context.Background(), userId)
-		err = c.ChannelService.UpdateOwnerChannel(context.Background(), channelId, userId, newOwnerID)
+		_ = c.SeparatorService.DeleteSeparatorByOwnerChannelId(ctx, userId)
+		err = c.ChannelService.UpdateOwnerChannel(ctx, channelId, userId, newOwnerID)
 		if err != nil {
 			return nil
 		}
@@ -572,7 +571,7 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 		if kbOld != nil {
 			paramsOld.ReplyMarkup = kbOld
 		}
-		_, _ = bot.SendMessage(context.Background(), paramsOld)
+		_, _ = bot.SendMessage(ctx, paramsOld)
 
 		textNew, kbNew := parser.GetMessageTelego("success-new-paccess-message", data)
 		paramsNew := &telego.SendMessageParams{
@@ -583,9 +582,9 @@ func SetTransferAccessHandlerTelego(c *container.AppContainer) telegohandler.Han
 		if kbNew != nil {
 			paramsNew.ReplyMarkup = kbNew
 		}
-		_, _ = bot.SendMessage(context.Background(), paramsNew)
+		_, _ = bot.SendMessage(ctx, paramsNew)
 
-		_, _ = c.CacheService.DeleteAllUserSessionsBySuffix(context.Background(), userId)
+		_, _ = c.CacheService.DeleteAllUserSessionsBySuffix(ctx, userId)
 		return nil
 	}
 }

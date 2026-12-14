@@ -73,7 +73,7 @@ func StageMediaGroupingTelego(c *container.AppContainer, executionPipeline *Pipe
 			logger.Bot("📸 Media group ready Telego: %s (%d messages)", mediaGroupID, len(msgs))
 
 			groupCtx := &ProcessingContextTelego{
-				Ctx:           context.Background(),
+				Ctx:           context.WithoutCancel(pCtx.Ctx), // timer + fila: desacoplado do update; prazo no Run do job
 				Bot:           pCtx.Bot,
 				Update:        pCtx.Update,
 				MessageType:   pCtx.MessageType,

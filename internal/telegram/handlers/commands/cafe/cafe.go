@@ -17,13 +17,13 @@ func HandlerTelego(_ *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		Send(ctx.Bot(), update.Message.Chat.ChatID(), update.Message.MessageID)
+		Send(ctx, ctx.Bot(), update.Message.Chat.ChatID(), update.Message.MessageID)
 		return nil
 	}
 }
 
 // Send envia a mensagem de doação para o chat informado.
-func Send(bot *telego.Bot, chatID telego.ChatID, replyTo int) {
+func Send(ctx context.Context, bot *telego.Bot, chatID telego.ChatID, replyTo int) {
 	text, kb := parser.GetMessageTelego("cafe", map[string]string{
 		"botUsername": bot.Username(),
 	})
@@ -40,7 +40,7 @@ func Send(bot *telego.Bot, chatID telego.ChatID, replyTo int) {
 		params.ReplyMarkup = kb
 	}
 
-	if _, err := bot.SendMessage(context.Background(), params); err != nil {
+	if _, err := bot.SendMessage(ctx, params); err != nil {
 		logger.Error("BOT", "erro ao enviar mensagem de doação: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/dto"
@@ -46,7 +47,9 @@ func (ctrl *CustomCaptionController) CreateCustomCaptionController(ctx *gin.Cont
 	userID, _ := ctx.Get("userID")
 	if uid, ok := userID.(int64); ok && ctrl.container.EmojiService.TextContainsEmoji(body.Caption) {
 		go func(uID int64, caption string) {
-			_ = ctrl.container.EmojiService.EnsureEmojisForText(context.Background(), uID, caption)
+			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = ctrl.container.EmojiService.EnsureEmojisForText(bgCtx, uID, caption)
 		}(uid, body.Caption)
 	}
 
@@ -78,7 +81,9 @@ func (ctrl *CustomCaptionController) UpdateCustomCaptionController(ctx *gin.Cont
 	userID, _ := ctx.Get("userID")
 	if uid, ok := userID.(int64); ok && ctrl.container.EmojiService.TextContainsEmoji(body.Caption) {
 		go func(uID int64, caption string) {
-			_ = ctrl.container.EmojiService.EnsureEmojisForText(context.Background(), uID, caption)
+			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = ctrl.container.EmojiService.EnsureEmojisForText(bgCtx, uID, caption)
 		}(uid, body.Caption)
 	}
 

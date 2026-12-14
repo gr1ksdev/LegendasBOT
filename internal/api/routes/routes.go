@@ -10,6 +10,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/handlers"
 	"github.com/leirbagxis/FreddyBot/internal/api/middleware"
 	"github.com/leirbagxis/FreddyBot/internal/container"
+	"github.com/leirbagxis/FreddyBot/pkg/config"
 )
 
 func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
@@ -26,7 +27,8 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 	r.GET("/readyz", healthController.Readyz)
 
 	// Controladores
-	authController := controllers.NewAuthController(c)
+	tokens := auth.NewTokenService(config.SecretKey, config.JWTIssuer)
+	authController := controllers.NewAuthController(c, tokens)
 	captionController := controllers.NewCaptionController(c)
 	ButtonsController := controllers.NewButtonsController(c)
 	permissionsController := controllers.NewPermissionController(c)
@@ -50,7 +52,7 @@ func RegisterRoutes(r *gin.Engine, c *container.AppContainer) {
 	api.POST("/log/client-error", handlers.ClientErrorHandler(c))
 
 	// --- Rotas Protegidas ---
-	api.Use(auth.AuthMiddlewareJWT(c))
+	api.Use(auth.AuthMiddlewareJWT(c, tokens))
 	{
 		api.GET("/ping", handlers.PingHandler(c))
 		api.GET("/me/channels", userController.GetUserChannelsController)

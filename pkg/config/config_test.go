@@ -106,6 +106,22 @@ func TestConfigValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("Prod webhook requires explicit TELEGRAM_WEBHOOK_SECRET", func(t *testing.T) {
+		preserveConfigEnv(t)
+		setEnv(t, map[string]string{
+			"APP_ENV":                 "prod",
+			"MODE":                    "webhook",
+			"APP_URL":                 "https://example.com",
+			"TELEGRAM_WEBHOOK_SECRET": "",
+			"DATABASE_URL":            "postgres://user:pass@localhost:5432/db",
+		})
+
+		err := Validate()
+		if err == nil || !strings.Contains(err.Error(), "TELEGRAM_WEBHOOK_SECRET") {
+			t.Errorf("Expected TELEGRAM_WEBHOOK_SECRET validation error in prod webhook, got: %v", err)
+		}
+	})
+
 	t.Run("Webhook mode rejects non-HTTPS APP_URL", func(t *testing.T) {
 		preserveConfigEnv(t)
 		setEnv(t, map[string]string{

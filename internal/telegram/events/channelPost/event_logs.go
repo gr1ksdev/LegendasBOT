@@ -1,8 +1,6 @@
 package channelpost
 
 import (
-	"context"
-
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 )
@@ -31,7 +29,7 @@ func recordChannelPostEvent(c *container.AppContainer, pCtx *ProcessingContextTe
 		messageID = post.MessageID
 	}
 
-	c.ChannelEventService.Record(context.Background(), services.ChannelEventRecordInput{
+	c.ChannelEventService.Record(pCtx.Ctx, services.ChannelEventRecordInput{
 		ChannelID:         channelID,
 		ChannelTitle:      channelTitle,
 		OwnerID:           ownerID,

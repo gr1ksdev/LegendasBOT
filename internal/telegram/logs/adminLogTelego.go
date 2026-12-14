@@ -11,8 +11,8 @@ import (
 	"github.com/mymmrac/telego"
 )
 
-func LogAdminTelego(b *telego.Bot, channel *usermodels.Channel) {
-	user, err := b.GetChat(context.Background(), &telego.GetChatParams{
+func LogAdminTelego(ctx context.Context, b *telego.Bot, channel *usermodels.Channel) {
+	user, err := b.GetChat(ctx, &telego.GetChatParams{
 		ChatID: telego.ChatID{ID: channel.OwnerID},
 	})
 	if err != nil {
@@ -39,7 +39,7 @@ func LogAdminTelego(b *telego.Bot, channel *usermodels.Channel) {
 		channel.CreatedAt.In(utils.BrazilTZ()).Format("02/01/2006 15:04:05"),
 	)
 
-	_, _ = b.SendMessage(context.Background(), &telego.SendMessageParams{
+	_, _ = b.SendMessage(ctx, &telego.SendMessageParams{
 		ChatID:    telego.ChatID{ID: config.OwnerID},
 		Text:      text,
 		ParseMode: telego.ModeHTML,

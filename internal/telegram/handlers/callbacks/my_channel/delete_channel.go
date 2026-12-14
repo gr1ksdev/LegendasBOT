@@ -1,7 +1,6 @@
 package mychannel
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/leirbagxis/FreddyBot/internal/container"
@@ -19,10 +18,10 @@ func AskDeleteChannelHandlerTelego(c *container.AppContainer) telegohandler.Hand
 
 		bot := ctx.Bot()
 		userId := update.CallbackQuery.From.ID
-		session, err := c.CacheService.GetSelectedChannel(context.Background(), userId)
+		session, err := c.CacheService.GetSelectedChannel(ctx, userId)
 		if err != nil {
 			logger.Error("BOT", "Erro ao pegar sessão: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Seção Expirada. Selecione o canal novamente!",
 				ShowAlert:       true,
@@ -30,10 +29,10 @@ func AskDeleteChannelHandlerTelego(c *container.AppContainer) telegohandler.Hand
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userId, session)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, session)
 		if err != nil {
 			logger.Error("BOT", "Erro ao buscar canal: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
 				ShowAlert:       true,
@@ -45,7 +44,7 @@ func AskDeleteChannelHandlerTelego(c *container.AppContainer) telegohandler.Hand
 			"title":     channel.Title,
 			"channelId": fmt.Sprintf("%d", session),
 		}
-		c.CacheService.SetDeleteChannel(context.Background(), userId, session)
+		c.CacheService.SetDeleteChannel(ctx, userId, session)
 
 		text, kb := parser.GetMessageTelego("del", data)
 		params := &telego.EditMessageTextParams{
@@ -58,9 +57,9 @@ func AskDeleteChannelHandlerTelego(c *container.AppContainer) telegohandler.Hand
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 
@@ -76,10 +75,10 @@ func ConfirmDeleteChannelHandlerTelego(c *container.AppContainer) telegohandler.
 
 		bot := ctx.Bot()
 		userId := update.CallbackQuery.From.ID
-		session, err := c.CacheService.GetDeleteChannel(context.Background(), userId)
+		session, err := c.CacheService.GetDeleteChannel(ctx, userId)
 		if err != nil {
 			logger.Error("BOT", "Erro ao criar sessão: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Seção Expirada. Selecione o canal novamente!",
 				ShowAlert:       true,
@@ -87,10 +86,10 @@ func ConfirmDeleteChannelHandlerTelego(c *container.AppContainer) telegohandler.
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userId, session)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userId, session)
 		if err != nil {
 			logger.Error("BOT", "Erro ao buscar canal: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
 				ShowAlert:       true,
@@ -98,10 +97,10 @@ func ConfirmDeleteChannelHandlerTelego(c *container.AppContainer) telegohandler.
 			return nil
 		}
 
-		err = c.ChannelService.DisconnectChannel(context.Background(), userId, session)
+		err = c.ChannelService.DisconnectChannel(ctx, userId, session)
 		if err != nil {
 			logger.Error("BOT", "Erro ao excluir canal: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao excluir canal. Tente novamente!",
 				ShowAlert:       true,
@@ -125,9 +124,9 @@ func ConfirmDeleteChannelHandlerTelego(c *container.AppContainer) telegohandler.
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "✅ Canal excluido com sucesso!",
 		})

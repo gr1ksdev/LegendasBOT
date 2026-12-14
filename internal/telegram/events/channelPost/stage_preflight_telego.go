@@ -120,12 +120,12 @@ func syncMetadataTelego(pCtx *ProcessingContextTelego, c *container.AppContainer
 
 	shouldUpdateNow := titleChanged || usernameChanged
 
-	if !shouldUpdateNow && !c.CacheService.ShouldUpdateChannel(context.Background(), post.Chat.ID) {
+	if !shouldUpdateNow && !c.CacheService.ShouldUpdateChannel(pCtx.Ctx, post.Chat.ID) {
 		return
 	}
 
 	go func() {
-		updateCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		updateCtx, cancel := context.WithTimeout(context.WithoutCancel(pCtx.Ctx), 20*time.Second) // goroutine: sobrevive ao handler
 		defer cancel()
 
 		var chatObj interface{}

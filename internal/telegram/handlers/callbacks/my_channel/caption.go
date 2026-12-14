@@ -1,7 +1,6 @@
 package mychannel
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -66,9 +65,9 @@ func AskCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		// Verificar se o canal pertence ao usuario
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userID, channelID)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userID, channelID)
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal nao encontrado ou nao pertence a voce!",
 				ShowAlert:       true,
@@ -77,10 +76,10 @@ func AskCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		// Salvar estado awaiting no cache
-		if err := c.CacheService.SetAwaitingCaption(context.Background(), userID, channel.ID); err != nil {
+		if err := c.CacheService.SetAwaitingCaption(ctx, userID, channel.ID); err != nil {
 			logger.Error("BOT", "Erro ao setar awaiting caption: %v", err)
 		}
-		_ = c.CacheService.SetSelectedChannel(context.Background(), userID, channel.ID)
+		_ = c.CacheService.SetSelectedChannel(ctx, userID, channel.ID)
 
 		channelName := channel.Title
 		if channelName == "" {
@@ -102,9 +101,9 @@ func AskCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 		return nil
@@ -123,7 +122,7 @@ func SetCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		userID := update.Message.From.ID
 
 		// Recuperar channelId do cache
-		channelID, err := c.CacheService.GetAwaitingCaption(context.Background(), userID)
+		channelID, err := c.CacheService.GetAwaitingCaption(ctx, userID)
 		if err != nil || channelID == 0 {
 			return nil
 		}
@@ -148,7 +147,7 @@ func SetCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			}
 		} else {
 			// Mensagem sem texto viavel
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ Envie uma mensagem de <b>texto</b> com a legenda desejada. Stickers, imagens e outros tipos de midia nao sao suportados.",
 				ParseMode: telego.ModeHTML,
@@ -165,7 +164,7 @@ func SetCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			jsonBytes, err := json.Marshal(entitiesDTO)
 			if err != nil {
 				logger.Error("BOT", "Erro ao serializar entities: %v", err)
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID:    update.Message.Chat.ChatID(),
 					Text:      "❌ Erro ao processar a formatacao da mensagem. Tente novamente.",
 					ParseMode: telego.ModeHTML,
@@ -179,9 +178,9 @@ func SetCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		// Salvar no banco via CaptionService
-		if err := c.CaptionService.SaveEntitiesCaption(context.Background(), channelID, text, entitiesJSON); err != nil {
+		if err := c.CaptionService.SaveEntitiesCaption(ctx, channelID, text, entitiesJSON); err != nil {
 			logger.Error("BOT", "Erro ao salvar entities caption: %v", err)
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ Erro ao salvar a legenda. Tente novamente.",
 				ParseMode: telego.ModeHTML,
@@ -193,10 +192,10 @@ func SetCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		// Limpar cache
-		_ = c.CacheService.DeleteAwaitingCaption(context.Background(), userID)
+		_ = c.CacheService.DeleteAwaitingCaption(ctx, userID)
 
 		// Confirmar ao usuario
-		channel, _ := c.ChannelService.GetChannelByTwoID(context.Background(), userID, channelID)
+		channel, _ := c.ChannelService.GetChannelByTwoID(ctx, userID, channelID)
 		channelName := "Canal"
 		if channel != nil && channel.Title != "" {
 			channelName = channel.Title
@@ -208,7 +207,7 @@ func SetCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 		successText, kb := parser.GetMessageTelego("success-save-caption", data)
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      successText,
 			ParseMode: telego.ModeHTML,
@@ -217,7 +216,7 @@ func SetCaptionHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			},
 		})
 		if kb != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:      telego.ChatID{ID: userID},
 				Text:        "⚙️ O que deseja fazer agora?",
 				ParseMode:   telego.ModeHTML,

@@ -18,7 +18,7 @@ func ProcessTextDispatchTelego(pCtx *ProcessingContextTelego) error {
 	// ── Sem permissao de edicao: so botoes via Bot API ──
 	if !pCtx.Permissions.CanEdit {
 		if pCtx.FinalKeyboard != nil {
-			_, err := pCtx.Bot.EditMessageReplyMarkup(context.Background(), &telego.EditMessageReplyMarkupParams{
+			_, err := pCtx.Bot.EditMessageReplyMarkup(pCtx.Ctx, &telego.EditMessageReplyMarkupParams{
 				ChatID:      telego.ChatID{ID: post.Chat.ID},
 				MessageID:   post.MessageID,
 				ReplyMarkup: pCtx.FinalKeyboard,
@@ -35,7 +35,7 @@ func ProcessTextDispatchTelego(pCtx *ProcessingContextTelego) error {
 		DisableLinkPreview: pCtx.DisableLinkPreview,
 	}
 	keyboard := toExecutorKeyboard(pCtx.FinalKeyboard)
-	err := botAPI.EditMessage(context.Background(), post.Chat.ID, post.MessageID,
+	err := botAPI.EditMessage(pCtx.Ctx, post.Chat.ID, post.MessageID,
 		pCtx.FormattedText, telego.ModeHTML, keyboard, botOpts)
 	if err != nil {
 		return err
@@ -78,7 +78,7 @@ func ProcessMediaDispatchTelego(pCtx *ProcessingContextTelego) error {
 	// ── Sem permissao de edicao: so botoes via Bot API ──
 	if !pCtx.Permissions.CanEdit {
 		if pCtx.FinalKeyboard != nil {
-			_, err := pCtx.Bot.EditMessageReplyMarkup(context.Background(), &telego.EditMessageReplyMarkupParams{
+			_, err := pCtx.Bot.EditMessageReplyMarkup(pCtx.Ctx, &telego.EditMessageReplyMarkupParams{
 				ChatID:      telego.ChatID{ID: post.Chat.ID},
 				MessageID:   post.MessageID,
 				ReplyMarkup: pCtx.FinalKeyboard,
@@ -91,7 +91,7 @@ func ProcessMediaDispatchTelego(pCtx *ProcessingContextTelego) error {
 	// ── PASSO 1: Bot API edita caption com HTML + keyboard ──
 	botAPI := executor.NewBotAPIExecutor(pCtx.Bot)
 	keyboard := toExecutorKeyboard(pCtx.FinalKeyboard)
-	err := botAPI.EditCaption(context.Background(), post.Chat.ID, post.MessageID,
+	err := botAPI.EditCaption(pCtx.Ctx, post.Chat.ID, post.MessageID,
 		pCtx.FormattedText, telego.ModeHTML, keyboard, &executor.EditOptions{})
 	if err != nil {
 		return err
@@ -109,7 +109,7 @@ func ProcessStickerDispatchTelego(pCtx *ProcessingContextTelego) error {
 	}
 
 	// Stickers: Bot API para reply markup (nao tem caption, nao precisa de entities)
-	_, err := pCtx.Bot.EditMessageReplyMarkup(context.Background(), &telego.EditMessageReplyMarkupParams{
+	_, err := pCtx.Bot.EditMessageReplyMarkup(pCtx.Ctx, &telego.EditMessageReplyMarkupParams{
 		ChatID:      telego.ChatID{ID: post.Chat.ID},
 		MessageID:   post.MessageID,
 		ReplyMarkup: pCtx.FinalKeyboard,
@@ -143,7 +143,7 @@ func ProcessMediaGroupDispatchTelego(pCtx *ProcessingContextTelego) error {
 	// ── PASSO 1: Bot API edita caption com HTML + keyboard ──
 	botAPI := executor.NewBotAPIExecutor(pCtx.Bot)
 	keyboard := toExecutorKeyboard(pCtx.FinalKeyboard)
-	err := botAPI.EditCaption(context.Background(), pCtx.Channel.ID, targetMessage.MessageID,
+	err := botAPI.EditCaption(pCtx.Ctx, pCtx.Channel.ID, targetMessage.MessageID,
 		pCtx.FormattedText, telego.ModeHTML, keyboard, &executor.EditOptions{})
 	if err != nil {
 		return err
@@ -172,7 +172,7 @@ func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
 			if pCtx.FinalKeyboard != nil {
 				params.ReplyMarkup = pCtx.FinalKeyboard
 			}
-			_, err = pCtx.Bot.SendAudio(context.Background(), params)
+			_, err = pCtx.Bot.SendAudio(pCtx.Ctx, params)
 		} else {
 			params := &telego.SendDocumentParams{
 				ChatID:    telego.ChatID{ID: pCtx.Channel.ID},
@@ -183,7 +183,7 @@ func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
 			if pCtx.FinalKeyboard != nil {
 				params.ReplyMarkup = pCtx.FinalKeyboard
 			}
-			_, err = pCtx.Bot.SendDocument(context.Background(), params)
+			_, err = pCtx.Bot.SendDocument(pCtx.Ctx, params)
 		}
 
 		if err != nil {
@@ -192,7 +192,7 @@ func dispatchReSendMediaGroupTelego(pCtx *ProcessingContextTelego) error {
 		}
 
 		time.Sleep(200 * time.Millisecond)
-		_ = pCtx.Bot.DeleteMessage(context.Background(), &telego.DeleteMessageParams{
+		_ = pCtx.Bot.DeleteMessage(pCtx.Ctx, &telego.DeleteMessageParams{
 			ChatID:    telego.ChatID{ID: pCtx.Channel.ID},
 			MessageID: m.MessageID,
 		})
@@ -220,7 +220,7 @@ func HandleSeparatorAfterDispatchTelego(pCtx *ProcessingContextTelego) {
 				logger.Error("SEPARATOR", "Panic recuperado no timer do separador: %v", r)
 			}
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(pCtx.Ctx, 10*time.Second)
 		defer cancel()
 		err := ProcessSeparatorTelego(ctx, pCtx.Bot, pCtx.Channel, nil)
 		if err != nil {
@@ -268,7 +268,7 @@ func ProcessSeparatorTelego(ctx context.Context, b *telego.Bot, channel *dbmodel
 			return nil
 		}
 
-		sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 
 		maxRetries := 2

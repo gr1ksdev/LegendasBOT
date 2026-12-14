@@ -1,7 +1,6 @@
 package postbuilder
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -126,7 +125,7 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 		userID, len(update.Message.Text), len(update.Message.Caption), update.Message.Photo != nil, update.Message.Video != nil, update.Message.ForwardOrigin != nil)
 
 	// Check Blacklist
-	user, err := c.UserService.GetUserByID(context.Background(), userID)
+	user, err := c.UserService.GetUserByID(ctx, userID)
 	if err == nil && user != nil && user.IsBlacklisted {
 		logger.Bot("PostBuilder: Usuario %d esta na blacklist. Ignorando.", userID)
 		return nil
@@ -137,7 +136,7 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 	var mediaType string
 
 	// Se o usuário estiver configurando um sticker separador, o PostBuilder não deve interceptar
-	awaitingStickerChannel, _ := c.CacheService.GetAwaitingStickerSeparator(context.Background(), userID)
+	awaitingStickerChannel, _ := c.CacheService.GetAwaitingStickerSeparator(ctx, userID)
 	if awaitingStickerChannel != 0 && update.Message.Sticker != nil {
 		return nil
 	}
@@ -163,13 +162,13 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 	}
 
 	// Primeiro verifica se o usuário está em uma etapa de entrada ativa (ex: digitando título, agendamento)
-	scheduleState, _ := c.CacheService.GetScheduleState(context.Background(), userID)
+	scheduleState, _ := c.CacheService.GetScheduleState(ctx, userID)
 	if scheduleState != nil && scheduleState.SessionID != "" {
 		logger.Bot("PostBuilder: Usuario %d em fluxo de agendamento ativo", userID)
 		handleScheduleTextInput(ctx, update.Message.Chat.ID, userID, update.Message.Text, scheduleState, c)
 		return nil
 	}
-	activeState, _ := c.CacheService.GetPostBuilderState(context.Background(), userID)
+	activeState, _ := c.CacheService.GetPostBuilderState(ctx, userID)
 	if activeState != nil && activeState.Step != "" {
 		logger.Bot("PostBuilder: Usuario %d em etapa de entrada ativa '%s'", userID, activeState.Step)
 		return handleTextInputTelego(ctx, update, c, activeState)
@@ -179,18 +178,18 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 	if update.Message.ForwardOrigin != nil {
 		if origin, ok := update.Message.ForwardOrigin.(*telego.MessageOriginChannel); ok {
 			channelID := origin.Chat.ID
-			existingChannel, _ := c.ChannelService.GetChannelByID(context.Background(), channelID)
+			existingChannel, _ := c.ChannelService.GetChannelByID(ctx, channelID)
 			if existingChannel == nil {
 				// Canal NÃO está configurado no banco. Verificar se o bot é admin no canal.
-				botInfo, _ := bot.GetMe(context.Background())
+				botInfo, _ := bot.GetMe(ctx)
 				if botInfo != nil {
-					botMember, err := bot.GetChatMember(context.Background(), &telego.GetChatMemberParams{
+					botMember, err := bot.GetChatMember(ctx, &telego.GetChatMemberParams{
 						ChatID: telego.ChatID{ID: channelID},
 						UserID: botInfo.ID,
 					})
 					if err == nil && isBotAdminTelego(botMember) {
 						logger.Bot("PostBuilder: Mensagem encaminhada do canal %d. Bot e admin porem canal NAO esta configurado no banco. Disparando prompt de vinculacao.", channelID)
-						return addchannel.SendAddChannelPromptTelego(bot, userID, channelID, origin.Chat.Title, update.Message.From.FirstName)
+						return addchannel.SendAddChannelPromptTelego(ctx, bot, userID, channelID, origin.Chat.Title, update.Message.From.FirstName)
 					}
 				}
 				logger.Bot("PostBuilder: Mensagem encaminhada do canal %d. Bot NAO e admin no canal.", channelID)
@@ -248,8 +247,8 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 		Buttons:     initialButtons,
 		Step:        "",
 	}
-	c.CacheService.SetPostBuilderState(context.Background(), userID, state)
-	recordPostBuilderEvent(c, "postbuilder_started", services.ChannelEventStatusInfo, userID, 0, "", map[string]any{"media_type": mediaType, "chat_id": update.Message.Chat.ID, "has_caption": captionText != ""}, nil)
+	c.CacheService.SetPostBuilderState(ctx, userID, state)
+	recordPostBuilderEvent(ctx, c, "postbuilder_started", services.ChannelEventStatusInfo, userID, 0, "", map[string]any{"media_type": mediaType, "chat_id": update.Message.Chat.ID, "has_caption": captionText != ""}, nil)
 
 	logger.Bot("PostBuilder: Rascunho inicial criado com sucesso para UserID=%d | MediaType=%s | MediaID=%s | BodyLen=%d | Buttons=%d",
 		userID, mediaType, mediaID, len(captionText), len(initialButtons))
@@ -259,7 +258,7 @@ func ProcessIncomingContentTelego(ctx *telegohandler.Context, update telego.Upda
 		msgText += "\n\n📝 <b>Texto/Legenda detectado!</b> Você poderá editá-lo no Post Builder."
 	}
 
-	_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+	_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 		ChatID:      update.Message.Chat.ChatID(),
 		Text:        msgText,
 		ParseMode:   telego.ModeHTML,
@@ -285,7 +284,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 	userID := update.Message.From.ID
 
 	// Check if user is in schedule input flow
-	scheduleState, _ := c.CacheService.GetScheduleState(context.Background(), userID)
+	scheduleState, _ := c.CacheService.GetScheduleState(ctx, userID)
 	if scheduleState != nil && scheduleState.SessionID != "" {
 		handleScheduleTextInput(ctx, chatID, userID, text, scheduleState, c)
 		return nil
@@ -304,14 +303,14 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 		draftID := strings.TrimPrefix(state.Step, "awaiting_rename_draft:")
 		newName := strings.TrimSpace(text)
 		if newName != "" {
-			err := c.PostTemplateService.UpdateTemplateName(context.Background(), draftID, userID, newName)
+			err := c.PostTemplateService.UpdateTemplateName(ctx, draftID, userID, newName)
 			if err != nil {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID: telego.ChatID{ID: chatID},
 					Text:   "❌ Erro ao renomear rascunho.",
 				})
 			} else {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID:    telego.ChatID{ID: chatID},
 					Text:      fmt.Sprintf("✅ Rascunho renomeado com sucesso para <b>%s</b>!", newName),
 					ParseMode: telego.ModeHTML,
@@ -319,7 +318,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 			}
 		}
 		state.Step = ""
-		c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+		c.CacheService.SetPostBuilderState(ctx, userID, *state)
 		return nil
 	}
 
@@ -368,7 +367,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 		}
 
 		if !valid {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ Apenas emojis (padrão ou customizados) são permitidos como reações. Tente novamente:",
 				ParseMode: telego.ModeHTML,
@@ -384,7 +383,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 	case "awaiting_template_name":
 		name := strings.TrimSpace(text)
 		if name == "" {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ O nome do template não pode estar vazio. Envie um nome válido:",
 				ParseMode: telego.ModeHTML,
@@ -406,9 +405,9 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 		}
 		caption := sb.String()
 
-		tpl, err := c.UserCaptionTemplateService.Create(context.Background(), userID, name, caption, state.Reactions)
+		tpl, err := c.UserCaptionTemplateService.Create(ctx, userID, name, caption, state.Reactions)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      fmt.Sprintf("❌ Erro ao salvar template: %s", err.Error()),
 				ParseMode: telego.ModeHTML,
@@ -416,7 +415,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 			return nil
 		}
 		for i, btn := range state.Buttons {
-			err = c.UserCaptionTemplateService.CreateButton(context.Background(), &models.UserCaptionTemplateButton{
+			err = c.UserCaptionTemplateService.CreateButton(ctx, &models.UserCaptionTemplateButton{
 				ButtonID:        fmt.Sprintf("btn_%d_%d", time.Now().UnixNano(), i),
 				NameButton:      btn.Text,
 				ButtonURL:       btn.URL,
@@ -430,7 +429,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 		sessionID := state.TemplateSessionID
 		state.Step = ""
 		state.TemplateSessionID = ""
-		c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+		c.CacheService.SetPostBuilderState(ctx, userID, *state)
 
 		var completionKB *telego.InlineKeyboardMarkup
 		if sessionID != "" {
@@ -443,7 +442,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 			}
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:      update.Message.Chat.ChatID(),
 			Text:        fmt.Sprintf("✅ Template <b>%s</b> salvo com sucesso!\n\nUse 📋 Templates no menu para carregá-lo depois.", tpl.Code),
 			ParseMode:   telego.ModeHTML,
@@ -458,7 +457,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 	case "awaiting_button":
 		lines := strings.Split(text, "\n")
 		if len(lines) < 2 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "❌ Formato inválido. Envie o <b>Nome</b> em uma linha e o <b>Link</b> na linha de baixo.",
 				ParseMode: telego.ModeHTML,
@@ -484,7 +483,7 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 		}
 
 		if !utils.IsValidButtonURL(url) {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ URL inválida. Use https://, t.me/canal, @canal ou tg://. Tente novamente:",
 				ReplyParameters: &telego.ReplyParameters{
@@ -514,8 +513,8 @@ func handleTextInputTelego(ctx *telegohandler.Context, update telego.Update, c *
 		eventType = "postbuilder_button_added"
 		metadata["buttons"] = len(state.Buttons)
 	}
-	recordPostBuilderEvent(c, eventType, services.ChannelEventStatusInfo, update.Message.From.ID, 0, "", metadata, nil)
-	c.CacheService.SetPostBuilderState(context.Background(), update.Message.From.ID, *state)
+	recordPostBuilderEvent(ctx, c, eventType, services.ChannelEventStatusInfo, update.Message.From.ID, 0, "", metadata, nil)
+	c.CacheService.SetPostBuilderState(ctx, update.Message.From.ID, *state)
 
 	if state.Step == "awaiting_button" {
 		showButtonManagerTelego(ctx, update.Message.Chat.ID, update.Message.From.ID, c, state)
@@ -608,7 +607,7 @@ func showMenuTelego(ctx *telegohandler.Context, chatID, userID int64, c *contain
 	kb := &telego.InlineKeyboardMarkup{InlineKeyboard: kbRows}
 
 	if len(replyToMessageID) > 0 && replyToMessageID[0] != 0 {
-		msg, _ := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		msg, _ := bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			Text:        sb.String(),
 			ParseMode:   telego.ModeHTML,
@@ -619,13 +618,13 @@ func showMenuTelego(ctx *telegohandler.Context, chatID, userID int64, c *contain
 		})
 		if msg != nil {
 			state.MenuMessageID = msg.MessageID
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 		}
 		return
 	}
 
 	if state.MenuMessageID != 0 {
-		_, err := bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, err := bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			MessageID:   state.MenuMessageID,
 			Text:        sb.String(),
@@ -637,7 +636,7 @@ func showMenuTelego(ctx *telegohandler.Context, chatID, userID int64, c *contain
 		}
 	}
 
-	msg, _ := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+	msg, _ := bot.SendMessage(ctx, &telego.SendMessageParams{
 		ChatID:      telego.ChatID{ID: chatID},
 		Text:        sb.String(),
 		ParseMode:   telego.ModeHTML,
@@ -646,7 +645,7 @@ func showMenuTelego(ctx *telegohandler.Context, chatID, userID int64, c *contain
 
 	if msg != nil {
 		state.MenuMessageID = msg.MessageID
-		c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+		c.CacheService.SetPostBuilderState(ctx, userID, *state)
 	}
 }
 
@@ -679,7 +678,7 @@ func showButtonManagerTelego(ctx *telegohandler.Context, chatID, userID int64, c
 	kb := &telego.InlineKeyboardMarkup{InlineKeyboard: rows}
 
 	if state.MenuMessageID != 0 {
-		_, err := bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, err := bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			MessageID:   state.MenuMessageID,
 			Text:        sb.String(),
@@ -691,7 +690,7 @@ func showButtonManagerTelego(ctx *telegohandler.Context, chatID, userID int64, c
 		}
 	}
 
-	msg, _ := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+	msg, _ := bot.SendMessage(ctx, &telego.SendMessageParams{
 		ChatID:      telego.ChatID{ID: chatID},
 		Text:        sb.String(),
 		ParseMode:   telego.ModeHTML,
@@ -700,7 +699,7 @@ func showButtonManagerTelego(ctx *telegohandler.Context, chatID, userID int64, c
 
 	if msg != nil {
 		state.MenuMessageID = msg.MessageID
-		c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+		c.CacheService.SetPostBuilderState(ctx, userID, *state)
 	}
 }
 
@@ -715,9 +714,9 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		data := update.CallbackQuery.Data
 		bot := ctx.Bot()
 
-		user, err := c.UserService.GetUserByID(context.Background(), userID)
+		user, err := c.UserService.GetUserByID(ctx, userID)
 		if err == nil && user != nil && user.IsBlacklisted {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Você está na blacklist.",
 				ShowAlert:       true,
@@ -725,7 +724,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		state, _ := c.CacheService.GetPostBuilderState(context.Background(), userID)
+		state, _ := c.CacheService.GetPostBuilderState(ctx, userID)
 		if state == nil &&
 			data != "pb-cancel" &&
 			!strings.HasPrefix(data, "pb-saved-menu:") &&
@@ -738,7 +737,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			!strings.HasPrefix(data, "pb-save-template:") &&
 			!strings.HasPrefix(data, "pb-load-template:") &&
 			!strings.HasPrefix(data, "pb-del-template:") {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "Sessão expirada ou não encontrada.",
 			})
@@ -746,11 +745,11 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		if strings.HasPrefix(data, "pb-saved-menu:") {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 			})
 			sessionID := strings.TrimPrefix(data, "pb-saved-menu:")
-			_ = c.CacheService.DeleteScheduleState(context.Background(), userID)
+			_ = c.CacheService.DeleteScheduleState(ctx, userID)
 			messageID := update.CallbackQuery.Message.GetMessageID()
 			showSavedPostMenu(ctx, chatID, userID, messageID, sessionID, c)
 			return nil
@@ -760,9 +759,9 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			channelIDStr := strings.TrimPrefix(data, "pb-import-apply:")
 			channelID, _ := strconv.ParseInt(channelIDStr, 10, 64)
 
-			channel, err := c.ChannelService.GetChannelWithRelations(context.Background(), channelID)
+			channel, err := c.ChannelService.GetChannelWithRelations(ctx, channelID)
 			if err != nil {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID: telego.ChatID{ID: chatID},
 					Text:   "❌ Erro ao obter dados do canal.",
 				})
@@ -782,8 +781,8 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				})
 			}
 
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				Text:      fmt.Sprintf("✅ Dados importados do canal <b>%s</b>!", channel.Title),
 				ParseMode: telego.ModeHTML,
@@ -799,8 +798,8 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			if index >= 0 && index < len(state.Buttons) {
 				removed := state.Buttons[index]
 				state.Buttons = append(state.Buttons[:index], state.Buttons[index+1:]...)
-				recordPostBuilderEvent(c, "postbuilder_button_deleted", services.ChannelEventStatusInfo, userID, 0, "", map[string]any{"button_text": removed.Text, "remaining_buttons": len(state.Buttons)}, nil)
-				c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+				recordPostBuilderEvent(ctx, c, "postbuilder_button_deleted", services.ChannelEventStatusInfo, userID, 0, "", map[string]any{"button_text": removed.Text, "remaining_buttons": len(state.Buttons)}, nil)
+				c.CacheService.SetPostBuilderState(ctx, userID, *state)
 			}
 			showButtonManagerTelego(ctx, chatID, userID, c, state)
 			return nil
@@ -811,16 +810,16 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			var sessionState *cache.PostBuilderState
 
 			if sessionID != "" && sessionID != "current" {
-				sessionState, _ = c.CacheService.GetPostBuilderSession(context.Background(), sessionID)
+				sessionState, _ = c.CacheService.GetPostBuilderSession(ctx, sessionID)
 			}
 			if sessionState == nil {
-				sessionState, _ = c.CacheService.GetPostBuilderState(context.Background(), userID)
+				sessionState, _ = c.CacheService.GetPostBuilderState(ctx, userID)
 			}
 			if sessionState == nil {
 				sessionState = state
 			}
 			if sessionState == nil {
-				_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+				_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 					CallbackQueryID: update.CallbackQuery.ID,
 					Text:            "❌ Nenhuma postagem ativa para salvar como rascunho.",
 					ShowAlert:       true,
@@ -834,9 +833,9 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			}
 
 			sessionBytes, _ := json.Marshal(sessionState)
-			_, err := c.PostTemplateService.SaveTemplate(context.Background(), userID, draftName, string(sessionBytes))
+			_, err := c.PostTemplateService.SaveTemplate(ctx, userID, draftName, string(sessionBytes))
 			if err != nil {
-				_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+				_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 					CallbackQueryID: update.CallbackQuery.ID,
 					Text:            "❌ Erro ao salvar rascunho no banco de dados.",
 					ShowAlert:       true,
@@ -844,7 +843,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				return nil
 			}
 
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            fmt.Sprintf("💾 Rascunho '%s' salvo com sucesso na sua biblioteca!", draftName),
 				ShowAlert:       true,
@@ -854,16 +853,16 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 		if strings.HasPrefix(data, "pb-load-template:") {
 			templateID := strings.TrimPrefix(data, "pb-load-template:")
-			tpl, err := c.UserCaptionTemplateService.GetByID(context.Background(), templateID)
+			tpl, err := c.UserCaptionTemplateService.GetByID(ctx, templateID)
 			if err != nil || tpl == nil {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID: telego.ChatID{ID: chatID},
 					Text:   "❌ Template não encontrado.",
 				})
 				return nil
 			}
 			if tpl.UserID != userID {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID: telego.ChatID{ID: chatID},
 					Text:   "❌ Este template não pertence a você.",
 				})
@@ -884,9 +883,9 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				})
 			}
 
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				Text:      fmt.Sprintf("✅ Template <b>%s</b> carregado! Envie uma nova mídia para começar.", tpl.Code),
 				ParseMode: telego.ModeHTML,
@@ -897,15 +896,15 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 		if strings.HasPrefix(data, "pb-del-template:") {
 			templateID := strings.TrimPrefix(data, "pb-del-template:")
-			if err := c.UserCaptionTemplateService.Delete(context.Background(), templateID, userID); err != nil {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			if err := c.UserCaptionTemplateService.Delete(ctx, templateID, userID); err != nil {
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID: telego.ChatID{ID: chatID},
 					Text:   fmt.Sprintf("❌ Erro ao excluir template: %s", err.Error()),
 				})
 				return nil
 			}
-			recordPostBuilderEvent(c, "template_deleted", services.ChannelEventStatusInfo, userID, 0, templateID, map[string]any{"action": "delete_template"}, nil)
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			recordPostBuilderEvent(ctx, c, "template_deleted", services.ChannelEventStatusInfo, userID, 0, templateID, map[string]any{"action": "delete_template"}, nil)
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				Text:      "✅ Template excluído com sucesso!",
 				ParseMode: telego.ModeHTML,
@@ -995,7 +994,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			if len(parts) >= 2 {
 				scheduleID := parts[0]
 				sessionID := parts[1]
-				schedule, err := c.SchedulerService.GetScheduleByID(context.Background(), scheduleID)
+				schedule, err := c.SchedulerService.GetScheduleByID(ctx, scheduleID)
 				if err == nil && schedule != nil && schedule.OwnerID == userID {
 					newMin := 0
 					switch schedule.AutoDeleteMin {
@@ -1012,8 +1011,8 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 					default:
 						newMin = 0
 					}
-					_ = c.SchedulerService.UpdateScheduleAutoDelete(context.Background(), scheduleID, userID, newMin)
-					_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+					_ = c.SchedulerService.UpdateScheduleAutoDelete(ctx, scheduleID, userID, newMin)
+					_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 						CallbackQueryID: update.CallbackQuery.ID,
 						Text:            "⏱️ Auto-destruição atualizada com sucesso!",
 					})
@@ -1034,20 +1033,20 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 		switch data {
 		case "pb-start":
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 			})
 			if update.CallbackQuery != nil && update.CallbackQuery.Message != nil {
 				state.MenuMessageID = update.CallbackQuery.Message.GetMessageID()
-				c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+				c.CacheService.SetPostBuilderState(ctx, userID, *state)
 			}
 			showMenuTelego(ctx, chatID, userID, c, state)
 		case "pb-manage-buttons":
 			showButtonManagerTelego(ctx, chatID, userID, c, state)
 		case "pb-import-channel":
-			channels, err := c.ChannelService.GetUserChannels(context.Background(), userID)
+			channels, err := c.ChannelService.GetUserChannels(ctx, userID)
 			if err != nil || len(channels) == 0 {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID:    telego.ChatID{ID: chatID},
 					Text:      "❌ Você não possui canais cadastrados ou ocorreu um erro.",
 					ParseMode: telego.ModeHTML,
@@ -1069,7 +1068,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			text := "📥 <b>Importar de Canal</b>\n\nEscolha o canal de onde deseja copiar a legenda padrão, reações e botões:"
 
 			if state.MenuMessageID != 0 {
-				_, err := bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+				_, err := bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 					ChatID:      telego.ChatID{ID: chatID},
 					MessageID:   state.MenuMessageID,
 					Text:        text,
@@ -1081,7 +1080,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				}
 			}
 
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:      telego.ChatID{ID: chatID},
 				Text:        text,
 				ParseMode:   telego.ModeHTML,
@@ -1090,7 +1089,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		case "pb-edit-title":
 			state.Step = "awaiting_title"
 			messageID := update.CallbackQuery.Message.GetMessageID()
-			_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:      telego.ChatID{ID: chatID},
 				MessageID:   messageID,
 				Text:        "📝 Envie o <b>Título</b> da postagem (suporta formatação):",
@@ -1098,11 +1097,11 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				ReplyMarkup: promptBackKB(),
 			})
 			state.PromptMessageID = messageID
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 		case "pb-edit-body":
 			state.Step = "awaiting_body"
 			messageID := update.CallbackQuery.Message.GetMessageID()
-			_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:      telego.ChatID{ID: chatID},
 				MessageID:   messageID,
 				Text:        "📄 Envie o <b>Corpo</b> da postagem (suporta formatação):",
@@ -1110,11 +1109,11 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				ReplyMarkup: promptBackKB(),
 			})
 			state.PromptMessageID = messageID
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 		case "pb-edit-footer":
 			state.Step = "awaiting_footer"
 			messageID := update.CallbackQuery.Message.GetMessageID()
-			_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:      telego.ChatID{ID: chatID},
 				MessageID:   messageID,
 				Text:        "👣 Envie o <b>Rodapé</b> da postagem (suporta formatação):",
@@ -1122,11 +1121,11 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				ReplyMarkup: promptBackKB(),
 			})
 			state.PromptMessageID = messageID
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 		case "pb-edit-reactions":
 			state.Step = "awaiting_reactions"
 			messageID := update.CallbackQuery.Message.GetMessageID()
-			_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:      telego.ChatID{ID: chatID},
 				MessageID:   messageID,
 				Text:        "🎭 Envie as <b>Reações</b> separadas por vírgula (ex: 👍,👎,❤️):",
@@ -1134,11 +1133,11 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				ReplyMarkup: promptBackKB(),
 			})
 			state.PromptMessageID = messageID
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 		case "pb-add-button":
 			state.Step = "awaiting_button"
 			messageID := update.CallbackQuery.Message.GetMessageID()
-			_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:      telego.ChatID{ID: chatID},
 				MessageID:   messageID,
 				Text:        "🔘 Envie os dados do botão no formato:\n\n<code>Nome do Botão\nhttps://link.com</code>",
@@ -1146,7 +1145,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				ReplyMarkup: promptBackKB(),
 			})
 			state.PromptMessageID = messageID
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 		case "pb-autodelete":
 			switch state.AutoDeleteMin {
 			case 0:
@@ -1162,7 +1161,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			default:
 				state.AutoDeleteMin = 0
 			}
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 			showMenuTelego(ctx, chatID, userID, c, state)
 		case "pb-preview":
 			err := sendFinalPostTelego(ctx, chatID, userID, c, state, false)
@@ -1170,23 +1169,23 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			if err != nil {
 				status = services.ChannelEventStatusError
 			}
-			recordPostBuilderEvent(c, "postbuilder_preview_sent", status, userID, 0, "", map[string]any{"media_type": state.MediaType, "buttons": len(state.Buttons)}, err)
+			recordPostBuilderEvent(ctx, c, "postbuilder_preview_sent", status, userID, 0, "", map[string]any{"media_type": state.MediaType, "buttons": len(state.Buttons)}, err)
 			// Reset MenuMessageID so showMenuTelego sends a NEW message below the preview
 			state.MenuMessageID = 0
-			c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 			showMenuTelego(ctx, chatID, userID, c, state)
 		case "pb-save":
-			id, err := c.CacheService.SavePostBuilderSession(context.Background(), *state)
+			id, err := c.CacheService.SavePostBuilderSession(ctx, *state)
 			if err != nil {
 				logger.Error("BOT", "PostBuilder: Error saving session: %v", err)
-				recordPostBuilderEvent(c, "postbuilder_failed", services.ChannelEventStatusError, userID, 0, "", map[string]any{"action": "save"}, err)
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				recordPostBuilderEvent(ctx, c, "postbuilder_failed", services.ChannelEventStatusError, userID, 0, "", map[string]any{"action": "save"}, err)
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID: telego.ChatID{ID: chatID},
 					Text:   "❌ Erro ao salvar postagem.",
 				})
 				return nil
 			}
-			botInfo, _ := bot.GetMe(context.Background())
+			botInfo, _ := bot.GetMe(ctx)
 
 			query := "pb " + id
 			kb := &telego.InlineKeyboardMarkup{
@@ -1209,22 +1208,22 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				},
 			}
 
-			recordPostBuilderEvent(c, "postbuilder_saved", services.ChannelEventStatusSuccess, userID, 0, id, map[string]any{"media_type": state.MediaType, "buttons": len(state.Buttons), "has_reactions": state.Reactions != ""}, nil)
+			recordPostBuilderEvent(ctx, c, "postbuilder_saved", services.ChannelEventStatusSuccess, userID, 0, id, map[string]any{"media_type": state.MediaType, "buttons": len(state.Buttons), "has_reactions": state.Reactions != ""}, nil)
 			messageID := update.CallbackQuery.Message.GetMessageID()
-			_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:      telego.ChatID{ID: chatID},
 				MessageID:   messageID,
 				Text:        fmt.Sprintf("✅ <b>Postagem salva com sucesso!</b>\n\nUtilize o modo inline para enviar:\n<code>@%s pb %s</code>", botInfo.Username, id),
 				ParseMode:   telego.ModeHTML,
 				ReplyMarkup: kb,
 			})
-			c.CacheService.DeletePostBuilderState(context.Background(), userID)
+			c.CacheService.DeletePostBuilderState(ctx, userID)
 		case "pb-list-templates":
-			templates, err := c.UserCaptionTemplateService.List(context.Background(), userID)
+			templates, err := c.UserCaptionTemplateService.List(ctx, userID)
 			if err != nil || len(templates) == 0 {
 				text := "📋 <b>Meus Templates</b>\n\nVocê não possui templates salvos ainda.\n\n💡 Salve um post como template no menu do Post Builder."
 				if state.MenuMessageID != 0 {
-					_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+					_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 						ChatID:      telego.ChatID{ID: chatID},
 						MessageID:   state.MenuMessageID,
 						Text:        text,
@@ -1232,7 +1231,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 						ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{{{Text: "🔙 Voltar ao Menu", CallbackData: "pb-start"}}}},
 					})
 				} else {
-					_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+					_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 						ChatID:    telego.ChatID{ID: chatID},
 						Text:      text,
 						ParseMode: telego.ModeHTML,
@@ -1260,7 +1259,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 			text := fmt.Sprintf("📋 <b>Meus Templates</b>\n\n%d template(s) salvo(s). Selecione um para carregar:", len(templates))
 			if state.MenuMessageID != 0 {
-				_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+				_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 					ChatID:      telego.ChatID{ID: chatID},
 					MessageID:   state.MenuMessageID,
 					Text:        text,
@@ -1268,7 +1267,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 					ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: rows},
 				})
 			} else {
-				msg, _ := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				msg, _ := bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID:      telego.ChatID{ID: chatID},
 					Text:        text,
 					ParseMode:   telego.ModeHTML,
@@ -1276,14 +1275,14 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				})
 				if msg != nil {
 					state.MenuMessageID = msg.MessageID
-					c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+					c.CacheService.SetPostBuilderState(ctx, userID, *state)
 				}
 			}
 
 		case "pb-manage-templates":
-			templates, err := c.UserCaptionTemplateService.List(context.Background(), userID)
+			templates, err := c.UserCaptionTemplateService.List(ctx, userID)
 			if err != nil || len(templates) == 0 {
-				_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+				_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 					CallbackQueryID: update.CallbackQuery.ID,
 					Text:            "Nenhum template para gerenciar.",
 				})
@@ -1306,7 +1305,7 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 			text := "🗑 <b>Gerenciar Templates</b>\n\nClique em um template para excluí-lo:"
 			if state.MenuMessageID != 0 {
-				_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+				_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 					ChatID:      telego.ChatID{ID: chatID},
 					MessageID:   state.MenuMessageID,
 					Text:        text,
@@ -1316,16 +1315,16 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			}
 
 		case "pb-cancel":
-			c.CacheService.DeletePostBuilderState(context.Background(), userID)
+			c.CacheService.DeletePostBuilderState(ctx, userID)
 			if update.CallbackQuery != nil && update.CallbackQuery.Message != nil {
 				messageID := update.CallbackQuery.Message.GetMessageID()
-				_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+				_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 					ChatID:    telego.ChatID{ID: chatID},
 					MessageID: messageID,
 					Text:      "❌ Post Builder cancelado.",
 				})
 			} else {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID: telego.ChatID{ID: chatID},
 					Text:   "❌ Post Builder cancelado.",
 				})
@@ -1339,9 +1338,9 @@ func CallbackHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, callbackQueryID string, c *container.AppContainer) {
 	bot := ctx.Bot()
 
-	state, err := c.CacheService.GetPostBuilderSession(context.Background(), sessionID)
+	state, err := c.CacheService.GetPostBuilderSession(ctx, sessionID)
 	if err != nil || state == nil {
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: callbackQueryID,
 			Text:            "⚠️ Sessão da postagem expirada ou não encontrada.",
 			ShowAlert:       true,
@@ -1353,7 +1352,7 @@ func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64
 				},
 			},
 		}
-		_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			MessageID:   messageID,
 			Text:        "❌ <b>Sessão Expirada</b>\n\nEsta postagem não foi encontrada no servidor.",
@@ -1363,9 +1362,9 @@ func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64
 		return
 	}
 
-	channels, err := c.ChannelService.GetUserChannels(context.Background(), userID)
+	channels, err := c.ChannelService.GetUserChannels(ctx, userID)
 	if err != nil || len(channels) == 0 {
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: callbackQueryID,
 			Text:            "⚠️ Você não possui nenhum canal cadastrado para enviar postagens!",
 			ShowAlert:       true,
@@ -1377,7 +1376,7 @@ func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64
 				},
 			},
 		}
-		_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			MessageID:   messageID,
 			Text:        "⚠️ <b>Nenhum Canal Cadastrado</b>\n\nVocê precisa cadastrar pelo menos um canal no bot para enviar postagens.",
@@ -1387,7 +1386,7 @@ func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64
 		return
 	}
 
-	_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+	_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 		CallbackQueryID: callbackQueryID,
 	})
 
@@ -1402,7 +1401,7 @@ func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64
 	})
 
 	kb := &telego.InlineKeyboardMarkup{InlineKeyboard: rows}
-	_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+	_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 		ChatID:      telego.ChatID{ID: chatID},
 		MessageID:   messageID,
 		Text:        "📢 <b>Enviar para Canal</b>\n\nSelecione o canal para o qual deseja enviar esta postagem:",
@@ -1413,9 +1412,9 @@ func handleSendToChannelsTelego(ctx *telegohandler.Context, chatID, userID int64
 
 func handleSendApplyTelego(ctx *telegohandler.Context, chatID, userID int64, channelID int64, sessionID string, c *container.AppContainer) {
 	bot := ctx.Bot()
-	state, err := c.CacheService.GetPostBuilderSession(context.Background(), sessionID)
+	state, err := c.CacheService.GetPostBuilderSession(ctx, sessionID)
 	if err != nil || state == nil {
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID: telego.ChatID{ID: chatID},
 			Text:   "❌ Sessão de postagem não encontrada ou expirada.",
 		})
@@ -1424,14 +1423,14 @@ func handleSendApplyTelego(ctx *telegohandler.Context, chatID, userID int64, cha
 
 	err = sendFinalPostTelego(ctx, channelID, userID, c, state, false)
 	if err != nil {
-		recordPostBuilderEvent(c, "postbuilder_failed", services.ChannelEventStatusError, userID, channelID, sessionID, map[string]any{"action": "send_to_channel"}, err)
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		recordPostBuilderEvent(ctx, c, "postbuilder_failed", services.ChannelEventStatusError, userID, channelID, sessionID, map[string]any{"action": "send_to_channel"}, err)
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID: telego.ChatID{ID: chatID},
 			Text:   "❌ Erro ao enviar postagem para o canal.",
 		})
 		return
 	}
-	recordPostBuilderEvent(c, "postbuilder_sent_to_channel", services.ChannelEventStatusSuccess, userID, channelID, sessionID, map[string]any{"media_type": state.MediaType, "buttons": len(state.Buttons)}, nil)
+	recordPostBuilderEvent(ctx, c, "postbuilder_sent_to_channel", services.ChannelEventStatusSuccess, userID, channelID, sessionID, map[string]any{"media_type": state.MediaType, "buttons": len(state.Buttons)}, nil)
 
 	completionKB := &telego.InlineKeyboardMarkup{
 		InlineKeyboard: [][]telego.InlineKeyboardButton{
@@ -1441,7 +1440,7 @@ func handleSendApplyTelego(ctx *telegohandler.Context, chatID, userID int64, cha
 		},
 	}
 
-	_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+	_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 		ChatID:      telego.ChatID{ID: chatID},
 		Text:        "✅ Postagem enviada com sucesso para o canal!",
 		ReplyMarkup: completionKB,
@@ -1522,7 +1521,7 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *co
 	var err error
 	switch state.MediaType {
 	case "photo":
-		msg, e := bot.SendPhoto(context.Background(), paramsPhoto)
+		msg, e := bot.SendPhoto(ctx, paramsPhoto)
 		err = e
 		if msg != nil {
 			sentMsgID = msg.MessageID
@@ -1537,7 +1536,7 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *co
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		msg, e := bot.SendVideo(context.Background(), params)
+		msg, e := bot.SendVideo(ctx, params)
 		err = e
 		if msg != nil {
 			sentMsgID = msg.MessageID
@@ -1552,7 +1551,7 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *co
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		msg, e := bot.SendAnimation(context.Background(), params)
+		msg, e := bot.SendAnimation(ctx, params)
 		err = e
 		if msg != nil {
 			sentMsgID = msg.MessageID
@@ -1567,7 +1566,7 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *co
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		msg, e := bot.SendAudio(context.Background(), params)
+		msg, e := bot.SendAudio(ctx, params)
 		err = e
 		if msg != nil {
 			sentMsgID = msg.MessageID
@@ -1582,7 +1581,7 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *co
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		msg, e := bot.SendDocument(context.Background(), params)
+		msg, e := bot.SendDocument(ctx, params)
 		err = e
 		if msg != nil {
 			sentMsgID = msg.MessageID
@@ -1595,7 +1594,7 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *co
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		msg, e := bot.SendSticker(context.Background(), params)
+		msg, e := bot.SendSticker(ctx, params)
 		err = e
 		if msg != nil {
 			sentMsgID = msg.MessageID
@@ -1609,7 +1608,7 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *co
 		if kb != nil {
 			params.ReplyMarkup = kb
 		}
-		msg, e := bot.SendMessage(context.Background(), params)
+		msg, e := bot.SendMessage(ctx, params)
 		err = e
 		if msg != nil {
 			sentMsgID = msg.MessageID
@@ -1619,11 +1618,11 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c *co
 	if err != nil {
 		logger.Error("BOT", "PostBuilder: Error sending final post: %v", err)
 	} else if deleteState && sentMsgID > 0 && state.AutoDeleteMin > 0 && c.AutoDeleteService != nil {
-		_ = c.AutoDeleteService.ScheduleAutoDelete(context.Background(), chatID, sentMsgID, state.AutoDeleteMin)
+		_ = c.AutoDeleteService.ScheduleAutoDelete(ctx, chatID, sentMsgID, state.AutoDeleteMin)
 	}
 
 	if deleteState {
-		c.CacheService.DeletePostBuilderState(context.Background(), userID)
+		c.CacheService.DeletePostBuilderState(ctx, userID)
 	}
 	return err
 }
@@ -1635,7 +1634,7 @@ func ChosenInlineResultHandlerTelego(c *container.AppContainer) telegohandler.Ch
 
 		if sessionID != "" && inlineMessageID != "" {
 			key := fmt.Sprintf("pb_inline_map:%s", inlineMessageID)
-			err := c.CacheService.Set(context.Background(), key, sessionID, 24*time.Hour)
+			err := c.CacheService.Set(ctx, key, sessionID, 24*time.Hour)
 			if err != nil {
 				logger.Error("BOT", "❌ Erro ao salvar mapeamento inline no Redis: %v", err)
 			}
@@ -1658,10 +1657,10 @@ func InlineHandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHan
 			return nil
 		}
 
-		state, err := c.CacheService.GetPostBuilderSession(context.Background(), id)
+		state, err := c.CacheService.GetPostBuilderSession(ctx, id)
 		if err != nil || state == nil {
 			logger.Warn("BOT", "InlineHandler: Sessão %s não encontrada ou expirada", id)
-			_ = bot.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+			_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 				InlineQueryID: inlineQuery.ID,
 				Results: []telego.InlineQueryResult{
 					&telego.InlineQueryResultArticle{
@@ -1829,7 +1828,7 @@ func InlineHandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHan
 			result = res
 		}
 
-		if err := bot.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+		if err := bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 			InlineQueryID: inlineQuery.ID,
 			Results:       []telego.InlineQueryResult{result},
 			CacheTime:     0,
@@ -1845,9 +1844,9 @@ func InlineHandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHan
 func handleSchedulePost(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID, callbackQueryID string, c *container.AppContainer) {
 	bot := ctx.Bot()
 
-	state, err := c.CacheService.GetPostBuilderSession(context.Background(), sessionID)
+	state, err := c.CacheService.GetPostBuilderSession(ctx, sessionID)
 	if err != nil || state == nil {
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: callbackQueryID,
 			Text:            "⚠️ Sessão da postagem expirada ou não encontrada.",
 			ShowAlert:       true,
@@ -1859,7 +1858,7 @@ func handleSchedulePost(ctx *telegohandler.Context, chatID, userID int64, messag
 				},
 			},
 		}
-		_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			MessageID:   messageID,
 			Text:        "❌ <b>Sessão Expirada</b>\n\nEsta postagem não foi encontrada no servidor.",
@@ -1869,9 +1868,9 @@ func handleSchedulePost(ctx *telegohandler.Context, chatID, userID int64, messag
 		return
 	}
 
-	channels, err := c.ChannelService.GetUserChannels(context.Background(), userID)
+	channels, err := c.ChannelService.GetUserChannels(ctx, userID)
 	if err != nil || len(channels) == 0 {
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: callbackQueryID,
 			Text:            "⚠️ Você não possui nenhum canal cadastrado para usar esta funcionalidade!",
 			ShowAlert:       true,
@@ -1883,7 +1882,7 @@ func handleSchedulePost(ctx *telegohandler.Context, chatID, userID int64, messag
 				},
 			},
 		}
-		_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			MessageID:   messageID,
 			Text:        "⚠️ <b>Nenhum Canal Cadastrado</b>\n\nVocê precisa cadastrar pelo menos um canal no bot para agendar postagens.",
@@ -1893,7 +1892,7 @@ func handleSchedulePost(ctx *telegohandler.Context, chatID, userID int64, messag
 		return
 	}
 
-	_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+	_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 		CallbackQueryID: callbackQueryID,
 	})
 
@@ -1907,7 +1906,7 @@ func handleSchedulePost(ctx *telegohandler.Context, chatID, userID int64, messag
 		{Text: "🔙 Voltar ao Post", CallbackData: "pb-saved-menu:" + sessionID},
 	})
 
-	_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+	_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 		ChatID:      telego.ChatID{ID: chatID},
 		MessageID:   messageID,
 		Text:        "📅 <b>Agendar Envio</b>\n\nSelecione o canal de destino:",
@@ -1941,7 +1940,7 @@ func handleScheduleTypeSelection(ctx *telegohandler.Context, chatID, userID int6
 		},
 	}
 
-	_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+	_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 		ChatID:      telego.ChatID{ID: chatID},
 		MessageID:   messageID,
 		Text:        "📅 <b>Tipo de Agendamento</b>\n\nEscolha como deseja agendar:",
@@ -1958,7 +1957,7 @@ func handleScheduleTypeAction(ctx *telegohandler.Context, chatID, userID int64, 
 		ChannelID:    channelID,
 		ScheduleType: scheduleType,
 	}
-	_ = c.CacheService.SetScheduleState(context.Background(), userID, scheduleState)
+	_ = c.CacheService.SetScheduleState(ctx, userID, scheduleState)
 
 	var prompt string
 	switch scheduleType {
@@ -1983,7 +1982,7 @@ func handleScheduleTypeAction(ctx *telegohandler.Context, chatID, userID int64, 
 		},
 	}
 
-	_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+	_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 		ChatID:      telego.ChatID{ID: chatID},
 		MessageID:   messageID,
 		Text:        prompt,
@@ -1995,9 +1994,9 @@ func handleScheduleTypeAction(ctx *telegohandler.Context, chatID, userID int64, 
 func handleScheduleConfirm(ctx *telegohandler.Context, chatID, userID int64, messageID int, scheduleID string, channelID int64, sessionID string, c *container.AppContainer) {
 	bot := ctx.Bot()
 
-	schedule, err := c.SchedulerService.GetScheduleByID(context.Background(), scheduleID)
+	schedule, err := c.SchedulerService.GetScheduleByID(ctx, scheduleID)
 	if err != nil || schedule == nil {
-		_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:    telego.ChatID{ID: chatID},
 			MessageID: messageID,
 			Text:      "❌ Agendamento não encontrado.",
@@ -2042,7 +2041,7 @@ func handleScheduleConfirm(ctx *telegohandler.Context, chatID, userID int64, mes
 		},
 	}
 
-	_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+	_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 		ChatID:      telego.ChatID{ID: chatID},
 		MessageID:   messageID,
 		Text:        text,
@@ -2055,13 +2054,13 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 	bot := ctx.Bot()
 
 	// Get PostBuilder state from session
-	pbState, err := c.CacheService.GetPostBuilderSession(context.Background(), scheduleState.SessionID)
+	pbState, err := c.CacheService.GetPostBuilderSession(ctx, scheduleState.SessionID)
 	if err != nil || pbState == nil {
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID: telego.ChatID{ID: chatID},
 			Text:   "❌ Sessão do PostBuilder expirada.",
 		})
-		c.CacheService.DeleteScheduleState(context.Background(), userID)
+		c.CacheService.DeleteScheduleState(ctx, userID)
 		return
 	}
 
@@ -2083,7 +2082,7 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		// Parse "DD/MM/AAAA HH:MM"
 		parsedTime, err := time.ParseInLocation("02/01/2006 15:04", text, brazilTZ)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				Text:      "❌ Formato inválido. Envie no formato:\n<code>DD/MM/AAAA HH:MM</code>",
 				ParseMode: telego.ModeHTML,
@@ -2091,19 +2090,19 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 			return
 		}
 
-		schedule, err := c.SchedulerService.CreateScheduledPost(context.Background(), userID, channelID, postData, services.ScheduleOptions{
+		schedule, err := c.SchedulerService.CreateScheduledPost(ctx, userID, channelID, postData, services.ScheduleOptions{
 			ScheduleType: "once",
 			ScheduledAt:  &parsedTime,
 		})
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: telego.ChatID{ID: chatID},
 				Text:   fmt.Sprintf("❌ Erro ao criar agendamento: %s", err.Error()),
 			})
 			return
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			Text:        fmt.Sprintf("✅ <b>Agendamento criado!</b>\n\nEnvio único em: %s", parsedTime.Format("02/01/2006 15:04")),
 			ParseMode:   telego.ModeHTML,
@@ -2115,7 +2114,7 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		// Parse "HH:MM"
 		parsedTime, err := time.ParseInLocation("15:04", text, brazilTZ)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				Text:      "❌ Formato inválido. Envie no formato:\n<code>HH:MM</code>",
 				ParseMode: telego.ModeHTML,
@@ -2124,19 +2123,19 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		}
 
 		scheduleTime := parsedTime.Format("15:04")
-		schedule, err := c.SchedulerService.CreateScheduledPost(context.Background(), userID, channelID, postData, services.ScheduleOptions{
+		schedule, err := c.SchedulerService.CreateScheduledPost(ctx, userID, channelID, postData, services.ScheduleOptions{
 			ScheduleType: "daily",
 			ScheduleTime: scheduleTime,
 		})
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: telego.ChatID{ID: chatID},
 				Text:   fmt.Sprintf("❌ Erro ao criar agendamento: %s", err.Error()),
 			})
 			return
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			Text:        fmt.Sprintf("✅ <b>Agendamento diário criado!</b>\n\nHorário: %s", scheduleTime),
 			ParseMode:   telego.ModeHTML,
@@ -2148,7 +2147,7 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		// Parse "HH:MM\n1,3,5"
 		lines := strings.Split(text, "\n")
 		if len(lines) < 2 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				Text:      "❌ Formato inválido. Envie:\n<code>HH:MM</code>\n<code>1,3,5</code>",
 				ParseMode: telego.ModeHTML,
@@ -2157,7 +2156,7 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		}
 		parsedTime, err := time.ParseInLocation("15:04", strings.TrimSpace(lines[0]), brazilTZ)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				Text:      "❌ Horário inválido.",
 				ParseMode: telego.ModeHTML,
@@ -2176,20 +2175,20 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 			}
 		}
 
-		schedule, err := c.SchedulerService.CreateScheduledPost(context.Background(), userID, channelID, postData, services.ScheduleOptions{
+		schedule, err := c.SchedulerService.CreateScheduledPost(ctx, userID, channelID, postData, services.ScheduleOptions{
 			ScheduleType: "weekly",
 			ScheduleTime: scheduleTime,
 			ScheduleDays: days,
 		})
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: telego.ChatID{ID: chatID},
 				Text:   fmt.Sprintf("❌ Erro ao criar agendamento: %s", err.Error()),
 			})
 			return
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			Text:        fmt.Sprintf("✅ <b>Agendamento semanal criado!</b>\n\nHorário: %s\nDias: %s", scheduleTime, scheduleDays),
 			ParseMode:   telego.ModeHTML,
@@ -2201,7 +2200,7 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		lines := strings.Split(text, "\n")
 		intervalMin, err := strconv.Atoi(strings.TrimSpace(lines[0]))
 		if err != nil || intervalMin < 5 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				Text:      "❌ Intervalo inválido. Envie um número em minutos (mínimo 5).",
 				ParseMode: telego.ModeHTML,
@@ -2216,7 +2215,7 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 				windowStart = strings.TrimSpace(windowParts[0])
 				windowEnd = strings.TrimSpace(windowParts[1])
 			} else {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID:    telego.ChatID{ID: chatID},
 					Text:      "❌ Janela de horário inválida. Use o formato:\n<code>HH:MM-HH:MM</code>",
 					ParseMode: telego.ModeHTML,
@@ -2231,9 +2230,9 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 			WindowStart:  windowStart,
 			WindowEnd:    windowEnd,
 		}
-		schedule, err := c.SchedulerService.CreateScheduledPost(context.Background(), userID, channelID, postData, opts)
+		schedule, err := c.SchedulerService.CreateScheduledPost(ctx, userID, channelID, postData, opts)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: telego.ChatID{ID: chatID},
 				Text:   fmt.Sprintf("❌ Erro ao criar agendamento: %s", err.Error()),
 			})
@@ -2244,7 +2243,7 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		if windowStart != "" {
 			confirmText += fmt.Sprintf("\nJanela: %s às %s", windowStart, windowEnd)
 		}
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			Text:        confirmText,
 			ParseMode:   telego.ModeHTML,
@@ -2256,7 +2255,7 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		// Parse position
 		pos, err := strconv.Atoi(strings.TrimSpace(text))
 		if err != nil || pos < 1 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				Text:      "❌ Posição inválida. Envie um número inteiro (1, 2, 3...).",
 				ParseMode: telego.ModeHTML,
@@ -2265,20 +2264,20 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		}
 
 		groupID := fmt.Sprintf("queue_%d_%d", userID, time.Now().Unix())
-		schedule, err := c.SchedulerService.CreateScheduledPost(context.Background(), userID, channelID, postData, services.ScheduleOptions{
+		schedule, err := c.SchedulerService.CreateScheduledPost(ctx, userID, channelID, postData, services.ScheduleOptions{
 			ScheduleType:  "queue",
 			QueueGroupID:  groupID,
 			QueuePosition: pos,
 		})
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: telego.ChatID{ID: chatID},
 				Text:   fmt.Sprintf("❌ Erro ao criar fila: %s", err.Error()),
 			})
 			return
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			Text:        fmt.Sprintf("✅ <b>Fila criada!</b>\n\nPosição na fila: %d", pos),
 			ParseMode:   telego.ModeHTML,
@@ -2287,21 +2286,21 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 		_ = schedule
 	}
 
-	c.CacheService.DeleteScheduleState(context.Background(), userID)
+	c.CacheService.DeleteScheduleState(ctx, userID)
 }
 
 func showSavedPostMenu(ctx *telegohandler.Context, chatID, userID int64, messageID int, sessionID string, c *container.AppContainer) {
 	bot := ctx.Bot()
-	state, err := c.CacheService.GetPostBuilderSession(context.Background(), sessionID)
+	state, err := c.CacheService.GetPostBuilderSession(ctx, sessionID)
 	if err != nil || state == nil {
 		if messageID != 0 {
-			_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:    telego.ChatID{ID: chatID},
 				MessageID: messageID,
 				Text:      "❌ Sessão da postagem expirada ou não encontrada.",
 			})
 		} else {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: telego.ChatID{ID: chatID},
 				Text:   "❌ Sessão da postagem expirada ou não encontrada.",
 			})
@@ -2309,7 +2308,7 @@ func showSavedPostMenu(ctx *telegohandler.Context, chatID, userID int64, message
 		return
 	}
 
-	botInfo, _ := bot.GetMe(context.Background())
+	botInfo, _ := bot.GetMe(ctx)
 	query := "pb " + sessionID
 	kb := &telego.InlineKeyboardMarkup{
 		InlineKeyboard: [][]telego.InlineKeyboardButton{
@@ -2334,7 +2333,7 @@ func showSavedPostMenu(ctx *telegohandler.Context, chatID, userID int64, message
 	text := fmt.Sprintf("✅ <b>Postagem salva com sucesso!</b>\n\nUtilize o modo inline para enviar:\n<code>@%s pb %s</code>", botInfo.Username, sessionID)
 
 	if messageID != 0 {
-		_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			MessageID:   messageID,
 			Text:        text,
@@ -2342,7 +2341,7 @@ func showSavedPostMenu(ctx *telegohandler.Context, chatID, userID int64, message
 			ReplyMarkup: kb,
 		})
 	} else {
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:      telego.ChatID{ID: chatID},
 			Text:        text,
 			ParseMode:   telego.ModeHTML,

@@ -217,13 +217,13 @@ func (s *ChannelService) DisconnectChannel(ctx context.Context, userID int64, ch
 
 	// Tenta enviar a mensagem, mas não bloqueia se falhar (o bot pode já ter sido removido manualmente)
 	if s.bot != nil {
-		_, _ = s.bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = s.bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID: telego.ChatID{ID: channelID},
 			Text:   farewellMsg,
 		})
 
 		// 2. Leave the channel
-		_ = s.bot.LeaveChat(context.Background(), &telego.LeaveChatParams{
+		_ = s.bot.LeaveChat(ctx, &telego.LeaveChatParams{
 			ChatID: telego.ChatID{ID: channelID},
 		})
 	}

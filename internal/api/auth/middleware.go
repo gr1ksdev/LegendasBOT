@@ -17,7 +17,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 )
 
-func AuthMiddlewareJWT(v *container.AppContainer) gin.HandlerFunc {
+func AuthMiddlewareJWT(v *container.AppContainer, tokens *TokenService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tokenStr, err := c.Cookie("token")
 		if err != nil {
@@ -31,7 +31,7 @@ func AuthMiddlewareJWT(v *container.AppContainer) gin.HandlerFunc {
 			}
 		}
 
-		claims, err := ValidateToken(tokenStr)
+		claims, err := tokens.ValidateToken(tokenStr)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Sessão expirada ou inválida"})
 			return

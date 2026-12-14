@@ -1,7 +1,6 @@
 package channelpost
 
 import (
-	"context"
 	"math/rand"
 	"strings"
 	"time"
@@ -73,7 +72,7 @@ func StageNativeReactionsTelego(c *container.AppContainer) StageTelego {
 			Emoji: selectedEmoji,
 		}
 
-		err := pCtx.Bot.SetMessageReaction(context.Background(), &telego.SetMessageReactionParams{
+		err := pCtx.Bot.SetMessageReaction(pCtx.Ctx, &telego.SetMessageReactionParams{
 			ChatID:    telego.ChatID{ID: chatID},
 			MessageID: messageID,
 			Reaction:  []telego.ReactionType{reaction},

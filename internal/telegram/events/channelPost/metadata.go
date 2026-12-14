@@ -31,7 +31,7 @@ func UpdateChannelBasicInfoTelego(ctx context.Context, b *telego.Bot, chatID int
 			inviteLink = c.InviteLink
 		}
 	} else {
-		chat, err := b.GetChat(context.Background(), &telego.GetChatParams{
+		chat, err := b.GetChat(ctx, &telego.GetChatParams{
 			ChatID: telego.ChatID{ID: chatID},
 		})
 		if err != nil {

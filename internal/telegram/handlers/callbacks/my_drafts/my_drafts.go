@@ -18,21 +18,21 @@ import (
 // HandlerTelego exibe a lista principal de rascunhos salvos do usuário.
 func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
-		return renderDraftsList(c, ctx.Bot(), update)
+		return renderDraftsList(ctx, c, ctx.Bot(), update)
 	}
 }
 
-func renderDraftsList(c *container.AppContainer, bot *telego.Bot, update telego.Update) error {
+func renderDraftsList(ctx context.Context, c *container.AppContainer, bot *telego.Bot, update telego.Update) error {
 	if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 		return nil
 	}
 
 	userID := update.CallbackQuery.From.ID
 
-	templates, err := c.PostTemplateService.ListTemplates(context.Background(), userID)
+	templates, err := c.PostTemplateService.ListTemplates(ctx, userID)
 	if err != nil {
 		logger.Error("BOT", "Erro ao buscar rascunhos do usuário: %v", err)
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "❌ Erro ao buscar rascunhos.",
 		})
@@ -45,7 +45,7 @@ func renderDraftsList(c *container.AppContainer, bot *telego.Bot, update telego.
 			{Text: "🔙 Voltar ao Menu", CallbackData: "start"},
 		})
 
-		_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      update.CallbackQuery.Message.GetChat().ChatID(),
 			MessageID:   update.CallbackQuery.Message.GetMessageID(),
 			Text:        "📂 <b>Meus Rascunhos</b>\n\n<i>Você não possui nenhum rascunho salvo no momento.</i>\n\n💡 Você pode salvar rascunhos durante a criação de posts no Post Builder!",
@@ -53,7 +53,7 @@ func renderDraftsList(c *container.AppContainer, bot *telego.Bot, update telego.
 			ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: buttons},
 		})
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 		return nil
@@ -82,7 +82,7 @@ func renderDraftsList(c *container.AppContainer, bot *telego.Bot, update telego.
 
 	kb := &telego.InlineKeyboardMarkup{InlineKeyboard: buttons}
 
-	_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+	_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 		ChatID:      update.CallbackQuery.Message.GetChat().ChatID(),
 		MessageID:   update.CallbackQuery.Message.GetMessageID(),
 		Text:        text.String(),
@@ -90,7 +90,7 @@ func renderDraftsList(c *container.AppContainer, bot *telego.Bot, update telego.
 		ReplyMarkup: kb,
 	})
 
-	_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+	_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 		CallbackQueryID: update.CallbackQuery.ID,
 	})
 
@@ -107,9 +107,9 @@ func DetailHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		draftID := strings.TrimPrefix(update.CallbackQuery.Data, "draft-detail:")
 		userID := update.CallbackQuery.From.ID
 
-		tpl, err := c.PostTemplateService.GetTemplateByID(context.Background(), draftID)
+		tpl, err := c.PostTemplateService.GetTemplateByID(ctx, draftID)
 		if err != nil || tpl == nil || tpl.OwnerID != userID {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Rascunho não encontrado.",
 				ShowAlert:       true,
@@ -157,7 +157,7 @@ func DetailHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 		kb := &telego.InlineKeyboardMarkup{InlineKeyboard: buttons}
 
-		_, _ = ctx.Bot().EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = ctx.Bot().EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      update.CallbackQuery.Message.GetChat().ChatID(),
 			MessageID:   update.CallbackQuery.Message.GetMessageID(),
 			Text:        text,
@@ -165,7 +165,7 @@ func DetailHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			ReplyMarkup: kb,
 		})
 
-		_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 
@@ -183,9 +183,9 @@ func LoadHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		draftID := strings.TrimPrefix(update.CallbackQuery.Data, "draft-load:")
 		userID := update.CallbackQuery.From.ID
 
-		tpl, err := c.PostTemplateService.GetTemplateByID(context.Background(), draftID)
+		tpl, err := c.PostTemplateService.GetTemplateByID(ctx, draftID)
 		if err != nil || tpl == nil || tpl.OwnerID != userID {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Rascunho não encontrado.",
 				ShowAlert:       true,
@@ -195,7 +195,7 @@ func LoadHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 		var state cache.PostBuilderState
 		if err := json.Unmarshal([]byte(tpl.TemplateData), &state); err != nil {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao desserializar rascunho.",
 				ShowAlert:       true,
@@ -207,8 +207,8 @@ func LoadHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		state.PromptMessageID = 0
 		state.Step = ""
 
-		if err := c.CacheService.SetPostBuilderState(context.Background(), userID, state); err != nil {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		if err := c.CacheService.SetPostBuilderState(ctx, userID, state); err != nil {
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao carregar rascunho no PostBuilder.",
 				ShowAlert:       true,
@@ -216,7 +216,7 @@ func LoadHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "✅ Rascunho carregado com sucesso!",
 			ShowAlert:       true,
@@ -225,7 +225,7 @@ func LoadHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		chatID := update.CallbackQuery.Message.GetChat().ChatID()
 
 		// 1. Notifica o usuário no chat privado
-		_, _ = ctx.Bot().SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = ctx.Bot().SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    chatID,
 			Text:      fmt.Sprintf("✅ Rascunho <b>%s</b> carregado! Veja a prévia e o menu abaixo:", tpl.Name),
 			ParseMode: telego.ModeHTML,
@@ -251,9 +251,9 @@ func DeleteHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		draftID := strings.TrimPrefix(update.CallbackQuery.Data, "draft-delete:")
 		userID := update.CallbackQuery.From.ID
 
-		err := c.PostTemplateService.DeleteTemplate(context.Background(), draftID, userID)
+		err := c.PostTemplateService.DeleteTemplate(ctx, draftID, userID)
 		if err != nil {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao excluir rascunho.",
 				ShowAlert:       true,
@@ -261,13 +261,13 @@ func DeleteHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "🗑️ Rascunho excluído com sucesso!",
 			ShowAlert:       true,
 		})
 
-		return renderDraftsList(c, ctx.Bot(), update)
+		return renderDraftsList(ctx, c, ctx.Bot(), update)
 	}
 }
 
@@ -281,9 +281,9 @@ func RenameHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		draftID := strings.TrimPrefix(update.CallbackQuery.Data, "draft-rename:")
 		userID := update.CallbackQuery.From.ID
 
-		tpl, err := c.PostTemplateService.GetTemplateByID(context.Background(), draftID)
+		tpl, err := c.PostTemplateService.GetTemplateByID(ctx, draftID)
 		if err != nil || tpl == nil || tpl.OwnerID != userID {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Rascunho não encontrado.",
 				ShowAlert:       true,
@@ -291,18 +291,18 @@ func RenameHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		state, _ := c.CacheService.GetPostBuilderState(context.Background(), userID)
+		state, _ := c.CacheService.GetPostBuilderState(ctx, userID)
 		if state == nil {
 			state = &cache.PostBuilderState{}
 		}
 		state.Step = "awaiting_rename_draft:" + draftID
-		_ = c.CacheService.SetPostBuilderState(context.Background(), userID, *state)
+		_ = c.CacheService.SetPostBuilderState(ctx, userID, *state)
 
-		_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 
-		_, _ = ctx.Bot().SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = ctx.Bot().SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.CallbackQuery.Message.GetChat().ChatID(),
 			Text:      fmt.Sprintf("🏷️ <b>Renomear Rascunho</b>\n\nNome atual: <b>%s</b>\n\nEnvie o novo nome para o rascunho no chat:", tpl.Name),
 			ParseMode: telego.ModeHTML,

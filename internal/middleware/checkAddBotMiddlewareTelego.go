@@ -16,9 +16,9 @@ var (
 	botUserCacheOnce sync.Once
 )
 
-func getBotUser(b *telego.Bot) *telego.User {
+func getBotUser(ctx context.Context, b *telego.Bot) *telego.User {
 	botUserCacheOnce.Do(func() {
-		info, err := b.GetMe(context.Background())
+		info, err := b.GetMe(ctx)
 		if err == nil {
 			botUserCache = info
 		}
@@ -29,7 +29,7 @@ func getBotUser(b *telego.Bot) *telego.User {
 func CheckAddBotMiddlewareTelego(c *container.AppContainer) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		if update.MyChatMember != nil {
-			if !handleMyChatMemberTelego(ctx.Bot(), update.MyChatMember, c) {
+			if !handleMyChatMemberTelego(ctx, ctx.Bot(), update.MyChatMember, c) {
 				return nil
 			}
 			return ctx.Next(update)
@@ -37,7 +37,7 @@ func CheckAddBotMiddlewareTelego(c *container.AppContainer) telegohandler.Handle
 
 		if update.Message != nil && update.Message.ForwardOrigin != nil {
 			if origin, ok := update.Message.ForwardOrigin.(*telego.MessageOriginChannel); ok {
-				if !handleForwardedMessageTelego(ctx.Bot(), update.Message, origin) {
+				if !handleForwardedMessageTelego(ctx, ctx.Bot(), update.Message, origin) {
 					return nil
 				}
 				return ctx.Next(update)
@@ -48,7 +48,7 @@ func CheckAddBotMiddlewareTelego(c *container.AppContainer) telegohandler.Handle
 	}
 }
 
-func handleMyChatMemberTelego(b *telego.Bot, chatMember *telego.ChatMemberUpdated, c *container.AppContainer) bool {
+func handleMyChatMemberTelego(ctx context.Context, b *telego.Bot, chatMember *telego.ChatMemberUpdated, c *container.AppContainer) bool {
 	if chatMember == nil {
 		return false
 	}
@@ -61,9 +61,9 @@ func handleMyChatMemberTelego(b *telego.Bot, chatMember *telego.ChatMemberUpdate
 
 	if newStatus == telego.MemberStatusLeft || newStatus == telego.MemberStatusBanned {
 		logger.Bot("Bot was removed from channel %d. Cleaning up.", chatId)
-		channel, err := c.ChannelService.GetChannelByID(context.Background(), chatId)
+		channel, err := c.ChannelService.GetChannelByID(ctx, chatId)
 		if err == nil {
-			_ = c.ChannelService.DisconnectChannel(context.Background(), channel.OwnerID, chatId)
+			_ = c.ChannelService.DisconnectChannel(ctx, channel.OwnerID, chatId)
 		}
 		return false
 	}
@@ -81,7 +81,7 @@ func handleMyChatMemberTelego(b *telego.Bot, chatMember *telego.ChatMemberUpdate
 
 	if !hasRequiredPermissionsTelego(chatMember.NewChatMember) {
 		logger.Bot("Bot no canal %d não tem todas as permissões necessárias.", chatId)
-		sendPermissionErrorMessageTelego(b, chatMember.From.ID)
+		sendPermissionErrorMessageTelego(ctx, b, chatMember.From.ID)
 		return false
 	}
 
@@ -89,14 +89,14 @@ func handleMyChatMemberTelego(b *telego.Bot, chatMember *telego.ChatMemberUpdate
 	return true
 }
 
-func handleForwardedMessageTelego(b *telego.Bot, message *telego.Message, origin *telego.MessageOriginChannel) bool {
+func handleForwardedMessageTelego(ctx context.Context, b *telego.Bot, message *telego.Message, origin *telego.MessageOriginChannel) bool {
 	forwardedChatID := origin.Chat.ID
 
-	botInfo := getBotUser(b)
+	botInfo := getBotUser(ctx, b)
 	if botInfo == nil {
 		return false
 	}
-	botMember, err := b.GetChatMember(context.Background(), &telego.GetChatMemberParams{
+	botMember, err := b.GetChatMember(ctx, &telego.GetChatMemberParams{
 		ChatID: telego.ChatID{ID: forwardedChatID},
 		UserID: botInfo.ID,
 	})
@@ -106,7 +106,7 @@ func handleForwardedMessageTelego(b *telego.Bot, message *telego.Message, origin
 	}
 
 	if !hasRequiredPermissionsTelego(botMember) {
-		sendPermissionErrorMessageTelego(b, message.From.ID)
+		sendPermissionErrorMessageTelego(ctx, b, message.From.ID)
 		return false
 	}
 
@@ -129,7 +129,7 @@ func hasRequiredPermissionsTelego(chatMember telego.ChatMember) bool {
 	return false
 }
 
-func sendPermissionErrorMessageTelego(b *telego.Bot, userID int64) {
+func sendPermissionErrorMessageTelego(ctx context.Context, b *telego.Bot, userID int64) {
 	text, button := parser.GetMessageTelego("toadd-notfound-permissions-message", nil)
 	params := &telego.SendMessageParams{
 		ChatID:    telego.ChatID{ID: userID},
@@ -139,5 +139,5 @@ func sendPermissionErrorMessageTelego(b *telego.Bot, userID int64) {
 	if button != nil {
 		params.ReplyMarkup = button
 	}
-	_, _ = b.SendMessage(context.Background(), params)
+	_, _ = b.SendMessage(ctx, params)
 }

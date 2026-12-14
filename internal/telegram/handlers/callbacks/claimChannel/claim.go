@@ -1,7 +1,6 @@
 package claimchannel
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -28,7 +27,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
 
 		if len(cmd) < 2 {
 			article := buildErrorArticleTelego(from.ID, "invalid", "🔎 ID Inválido", "⚠️ O ID deve ser um número válido.")
-			_ = bot.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+			_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 				InlineQueryID: inlineQuery.ID,
 				Results:       []telego.InlineQueryResult{article},
 				CacheTime:     0,
@@ -47,7 +46,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
 		channelID, err := strconv.ParseInt(channelIdRaw, 10, 64)
 		if err != nil {
 			article := buildErrorArticleTelego(from.ID, "invalid_format", "🔎 ID Inválido", "⚠️ O ID deve ser um número válido.")
-			_ = bot.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+			_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 				InlineQueryID: inlineQuery.ID,
 				Results:       []telego.InlineQueryResult{article},
 				CacheTime:     0,
@@ -55,10 +54,10 @@ func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
 			return nil
 		}
 
-		channel, _ := c.ChannelService.GetChannelByID(context.Background(), channelID)
+		channel, _ := c.ChannelService.GetChannelByID(ctx, channelID)
 		if channel == nil {
 			article := buildErrorArticleTelego(from.ID, "not_found", "⚠️ Canal não encontrado", "🚫 Este canal não está cadastrado no sistema.")
-			_ = bot.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+			_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 				InlineQueryID: inlineQuery.ID,
 				Results:       []telego.InlineQueryResult{article},
 				CacheTime:     0,
@@ -66,12 +65,12 @@ func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
 			return nil
 		}
 
-		admins, err := bot.GetChatAdministrators(context.Background(), &telego.GetChatAdministratorsParams{
+		admins, err := bot.GetChatAdministrators(ctx, &telego.GetChatAdministratorsParams{
 			ChatID: telego.ChatID{ID: channelID},
 		})
 		if err != nil {
 			article := buildErrorArticleTelego(from.ID, "admin_error", "⚠️ Erro ao acessar canal", "🚫 O bot pode não estar no canal ou o ID está errado.")
-			_ = bot.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+			_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 				InlineQueryID: inlineQuery.ID,
 				Results:       []telego.InlineQueryResult{article},
 				CacheTime:     0,
@@ -90,7 +89,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
 		}
 		if !isOwner {
 			article := buildErrorArticleTelego(from.ID, "not_owner", "🚫 Sem Permissão", fmt.Sprintf("⚠️ Você não é o criador/dono deste canal (%d).", channelID))
-			_ = bot.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+			_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 				InlineQueryID: inlineQuery.ID,
 				Results:       []telego.InlineQueryResult{article},
 				CacheTime:     0,
@@ -98,10 +97,10 @@ func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
 			return nil
 		}
 
-		ownerUser, err := c.UserService.GetUserByID(context.Background(), channel.OwnerID)
+		ownerUser, err := c.UserService.GetUserByID(ctx, channel.OwnerID)
 		if err != nil {
 			article := buildErrorArticleTelego(from.ID, "user_error", "❌ Erro ao buscar proprietário", "Erro ao buscar usuário proprietário.")
-			_ = bot.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+			_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 				InlineQueryID: inlineQuery.ID,
 				Results:       []telego.InlineQueryResult{article},
 				CacheTime:     0,
@@ -109,7 +108,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
 			return nil
 		}
 
-		session, err := c.SessionManager.CreateClaimSession(context.Background(), channelID, channel.OwnerID, from.ID)
+		session, err := c.SessionManager.CreateClaimSession(ctx, channelID, channel.OwnerID, from.ID)
 		if err != nil {
 			logger.Error("BOT", "Erro ao criar cache: %v", err)
 			return nil
@@ -137,7 +136,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.InlineQueryHandler {
 			ReplyMarkup: kb,
 		}
 
-		_ = bot.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+		_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 			InlineQueryID: inlineQuery.ID,
 			Results:       []telego.InlineQueryResult{article},
 			CacheTime:     0,
@@ -163,9 +162,9 @@ func AcceptClaimHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		getSession, err := c.SessionManager.GetChannelSession(context.Background(), parts[1])
+		getSession, err := c.SessionManager.GetChannelSession(ctx, parts[1])
 		if err != nil {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Tempo Esgotado. Faça o processo novamente!",
 				ShowAlert:       true,
@@ -173,10 +172,10 @@ func AcceptClaimHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		channel, err := c.ChannelService.GetChannelByID(context.Background(), getSession.ChannelID)
+		channel, err := c.ChannelService.GetChannelByID(ctx, getSession.ChannelID)
 		if err != nil {
 			logger.Error("BOT", "Erro ao obter info do canal: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao obter informações do canal!",
 				ShowAlert:       true,
@@ -184,9 +183,9 @@ func AcceptClaimHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		_ = c.SessionManager.DeleteChannelSession(context.Background(), parts[1])
+		_ = c.SessionManager.DeleteChannelSession(ctx, parts[1])
 
-		err = c.ChannelService.UpdateOwnerChannel(context.Background(), getSession.ChannelID, getSession.OwnerID, getSession.NewOwnerID)
+		err = c.ChannelService.UpdateOwnerChannel(ctx, getSession.ChannelID, getSession.OwnerID, getSession.NewOwnerID)
 		if err != nil {
 			logger.Error("BOT", "Erro ao transferir posse do canal: %v", err)
 			return nil
@@ -210,9 +209,9 @@ func AcceptClaimHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		if kbNew != nil {
 			params.ReplyMarkup = kbNew
 		}
-		_, _ = bot.SendMessage(context.Background(), params)
+		_, _ = bot.SendMessage(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 

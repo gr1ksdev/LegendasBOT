@@ -33,7 +33,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 			MessageID:         post.MessageID,
 		})
 
-		_, err := b.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, err := b.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:    telego.ChatID{ID: channelID},
 			MessageID: post.MessageID,
 			Text:      "Envie-me um sticker do seu pack...",
@@ -59,7 +59,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 
 		setName := post.Sticker.SetName
 		if strings.TrimSpace(setName) == "" {
-			_, _ = b.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = b.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: telego.ChatID{ID: channelID},
 				Text:   "Sticker não faz parte de um pack público.",
 			})
@@ -68,7 +68,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 			return true, nil
 		}
 
-		pack, err := b.GetStickerSet(context.Background(), &telego.GetStickerSetParams{
+		pack, err := b.GetStickerSet(ctx, &telego.GetStickerSetParams{
 			Name: setName,
 		})
 		if err != nil {
@@ -132,14 +132,14 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 				sendParams.ReplyParameters = &telego.ReplyParameters{MessageID: post.MessageID, AllowSendingWithoutReply: true}
 			}
 
-			if _, err = b.SendMessage(context.Background(), &sendParams); err != nil {
+			if _, err = b.SendMessage(ctx, &sendParams); err != nil {
 				logger.Error("BOT", "falha ao enviar mensagem newpack abaixo: %v | html=%q", err, captionHTML)
 				newPackStates.Delete(channelID)
 				mgm.SetNewPackActive(channelID, false)
 				return true, err
 			}
 
-			if err := b.DeleteMessage(context.Background(), &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: channelID}, MessageID: state.MessageID}); err != nil {
+			if err := b.DeleteMessage(ctx, &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: channelID}, MessageID: state.MessageID}); err != nil {
 				logger.Error("BOT", "falha ao apagar mensagem de espera newpack: %v", err)
 			}
 		} else {
@@ -156,7 +156,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 				editParams.ReplyMarkup = &kb
 			}
 
-			if _, err = b.EditMessageText(context.Background(), &editParams); err != nil {
+			if _, err = b.EditMessageText(ctx, &editParams); err != nil {
 				logger.Error("BOT", "falha ao editar mensagem newpack: %v | html=%q", err, captionHTML)
 				newPackStates.Delete(channelID)
 				mgm.SetNewPackActive(channelID, false)
@@ -165,7 +165,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 		}
 
 		if stickerButtons {
-			_, err = b.EditMessageReplyMarkup(context.Background(), &telego.EditMessageReplyMarkupParams{
+			_, err = b.EditMessageReplyMarkup(ctx, &telego.EditMessageReplyMarkupParams{
 				ChatID:      telego.ChatID{ID: channelID},
 				MessageID:   post.MessageID,
 				ReplyMarkup: &kb,
@@ -177,7 +177,7 @@ func TryHandleNewPackTelego(ctx context.Context, b *telego.Bot, channel dbmodels
 		}
 
 		if channel.Separator != nil && channel.Separator.SeparatorID != "" {
-			_, _ = b.SendSticker(context.Background(), &telego.SendStickerParams{
+			_, _ = b.SendSticker(ctx, &telego.SendStickerParams{
 				ChatID:  telego.ChatID{ID: channelID},
 				Sticker: telego.InputFile{FileID: channel.Separator.SeparatorID},
 			})

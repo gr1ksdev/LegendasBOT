@@ -1,7 +1,6 @@
 package mychannel
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/leirbagxis/FreddyBot/internal/container"
@@ -20,9 +19,9 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		userID := update.CallbackQuery.From.ID
 		bot := ctx.Bot()
 
-		channels, err := c.ChannelService.GetUserChannels(context.Background(), userID)
+		channels, err := c.ChannelService.GetUserChannels(ctx, userID)
 		if err != nil || len(channels) == 0 {
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Você ainda não possui nenhum canal vinculado.",
 				ShowAlert:       true,
@@ -80,13 +79,13 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		if replyMarkup != nil {
 			params.ReplyMarkup = replyMarkup
 		}
-		_, err = bot.EditMessageText(context.Background(), params)
+		_, err = bot.EditMessageText(ctx, params)
 
 		if err != nil {
 			logger.Error("BOT", "Erro ao editar mensagem: %v", err)
 		}
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 

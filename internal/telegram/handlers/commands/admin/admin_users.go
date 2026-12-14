@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"context"
 	"fmt"
 	"html"
 	"strconv"
@@ -20,9 +19,9 @@ func GetAllUsersHandlerTelego(app *container.AppContainer) telegohandler.Handler
 		bot := ctx.Bot()
 
 		for {
-			users, total, err := app.UserService.GetAllUsersPaginated(context.Background(), chunkSize, offset)
+			users, total, err := app.UserService.GetAllUsersPaginated(ctx, chunkSize, offset)
 			if err != nil {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 					ChatID: update.Message.Chat.ChatID(),
 					Text:   "Erro ao buscar usuários.",
 				})
@@ -31,7 +30,7 @@ func GetAllUsersHandlerTelego(app *container.AppContainer) telegohandler.Handler
 
 			if len(users) == 0 {
 				if offset == 0 {
-					_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+					_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 						ChatID: update.Message.Chat.ChatID(),
 						Text:   "Nenhum usuário encontrado.",
 					})
@@ -47,7 +46,7 @@ func GetAllUsersHandlerTelego(app *container.AppContainer) telegohandler.Handler
 				sb.WriteString(fmt.Sprintf("<a href='tg://user?id=%d'>%s</a> - <code>%d</code>\n", u.UserId, html.EscapeString(u.FirstName), u.UserId))
 			}
 
-			_, err = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, err = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      sb.String(),
 				ParseMode: telego.ModeHTML,
@@ -71,23 +70,23 @@ func GetInfoUserHandlerTelego(app *container.AppContainer) telegohandler.Handler
 		userIDStr := strings.TrimSpace(update.Message.Text[len("/user"):])
 		userID, err := strconv.ParseInt(userIDStr, 10, 64)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   fmt.Sprintf("❌ ID inválido: %v", err),
 			})
 			return nil
 		}
 
-		user, err := app.UserService.GetUserByID(context.Background(), userID)
+		user, err := app.UserService.GetUserByID(ctx, userID)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   fmt.Sprintf("❌ Usuário não encontrado!: %v", err),
 			})
 			return nil
 		}
 
-		channels, _ := app.ChannelService.GetUserChannels(context.Background(), user.UserId)
+		channels, _ := app.ChannelService.GetUserChannels(ctx, user.UserId)
 		header := fmt.Sprintf("👤 <b><a href='tg://user?id=%d'>%s</a></b> (<code>%d</code>)\n📦 Canais: <b>%d</b>\n\n",
 			user.UserId,
 			html.EscapeString(user.FirstName),
@@ -96,7 +95,7 @@ func GetInfoUserHandlerTelego(app *container.AppContainer) telegohandler.Handler
 		)
 
 		if len(channels) == 0 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      header + "Usuário ainda não possui canais.",
 				ParseMode: telego.ModeHTML,
@@ -117,7 +116,7 @@ func GetInfoUserHandlerTelego(app *container.AppContainer) telegohandler.Handler
 			}
 
 			msg := header + strings.Join(lines, "\n")
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      msg,
 				ParseMode: telego.ModeHTML,
@@ -139,7 +138,7 @@ func SetAdminHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 
 		args := strings.Fields(upt.Message.Text)
 		if len(args) < 2 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    upt.Message.Chat.ChatID(),
 				Text:      "❌ Uso correto:\n<code>/setadmin [userID]</code>",
 				ParseMode: telego.ModeHTML,
@@ -149,16 +148,16 @@ func SetAdminHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 
 		userID, err := strconv.ParseInt(args[1], 10, 64)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: upt.Message.Chat.ChatID(),
 				Text:   "❌ userID inválido.",
 			})
 			return nil
 		}
 
-		isAdmin, err := app.UserService.UpdateUserAdmin(context.Background(), userID)
+		isAdmin, err := app.UserService.UpdateUserAdmin(ctx, userID)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: upt.Message.Chat.ChatID(),
 				Text:   "❌ Erro ao alterar status de admin.",
 			})
@@ -172,7 +171,7 @@ func SetAdminHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 			msg = fmt.Sprintf("⚠️ Usuário <code>%d</code> não é mais administrador.", userID)
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    upt.Message.Chat.ChatID(),
 			Text:      msg,
 			ParseMode: telego.ModeHTML,

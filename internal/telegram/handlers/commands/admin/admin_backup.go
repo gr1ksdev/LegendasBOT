@@ -41,7 +41,7 @@ func GetBackUpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 
 		// Validação estrita de autorização administrativa
 		if userID != config.OwnerID {
-			user, err := app.UserService.GetUserByID(context.Background(), userID)
+			user, err := app.UserService.GetUserByID(ctx, userID)
 			if err != nil || user == nil || !user.IsAdmin {
 				logger.Warn("ADMIN", "Tentativa não autorizada de executar /backup por UserID=%d", userID)
 				return nil
@@ -49,7 +49,7 @@ func GetBackUpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 		}
 
 		if app.BackupService == nil || !app.BackupService.IsConfigured() {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    chatID,
 				Text:      "❌ <b>Serviço de backup não configurado.</b>\nVerifique as variáveis de ambiente do PostgreSQL e Cloudflare R2.",
 				ParseMode: telego.ModeHTML,
@@ -58,7 +58,7 @@ func GetBackUpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 		}
 
 		// Enviar mensagem inicial informativa
-		initMsg, err := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		initMsg, err := bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    chatID,
 			Text:      "⏳ <b>Criando backup do banco de dados...</b>\n\n<i>Exportando tabelas, validando integridade e enviando para o Cloudflare R2. Aguarde...</i>",
 			ParseMode: telego.ModeHTML,
@@ -72,7 +72,9 @@ func GetBackUpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 
 		// Executar assincronamente para não prender o dispatcher do bot
 		go func() {
-			bgCtx := context.Background()
+			// Desacoplado do update (o handler ja retornou), mas com prazo.
+			bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
+			defer cancel()
 			res, err := app.BackupService.PerformBackup(bgCtx)
 			if err != nil {
 				logger.Error("ADMIN", "Erro ao executar backup para UserID=%d: %v", userID, err)
@@ -85,14 +87,14 @@ func GetBackUpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 				}
 
 				if initMsg != nil {
-					_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+					_, _ = bot.EditMessageText(bgCtx, &telego.EditMessageTextParams{
 						ChatID:    chatID,
 						MessageID: initMsg.MessageID,
 						Text:      errMsg,
 						ParseMode: telego.ModeHTML,
 					})
 				} else {
-					_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+					_, _ = bot.SendMessage(bgCtx, &telego.SendMessageParams{
 						ChatID:    chatID,
 						Text:      errMsg,
 						ParseMode: telego.ModeHTML,
@@ -134,7 +136,7 @@ func GetBackUpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 			}
 
 			if initMsg != nil {
-				_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+				_, _ = bot.EditMessageText(bgCtx, &telego.EditMessageTextParams{
 					ChatID:      chatID,
 					MessageID:   initMsg.MessageID,
 					Text:        msgText,
@@ -142,7 +144,7 @@ func GetBackUpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 					ReplyMarkup: kb,
 				})
 			} else {
-				_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+				_, _ = bot.SendMessage(bgCtx, &telego.SendMessageParams{
 					ChatID:      chatID,
 					Text:        msgText,
 					ParseMode:   telego.ModeHTML,

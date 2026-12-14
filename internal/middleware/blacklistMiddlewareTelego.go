@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"context"
 	"strings"
 
 	"github.com/leirbagxis/FreddyBot/internal/container"
@@ -27,7 +26,7 @@ func CheckBlacklistMiddlewareTelego(c *container.AppContainer) telegohandler.Han
 			return ctx.Next(upt)
 		}
 
-		user, err := c.UserService.GetUserByID(context.Background(), userID)
+		user, err := c.UserService.GetUserByID(ctx, userID)
 		if err != nil || user == nil {
 			return ctx.Next(upt)
 		}
@@ -43,7 +42,7 @@ func CheckBlacklistMiddlewareTelego(c *container.AppContainer) telegohandler.Han
 
 		// Bloquear outras interações
 		if upt.CallbackQuery != nil {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: upt.CallbackQuery.ID,
 				Text:            "❌ Você está na blacklist e seus comandos estão bloqueados.",
 				ShowAlert:       true,

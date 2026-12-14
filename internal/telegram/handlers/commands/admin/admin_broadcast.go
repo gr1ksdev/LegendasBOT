@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"context"
 	"fmt"
 	"html"
 	"strconv"
@@ -28,7 +27,7 @@ func NoticeCommandHandlerTelego(app *container.AppContainer) telegohandler.Handl
 
 		lines := strings.Split(text, "\n")
 		if len(lines) <= 1 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ A mensagem de aviso está vazia.",
 			})
@@ -37,9 +36,9 @@ func NoticeCommandHandlerTelego(app *container.AppContainer) telegohandler.Handl
 
 		noticeText := strings.TrimSpace(strings.Join(lines[1:], "\n"))
 
-		users, err := app.UserService.GetAllUsers(context.Background())
+		users, err := app.UserService.GetAllUsers(ctx)
 		if err != nil || len(users) == 0 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Nenhum usuário encontrado.",
 			})
@@ -50,7 +49,7 @@ func NoticeCommandHandlerTelego(app *container.AppContainer) telegohandler.Handl
 		sentCount := 0
 
 		for _, user := range users {
-			_, err := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: user.UserId},
 				Text:      noticeText,
 				ParseMode: telego.ModeHTML,
@@ -71,7 +70,7 @@ func NoticeCommandHandlerTelego(app *container.AppContainer) telegohandler.Handl
 			finalMsg.WriteString(strings.Join(failedUsers, "\n"))
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      finalMsg.String(),
 			ParseMode: telego.ModeHTML,
@@ -86,7 +85,7 @@ func NoticeCommandHandlerTelego(app *container.AppContainer) telegohandler.Handl
 func NoticeChannelsHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
 		bot := ctx.Bot()
-		user, _ := bot.GetMe(context.Background())
+		user, _ := bot.GetMe(ctx)
 
 		data := map[string]string{
 			"botUsername": user.Username,
@@ -94,9 +93,9 @@ func NoticeChannelsHandlerTelego(app *container.AppContainer) telegohandler.Hand
 
 		text, kb := parser.GetMessageTelego("publi", data)
 
-		channels, err := app.ChannelService.GetAllChannels(context.Background())
+		channels, err := app.ChannelService.GetAllChannels(ctx)
 		if err != nil || len(channels) == 0 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Nenhum canal encontrado.",
 			})
@@ -107,7 +106,7 @@ func NoticeChannelsHandlerTelego(app *container.AppContainer) telegohandler.Hand
 		sentCount := 0
 
 		for _, ch := range channels {
-			_, err := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:      telego.ChatID{ID: ch.ID},
 				Text:        text,
 				ParseMode:   telego.ModeHTML,
@@ -129,7 +128,7 @@ func NoticeChannelsHandlerTelego(app *container.AppContainer) telegohandler.Hand
 			resultMsg.WriteString(strings.Join(failedChannels, "\n"))
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      resultMsg.String(),
 			ParseMode: telego.ModeHTML,
@@ -150,7 +149,7 @@ func SendMessageToIdHandlerTelego(app *container.AppContainer) telegohandler.Han
 
 		lines := strings.Split(update.Message.Text, "\n")
 		if len(lines) < 2 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Uso inválido. Envie no formato:\n/send <id>\n<mensagem>",
 			})
@@ -160,7 +159,7 @@ func SendMessageToIdHandlerTelego(app *container.AppContainer) telegohandler.Han
 		idStr := strings.TrimSpace(strings.TrimPrefix(lines[0], "/send"))
 		targetID, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   fmt.Sprintf("❌ ID inválido: %v", err),
 			})
@@ -171,21 +170,21 @@ func SendMessageToIdHandlerTelego(app *container.AppContainer) telegohandler.Han
 		message = strings.TrimSpace(message)
 
 		if message == "" {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Mensagem vazia.",
 			})
 			return nil
 		}
 
-		_, err = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, err = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    telego.ChatID{ID: targetID},
 			Text:      message,
 			ParseMode: telego.ModeHTML,
 		})
 		if err != nil {
 			logger.Error("ADMIN", "Erro ao enviar mensagem para %d: %v", targetID, err)
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      fmt.Sprintf("❌ Falha ao enviar para <code>%d</code>: %v", targetID, err),
 				ParseMode: telego.ModeHTML,
@@ -193,7 +192,7 @@ func SendMessageToIdHandlerTelego(app *container.AppContainer) telegohandler.Han
 			return nil
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      fmt.Sprintf("✅ Mensagem enviada para <code>%d</code> com sucesso.", targetID),
 			ParseMode: telego.ModeHTML,
@@ -210,7 +209,7 @@ func NoticeUsersReplyHandlerTelego(app *container.AppContainer) telegohandler.Ha
 		}
 
 		if update.Message.ReplyToMessage == nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Responda a uma message para enviar o aviso aos usuários.",
 			})
@@ -219,16 +218,16 @@ func NoticeUsersReplyHandlerTelego(app *container.AppContainer) telegohandler.Ha
 
 		noticeText := update.Message.ReplyToMessage.Text
 		if noticeText == "" {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ A mensagem respondida está vazia.",
 			})
 			return nil
 		}
 
-		users, err := app.UserService.GetAllUsers(context.Background())
+		users, err := app.UserService.GetAllUsers(ctx)
 		if err != nil || len(users) == 0 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Nenhum usuário encontrado.",
 			})
@@ -239,7 +238,7 @@ func NoticeUsersReplyHandlerTelego(app *container.AppContainer) telegohandler.Ha
 		sentCount := 0
 
 		for _, user := range users {
-			_, err := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: user.UserId},
 				Text:      noticeText,
 				ParseMode: telego.ModeHTML,
@@ -260,7 +259,7 @@ func NoticeUsersReplyHandlerTelego(app *container.AppContainer) telegohandler.Ha
 			finalMsg.WriteString(strings.Join(failedUsers, "\n"))
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      finalMsg.String(),
 			ParseMode: telego.ModeHTML,
@@ -280,7 +279,7 @@ func NoticeChannelsReplyHandlerTelego(app *container.AppContainer) telegohandler
 		}
 
 		if update.Message.ReplyToMessage == nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Responda a uma mensagem para enviar o aviso aos canais.",
 			})
@@ -289,16 +288,16 @@ func NoticeChannelsReplyHandlerTelego(app *container.AppContainer) telegohandler
 
 		noticeText := update.Message.ReplyToMessage.Text
 		if noticeText == "" {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ A mensagem respondida está vazia.",
 			})
 			return nil
 		}
 
-		channels, err := app.ChannelService.GetAllChannels(context.Background())
+		channels, err := app.ChannelService.GetAllChannels(ctx)
 		if err != nil || len(channels) == 0 {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Nenhum canal encontrado.",
 			})
@@ -309,7 +308,7 @@ func NoticeChannelsReplyHandlerTelego(app *container.AppContainer) telegohandler
 		sentCount := 0
 
 		for _, ch := range channels {
-			_, err := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    telego.ChatID{ID: ch.ID},
 				Text:      noticeText,
 				ParseMode: telego.ModeHTML,
@@ -330,7 +329,7 @@ func NoticeChannelsReplyHandlerTelego(app *container.AppContainer) telegohandler
 			resultMsg.WriteString(strings.Join(failedChannels, "\n"))
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      resultMsg.String(),
 			ParseMode: telego.ModeHTML,

@@ -52,11 +52,11 @@ type ChannelEventListResult struct {
 
 type ChannelEventService struct {
 	repo          *repositories.ChannelEventRepository
-	isLogsEnabled func() bool
+	isLogsEnabled func(ctx context.Context) bool
 }
 
-func NewChannelEventService(repo *repositories.ChannelEventRepository, isLogsEnabled ...func() bool) *ChannelEventService {
-	var enabledFn func() bool
+func NewChannelEventService(repo *repositories.ChannelEventRepository, isLogsEnabled ...func(ctx context.Context) bool) *ChannelEventService {
+	var enabledFn func(ctx context.Context) bool
 	if len(isLogsEnabled) > 0 {
 		enabledFn = isLogsEnabled[0]
 	}
@@ -66,15 +66,18 @@ func NewChannelEventService(repo *repositories.ChannelEventRepository, isLogsEna
 	}
 }
 
-func (s *ChannelEventService) SetLogsEnabledFunc(fn func() bool) {
+func (s *ChannelEventService) SetLogsEnabledFunc(fn func(ctx context.Context) bool) {
 	s.isLogsEnabled = fn
 }
 
 func (s *ChannelEventService) Record(ctx context.Context, input ChannelEventRecordInput) {
+	if ctx == nil {
+		ctx = context.Background() // defensivo: chamador sem ctx
+	}
 	if s == nil || s.repo == nil {
 		return
 	}
-	if s.isLogsEnabled != nil && !s.isLogsEnabled() {
+	if s.isLogsEnabled != nil && !s.isLogsEnabled(ctx) {
 		return
 	}
 	if strings.TrimSpace(input.Source) == "" || strings.TrimSpace(input.EventType) == "" {
@@ -178,7 +181,7 @@ func (s *ChannelEventService) DeleteAll(ctx context.Context) (int64, error) {
 	return deleted, nil
 }
 
-func (s *ChannelEventService) StartCleanupScheduler(ctx context.Context, getRetentionDays func() int) {
+func (s *ChannelEventService) StartCleanupScheduler(ctx context.Context, getRetentionDays func(ctx context.Context) int) {
 	if s == nil || s.repo == nil {
 		return
 	}
@@ -186,7 +189,7 @@ func (s *ChannelEventService) StartCleanupScheduler(ctx context.Context, getRete
 	// Executar limpeza inicial no startup
 	retention := ChannelEventRetentionDays
 	if getRetentionDays != nil {
-		retention = getRetentionDays()
+		retention = getRetentionDays(ctx)
 	}
 	s.CleanupOld(ctx, retention)
 
@@ -201,7 +204,7 @@ func (s *ChannelEventService) StartCleanupScheduler(ctx context.Context, getRete
 		case <-ticker.C:
 			ret := ChannelEventRetentionDays
 			if getRetentionDays != nil {
-				ret = getRetentionDays()
+				ret = getRetentionDays(ctx)
 			}
 			s.CleanupOld(ctx, ret)
 		}

@@ -74,7 +74,7 @@ func (s *ServerService) UpdateConfig(ctx context.Context, maintenance, forceJoin
 	return config, nil
 }
 
-func (s *ServerService) IsLogsEnabled() bool {
+func (s *ServerService) IsLogsEnabled(ctx context.Context) bool {
 	if s == nil || s.serverRepo == nil {
 		return true
 	}
@@ -87,7 +87,7 @@ func (s *ServerService) IsLogsEnabled() bool {
 	}
 	s.mu.RUnlock()
 
-	config, err := s.serverRepo.GetServerConfig(context.Background())
+	config, err := s.serverRepo.GetServerConfig(ctx)
 	if err != nil || config == nil {
 		return true
 	}
@@ -100,7 +100,7 @@ func (s *ServerService) IsLogsEnabled() bool {
 	return config.LogsEnabled
 }
 
-func (s *ServerService) GetLogRetentionDays() int {
+func (s *ServerService) GetLogRetentionDays(ctx context.Context) int {
 	if s == nil || s.serverRepo == nil {
 		return 30
 	}
@@ -116,7 +116,7 @@ func (s *ServerService) GetLogRetentionDays() int {
 	}
 	s.mu.RUnlock()
 
-	config, err := s.serverRepo.GetServerConfig(context.Background())
+	config, err := s.serverRepo.GetServerConfig(ctx)
 	if err != nil || config == nil || config.LogRetentionDays <= 0 {
 		return 30
 	}

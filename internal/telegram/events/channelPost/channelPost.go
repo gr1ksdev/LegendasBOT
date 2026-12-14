@@ -32,7 +32,17 @@ type PipelineJobTelego struct {
 }
 
 func (j PipelineJobTelego) Run() error {
-	return j.Pipeline.Execute(j.Ctx)
+	// Prazo do job na fila: o ctx armazenado ja vem desacoplado do
+	// update (WithoutCancel); aqui ele ganha limite de execucao.
+	base := j.Ctx.Ctx
+	if base == nil {
+		base = context.Background() // defensivo: job sem ctx armazenado
+	}
+	ctx, cancel := context.WithTimeout(base, 2*time.Minute)
+	defer cancel()
+	jobCtx := *j.Ctx
+	jobCtx.Ctx = ctx
+	return j.Pipeline.Execute(&jobCtx)
 }
 
 func (j PipelineJobTelego) GetChannelID() int64 {
@@ -127,7 +137,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 		if update.ChannelPost != nil {
 			logger.Bot("🚀 [%d] Novo post recebido no canal %d (Telego)", update.ChannelPost.MessageID, update.ChannelPost.Chat.ID)
-			c.ChannelEventService.Record(context.Background(), services.ChannelEventRecordInput{
+			c.ChannelEventService.Record(ctx, services.ChannelEventRecordInput{
 				ChannelID:         update.ChannelPost.Chat.ID,
 				ChannelTitle:      update.ChannelPost.Chat.Title,
 				Source:            services.ChannelEventSourceChannelPost,
@@ -156,7 +166,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			StageQueueTelego(c, executionPipeline),
 		)
 
-		pCtx := NewProcessingContextTelego(context.Background(), ctx.Bot(), update, discoveryPipeline)
+		pCtx := NewProcessingContextTelego(ctx, ctx.Bot(), update, discoveryPipeline)
 		_ = discoveryPipeline.Execute(pCtx)
 		return nil
 	}

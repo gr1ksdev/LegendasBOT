@@ -1,7 +1,6 @@
 package mychannel
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -36,10 +35,10 @@ func ConfigHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			logger.Error("BOT", "Error parsing channelId: %v", err)
 			return nil
 		}
-		channel, err := c.ChannelService.GetChannelByTwoID(context.Background(), userID, channelId)
+		channel, err := c.ChannelService.GetChannelByTwoID(ctx, userID, channelId)
 		if err != nil {
 			logger.Error("BOT", "Erro ao buscar canal: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Este canal não está vinculado ao bot!",
 				ShowAlert:       true,
@@ -58,10 +57,10 @@ func ConfigHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		templateName := "config-channel"
 		text, kb := parser.GetMessageTelego(templateName, data)
 
-		err = c.CacheService.SetSelectedChannel(context.Background(), userID, channelId)
+		err = c.CacheService.SetSelectedChannel(ctx, userID, channelId)
 		if err != nil {
 			logger.Error("BOT", "Erro ao criar sessão: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
 				ShowAlert:       true,
@@ -79,9 +78,9 @@ func ConfigHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 
@@ -111,10 +110,10 @@ func GroupChannelHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 			logger.Error("BOT", "Error parsing channelId: %v", err)
 			return nil
 		}
-		_, err = c.ChannelService.GetChannelByTwoID(context.Background(), userID, channelId)
+		_, err = c.ChannelService.GetChannelByTwoID(ctx, userID, channelId)
 		if err != nil {
 			logger.Error("BOT", "Erro ao buscar canal: %v", err)
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "⌛ Canal não encontrado ou não pertence a você!",
 				ShowAlert:       true,
@@ -137,9 +136,9 @@ func GroupChannelHandlerTelego(c *container.AppContainer) telegohandler.Handler 
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 

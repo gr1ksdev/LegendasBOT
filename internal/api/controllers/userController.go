@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/auth"
@@ -179,7 +180,9 @@ func (c *UserController) TransferChannelController(ctx *gin.Context) {
 	if buttonOld != nil {
 		paramsOld.ReplyMarkup = buttonOld
 	}
-	_, _ = c.container.TelegoBot.SendMessage(context.Background(), paramsOld)
+	tgCtx, cancel := context.WithTimeout(ctx.Request.Context(), 15*time.Second)
+	defer cancel()
+	_, _ = c.container.TelegoBot.SendMessage(tgCtx, paramsOld)
 
 	textNew, buttonNew := parser.GetMessageTelego("success-new-paccess-message", data)
 	paramsNew := &telego.SendMessageParams{
@@ -190,7 +193,7 @@ func (c *UserController) TransferChannelController(ctx *gin.Context) {
 	if buttonNew != nil {
 		paramsNew.ReplyMarkup = buttonNew
 	}
-	_, _ = c.container.TelegoBot.SendMessage(context.Background(), paramsNew)
+	_, _ = c.container.TelegoBot.SendMessage(tgCtx, paramsNew)
 
 	_, err = c.container.CacheService.DeleteAllUserSessionsBySuffix(ctx, channel.OwnerID)
 	if err != nil {

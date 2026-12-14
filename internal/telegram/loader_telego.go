@@ -137,19 +137,12 @@ func LoadHandlersTelegoWithBH(bh *telegohandler.BotHandler, c *container.AppCont
 	bh.HandleChosenInlineResult(postbuilder.ChosenInlineResultHandlerTelego(c), telegohandler.AnyChosenInlineResult())
 }
 
-func LoadHandlersTelego(bot *telego.Bot, c *container.AppContainer) *telegohandler.BotHandler {
-	updates, _ := bot.UpdatesViaLongPolling(context.Background(), nil)
-	bh, _ := telegohandler.NewBotHandler(bot, updates)
-	LoadHandlersTelegoWithBH(bh, c)
-	return bh
-}
-
 func matchAwaitingSeparatorTelego(c *container.AppContainer) telegohandler.Predicate {
 	return func(ctx context.Context, update telego.Update) bool {
 		if update.Message == nil || update.Message.From == nil {
 			return false
 		}
-		id, _ := c.CacheService.GetAwaitingStickerSeparator(context.Background(), update.Message.From.ID)
+		id, _ := c.CacheService.GetAwaitingStickerSeparator(ctx, update.Message.From.ID)
 		if id == 0 {
 			return false
 		}
@@ -173,7 +166,7 @@ func matchAwaitingTransferAccessTelego(c *container.AppContainer) telegohandler.
 		if update.Message == nil || update.Message.From == nil {
 			return false
 		}
-		id, err := c.CacheService.GetTransferChannel(context.Background(), update.Message.From.ID)
+		id, err := c.CacheService.GetTransferChannel(ctx, update.Message.From.ID)
 		return err == nil && id != 0 && update.Message.Text != ""
 	}
 }
@@ -208,7 +201,7 @@ func matchAdminOrOwnerTelego(c *container.AppContainer) telegohandler.Predicate 
 			return true
 		}
 
-		user, err := c.UserService.GetUserByID(context.Background(), userID)
+		user, err := c.UserService.GetUserByID(ctx, userID)
 		return err == nil && user != nil && user.IsAdmin
 	}
 }
@@ -225,25 +218,25 @@ func matchPostBuilderTelego(c *container.AppContainer) telegohandler.Predicate {
 
 		// Prioridade para sessões ativas de outros fluxos
 		userId := update.Message.From.ID
-		if id, _ := c.CacheService.GetAwaitingStickerSeparator(context.Background(), userId); id != 0 {
+		if id, _ := c.CacheService.GetAwaitingStickerSeparator(ctx, userId); id != 0 {
 			return false
 		}
-		if id, _ := c.CacheService.GetTransferChannel(context.Background(), userId); id != 0 {
+		if id, _ := c.CacheService.GetTransferChannel(ctx, userId); id != 0 {
 			return false
 		}
-		if id, _ := c.CacheService.GetAwaitingCaption(context.Background(), userId); id != 0 {
+		if id, _ := c.CacheService.GetAwaitingCaption(ctx, userId); id != 0 {
 			return false
 		}
 
 		// Match se o usuário estiver em uma etapa de entrada ativa do PostBuilder
-		state, _ := c.CacheService.GetPostBuilderState(context.Background(), userId)
+		state, _ := c.CacheService.GetPostBuilderState(ctx, userId)
 		if state != nil && state.Step != "" {
 			logger.Bot("Predicate: matchPostBuilderTelego = true (etapa ativa %s) para UserID=%d", state.Step, userId)
 			return true
 		}
 
 		// Match se o usuário estiver no fluxo de agendamento ativo
-		scheduleState, _ := c.CacheService.GetScheduleState(context.Background(), userId)
+		scheduleState, _ := c.CacheService.GetScheduleState(ctx, userId)
 		if scheduleState != nil && scheduleState.SessionID != "" {
 			logger.Bot("Predicate: matchPostBuilderTelego = true (agendamento ativo) para UserID=%d", userId)
 			return true

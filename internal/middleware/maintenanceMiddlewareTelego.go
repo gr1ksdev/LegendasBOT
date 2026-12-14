@@ -1,8 +1,6 @@
 package middleware
 
 import (
-	"context"
-
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -17,7 +15,7 @@ func CheckMaintenanceMiddlewareTelego(c *container.AppContainer) telegohandler.H
 		}
 
 		// 1. Get maintenance status first
-		maintenance, err := c.ServerService.GetMaintenance(context.Background())
+		maintenance, err := c.ServerService.GetMaintenance(ctx)
 		if err != nil {
 			logger.Error("MID", "Erro ao buscar status de manutenção: %v", err)
 			return ctx.Next(upt)
@@ -37,7 +35,7 @@ func CheckMaintenanceMiddlewareTelego(c *container.AppContainer) telegohandler.H
 			}
 
 			// Admins também passam
-			user, err := c.UserService.GetUserByID(context.Background(), userID)
+			user, err := c.UserService.GetUserByID(ctx, userID)
 			if err == nil && user != nil && user.IsAdmin {
 				return ctx.Next(upt)
 			}
@@ -53,14 +51,14 @@ func sendMaintenanceResponseTelego(ctx *telegohandler.Context, upt telego.Update
 	b := ctx.Bot()
 	switch {
 	case upt.Message != nil:
-		_, _ = b.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = b.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    telego.ChatID{ID: userID},
 			Text:      "⚙️ <b>Manutenção em andamento</b>\n\nO bot está temporariamente indisponível para melhorias no sistema.\n\n⏳ <i>Voltaremos em breve.</i>\n\nObrigado pela sua paciência 💙",
 			ParseMode: telego.ModeHTML,
 		})
 
 	case upt.CallbackQuery != nil:
-		_ = b.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: upt.CallbackQuery.ID,
 			Text:            "🚧 O bot está em manutenção no momento.",
 			ShowAlert:       true,
@@ -68,7 +66,7 @@ func sendMaintenanceResponseTelego(ctx *telegohandler.Context, upt telego.Update
 		})
 
 	case upt.InlineQuery != nil:
-		_ = b.AnswerInlineQuery(context.Background(), &telego.AnswerInlineQueryParams{
+		_ = b.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
 			InlineQueryID: upt.InlineQuery.ID,
 			Results: []telego.InlineQueryResult{
 				&telego.InlineQueryResultArticle{

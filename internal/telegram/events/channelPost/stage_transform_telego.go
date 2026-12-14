@@ -1,7 +1,6 @@
 package channelpost
 
 import (
-	"context"
 	"strings"
 
 	"github.com/leirbagxis/FreddyBot/internal/container"
@@ -70,7 +69,7 @@ func StageTransformTelego(c *container.AppContainer) StageTelego {
 		// 3a. Try user-level template (!prefix) first
 		userTplFound := false
 		if prefix != "" {
-			userTpl, _ := c.UserCaptionTemplateService.GetByUserAndCode(context.Background(), pCtx.Channel.OwnerID, prefix)
+			userTpl, _ := c.UserCaptionTemplateService.GetByUserAndCode(pCtx.Ctx, pCtx.Channel.OwnerID, prefix)
 			if userTpl != nil {
 				userTplFound = true
 				formattedBase = removePrefix(formattedBase, prefix)

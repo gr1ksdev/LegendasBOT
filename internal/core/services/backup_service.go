@@ -207,7 +207,9 @@ type BackupService struct {
 
 func NewBackupService(cfg BackupConfig) (*BackupService, error) {
 	dumper := NewPostgresDumper(cfg.DatabaseURL)
-	storage, err := NewR2Storage(context.Background(), cfg.R2AccountID, cfg.R2AccessKeyID, cfg.R2SecretAccessKey, cfg.R2BackupBucket)
+	initCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // init no startup, sem ctx de request
+	defer cancel()
+	storage, err := NewR2Storage(initCtx, cfg.R2AccountID, cfg.R2AccessKeyID, cfg.R2SecretAccessKey, cfg.R2BackupBucket)
 	if err != nil {
 		logger.Warn("BACKUP", "Aviso: Cloudflare R2 não inicializado (%v). O serviço estará indisponível até configuração completa.", err)
 		return &BackupService{

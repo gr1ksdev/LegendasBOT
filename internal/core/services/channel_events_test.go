@@ -125,7 +125,7 @@ func TestChannelEventService_LogsDisabled(t *testing.T) {
 
 	repo := repositories.NewChannelEventRepository(db)
 	enabled := false
-	svc := NewChannelEventService(repo, func() bool { return enabled })
+	svc := NewChannelEventService(repo, func(context.Context) bool { return enabled })
 	ctx := context.Background()
 
 	// Tentativa de registro com logs desativados

@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"context"
 	"fmt"
 	"html"
 	"strings"
@@ -20,9 +19,9 @@ func ToggleMaintenceHandlerTelego(app *container.AppContainer) telegohandler.Han
 			return nil
 		}
 
-		maintenance, err := app.ServerService.ToggleMaintenance(context.Background())
+		maintenance, err := app.ServerService.ToggleMaintenance(ctx)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Erro ao alterar o modo de manutenção.",
 			})
@@ -36,7 +35,7 @@ func ToggleMaintenceHandlerTelego(app *container.AppContainer) telegohandler.Han
 			msg = "✅ <b>Modo de manutenção desativado</b>\n\nO bot voltou a funcionar normalmente."
 		}
 
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      msg,
 			ParseMode: telego.ModeHTML,
@@ -54,16 +53,16 @@ func CheckBotAdminHandlerTelego(app *container.AppContainer) telegohandler.Handl
 		const targetBotUser = "@XavolaBot"
 		bot := ctx.Bot()
 
-		channels, err := app.ChannelService.GetAllChannels(context.Background())
+		channels, err := app.ChannelService.GetAllChannels(ctx)
 		if err != nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Erro ao buscar canais do banco.",
 			})
 			return nil
 		}
 
-		statusMsg, _ := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		statusMsg, _ := bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      fmt.Sprintf("🔍 Verificando <b>%d</b> canais... Isso pode levar um tempo.", len(channels)),
 			ParseMode: telego.ModeHTML,
@@ -98,7 +97,7 @@ func CheckBotAdminHandlerTelego(app *container.AppContainer) telegohandler.Handl
 			go func() {
 				defer wg.Done()
 				for ch := range chQueue {
-					member, err := bot.GetChatMember(context.Background(), &telego.GetChatMemberParams{
+					member, err := bot.GetChatMember(ctx, &telego.GetChatMemberParams{
 						ChatID: telego.ChatID{ID: ch.ID},
 						UserID: targetBotID,
 					})
@@ -128,7 +127,7 @@ func CheckBotAdminHandlerTelego(app *container.AppContainer) telegohandler.Handl
 		wg.Wait()
 
 		if count == 0 {
-			_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				MessageID: statusMsg.MessageID,
 				Text:      fmt.Sprintf("✅ O bot %s não foi encontrado como admin em nenhum canal.", targetBotUser),
@@ -146,7 +145,7 @@ func CheckBotAdminHandlerTelego(app *container.AppContainer) telegohandler.Handl
 			userGroups[fc.OwnerID] = append(userGroups[fc.OwnerID], fc.Info)
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			MessageID: statusMsg.MessageID,
 			Text:      fmt.Sprintf("🤖 <b>Bot %s encontrado em %d canais!</b>\nListando resultados por usuário:", targetBotUser, count),
@@ -154,7 +153,7 @@ func CheckBotAdminHandlerTelego(app *container.AppContainer) telegohandler.Handl
 		})
 
 		for _, ownerID := range userOrder {
-			owner, _ := app.UserService.GetUserByID(context.Background(), ownerID)
+			owner, _ := app.UserService.GetUserByID(ctx, ownerID)
 			ownerName := "Desconhecido"
 			if owner != nil {
 				ownerName = owner.FirstName
@@ -172,7 +171,7 @@ func CheckBotAdminHandlerTelego(app *container.AppContainer) telegohandler.Handl
 				}
 			}
 
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:             update.Message.Chat.ChatID(),
 				Text:               sb.String(),
 				ParseMode:          telego.ModeHTML,
@@ -193,7 +192,7 @@ func GetMediaIDHandlerTelego(app *container.AppContainer) telegohandler.Handler 
 
 		reply := update.Message.ReplyToMessage
 		if reply == nil {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Use este comando como resposta (reply) a uma mídia.",
 			})
@@ -231,7 +230,7 @@ func GetMediaIDHandlerTelego(app *container.AppContainer) telegohandler.Handler 
 		}
 
 		if fileID == "" {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
 				Text:   "❌ Nenhuma mídia compatível encontrada na mensagem respondida.",
 			})
@@ -239,7 +238,7 @@ func GetMediaIDHandlerTelego(app *container.AppContainer) telegohandler.Handler 
 		}
 
 		msg := fmt.Sprintf("✅ <b>%s detectada!</b>\n\n<code>%s</code>", mediaType, fileID)
-		_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      msg,
 			ParseMode: telego.ModeHTML,

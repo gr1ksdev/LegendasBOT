@@ -16,21 +16,21 @@ import (
 // HandlerTelego exibe a lista principal de agendamentos do usuário.
 func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 	return func(ctx *telegohandler.Context, update telego.Update) error {
-		return renderScheduleList(c, ctx.Bot(), update)
+		return renderScheduleList(ctx, c, ctx.Bot(), update)
 	}
 }
 
-func renderScheduleList(c *container.AppContainer, bot *telego.Bot, update telego.Update) error {
+func renderScheduleList(ctx context.Context, c *container.AppContainer, bot *telego.Bot, update telego.Update) error {
 	if update.CallbackQuery == nil || update.CallbackQuery.Message == nil {
 		return nil
 	}
 
 	userID := update.CallbackQuery.From.ID
 
-	schedules, err := c.SchedulerService.GetUserSchedules(context.Background(), userID)
+	schedules, err := c.SchedulerService.GetUserSchedules(ctx, userID)
 	if err != nil {
 		logger.Error("BOT", "Erro ao buscar agendamentos: %v", err)
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "❌ Erro ao buscar agendamentos.",
 		})
@@ -43,7 +43,7 @@ func renderScheduleList(c *container.AppContainer, bot *telego.Bot, update teleg
 			{Text: "🔙 Voltar", CallbackData: "start"},
 		})
 
-		_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 			ChatID:      update.CallbackQuery.Message.GetChat().ChatID(),
 			MessageID:   update.CallbackQuery.Message.GetMessageID(),
 			Text:        "📅 <b>Meus Agendamentos</b>\n\n<i>Você não possui nenhum agendamento ativo no momento.</i>",
@@ -51,7 +51,7 @@ func renderScheduleList(c *container.AppContainer, bot *telego.Bot, update teleg
 			ReplyMarkup: &telego.InlineKeyboardMarkup{InlineKeyboard: buttons},
 		})
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 		return nil
@@ -84,7 +84,7 @@ func renderScheduleList(c *container.AppContainer, bot *telego.Bot, update teleg
 
 	kb := &telego.InlineKeyboardMarkup{InlineKeyboard: buttons}
 
-	_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+	_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 		ChatID:      update.CallbackQuery.Message.GetChat().ChatID(),
 		MessageID:   update.CallbackQuery.Message.GetMessageID(),
 		Text:        text.String(),
@@ -92,7 +92,7 @@ func renderScheduleList(c *container.AppContainer, bot *telego.Bot, update teleg
 		ReplyMarkup: kb,
 	})
 
-	_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+	_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 		CallbackQueryID: update.CallbackQuery.ID,
 	})
 
@@ -107,16 +107,16 @@ func DetailHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		scheduleID := strings.TrimPrefix(update.CallbackQuery.Data, "schedule-detail:")
-		return renderScheduleDetail(c, ctx.Bot(), update, scheduleID)
+		return renderScheduleDetail(ctx, c, ctx.Bot(), update, scheduleID)
 	}
 }
 
-func renderScheduleDetail(c *container.AppContainer, bot *telego.Bot, update telego.Update, scheduleID string) error {
+func renderScheduleDetail(ctx context.Context, c *container.AppContainer, bot *telego.Bot, update telego.Update, scheduleID string) error {
 	userID := update.CallbackQuery.From.ID
 
-	post, err := c.SchedulerService.GetScheduleByID(context.Background(), scheduleID)
+	post, err := c.SchedulerService.GetScheduleByID(ctx, scheduleID)
 	if err != nil || post == nil || post.OwnerID != userID {
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "❌ Agendamento não encontrado.",
 			ShowAlert:       true,
@@ -193,7 +193,7 @@ func renderScheduleDetail(c *container.AppContainer, bot *telego.Bot, update tel
 
 	kb := &telego.InlineKeyboardMarkup{InlineKeyboard: buttons}
 
-	_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+	_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 		ChatID:      update.CallbackQuery.Message.GetChat().ChatID(),
 		MessageID:   update.CallbackQuery.Message.GetMessageID(),
 		Text:        text,
@@ -201,7 +201,7 @@ func renderScheduleDetail(c *container.AppContainer, bot *telego.Bot, update tel
 		ReplyMarkup: kb,
 	})
 
-	_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+	_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 		CallbackQueryID: update.CallbackQuery.ID,
 	})
 
@@ -218,9 +218,9 @@ func PauseHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		scheduleID := strings.TrimPrefix(update.CallbackQuery.Data, "schedule-pause:")
 		userID := update.CallbackQuery.From.ID
 
-		err := c.SchedulerService.PauseScheduledPost(context.Background(), scheduleID, userID)
+		err := c.SchedulerService.PauseScheduledPost(ctx, scheduleID, userID)
 		if err != nil {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao pausar agendamento.",
 				ShowAlert:       true,
@@ -228,12 +228,12 @@ func PauseHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "🟡 Agendamento pausado com sucesso!",
 		})
 
-		return renderScheduleDetail(c, ctx.Bot(), update, scheduleID)
+		return renderScheduleDetail(ctx, c, ctx.Bot(), update, scheduleID)
 	}
 }
 
@@ -247,9 +247,9 @@ func ResumeHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		scheduleID := strings.TrimPrefix(update.CallbackQuery.Data, "schedule-resume:")
 		userID := update.CallbackQuery.From.ID
 
-		err := c.SchedulerService.ResumeScheduledPost(context.Background(), scheduleID, userID)
+		err := c.SchedulerService.ResumeScheduledPost(ctx, scheduleID, userID)
 		if err != nil {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao retomar agendamento.",
 				ShowAlert:       true,
@@ -257,12 +257,12 @@ func ResumeHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "🟢 Agendamento ativado com sucesso!",
 		})
 
-		return renderScheduleDetail(c, ctx.Bot(), update, scheduleID)
+		return renderScheduleDetail(ctx, c, ctx.Bot(), update, scheduleID)
 	}
 }
 
@@ -276,9 +276,9 @@ func DeleteHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		scheduleID := strings.TrimPrefix(update.CallbackQuery.Data, "schedule-delete:")
 		userID := update.CallbackQuery.From.ID
 
-		err := c.SchedulerService.DeleteScheduledPost(context.Background(), scheduleID, userID)
+		err := c.SchedulerService.DeleteScheduledPost(ctx, scheduleID, userID)
 		if err != nil {
-			_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao excluir agendamento.",
 				ShowAlert:       true,
@@ -286,13 +286,13 @@ func DeleteHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "🗑️ Agendamento excluído com sucesso!",
 			ShowAlert:       true,
 		})
 
-		return renderScheduleList(c, ctx.Bot(), update)
+		return renderScheduleList(ctx, c, ctx.Bot(), update)
 	}
 }
 

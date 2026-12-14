@@ -18,10 +18,11 @@ import (
 
 type AuthController struct {
 	container *container.AppContainer
+	tokens    *auth.TokenService
 }
 
-func NewAuthController(c *container.AppContainer) *AuthController {
-	return &AuthController{container: c}
+func NewAuthController(c *container.AppContainer, tokens *auth.TokenService) *AuthController {
+	return &AuthController{container: c, tokens: tokens}
 }
 
 type LoginRequest struct {
@@ -117,7 +118,7 @@ func (ac *AuthController) Login(ctx *gin.Context) {
 	}
 
 	// 3. Gerar Token Seguro
-	token, err := auth.GenerateToken(req.UserID, role, 1, 12*time.Hour)
+	token, err := ac.tokens.GenerateToken(req.UserID, role, 1, 12*time.Hour)
 	if err != nil {
 		ctx.Error(errors.Internal(err))
 		return

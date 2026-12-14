@@ -1,7 +1,6 @@
 package start
 
 import (
-	"context"
 	"strings"
 
 	"github.com/leirbagxis/FreddyBot/internal/container"
@@ -24,9 +23,9 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		bot := ctx.Bot()
 
 		// 0. Verificar Blacklist
-		user, err := c.UserService.GetUserByID(context.Background(), userID)
+		user, err := c.UserService.GetUserByID(ctx, userID)
 		if err == nil && user != nil && user.IsBlacklisted {
-			_, _ = bot.SendMessage(context.Background(), &telego.SendMessageParams{
+			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID:    update.Message.Chat.ChatID(),
 				Text:      "🚫 <b>Acesso Bloqueado</b>\n\nVocê está na nossa blacklist e seus comandos estão bloqueados.\n\nCaso tenha dúvidas ou queira solicitar a remoção, acione o comando /ouvidoria.",
 				ParseMode: telego.ModeHTML,
@@ -39,12 +38,12 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 
 		// Deep link: /start cafe, /start doacao, etc.
 		if isDonationPayload(update.Message.Text) {
-			cafe.Send(bot, update.Message.Chat.ChatID(), update.Message.MessageID)
+			cafe.Send(ctx, bot, update.Message.Chat.ChatID(), update.Message.MessageID)
 			return nil
 		}
 
 		// 1. Verificar se Force Join está ativado
-		configData, err := c.ServerService.GetConfig(context.Background())
+		configData, err := c.ServerService.GetConfig(ctx)
 		if err == nil && configData.ForceJoin {
 
 			// Bypass para Owner e Admins
@@ -52,7 +51,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			if userID == config.OwnerID {
 				isAdmin = true
 			} else {
-				user, err := c.UserService.GetUserByID(context.Background(), userID)
+				user, err := c.UserService.GetUserByID(ctx, userID)
 				if err == nil && user != nil && user.IsAdmin {
 					isAdmin = true
 				}
@@ -62,7 +61,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				const channelID = -1003767126116
 				const inviteLink = "https://t.me/LegendasBOTTopic"
 
-				member, err := bot.GetChatMember(context.Background(), &telego.GetChatMemberParams{
+				member, err := bot.GetChatMember(ctx, &telego.GetChatMemberParams{
 					ChatID: telego.ChatID{ID: channelID},
 					UserID: userID,
 				})
@@ -99,7 +98,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 						params.ReplyMarkup = kb
 					}
 
-					_, _ = bot.SendMessage(context.Background(), params)
+					_, _ = bot.SendMessage(ctx, params)
 					return nil
 				}
 			}
@@ -125,7 +124,7 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		if _, err := bot.SendMessage(context.Background(), params); err != nil {
+		if _, err := bot.SendMessage(ctx, params); err != nil {
 			logger.Error("BOT", "erro ao enviar /start para %d: %v", userID, err)
 		}
 

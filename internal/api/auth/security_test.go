@@ -12,10 +12,8 @@ import (
 var issuer = "freddybot"
 
 func TestJWTSecurity(t *testing.T) {
-	// Setup a valid secret for testing
-	originalKey := secretKey
-	secretKey = []byte("this-is-a-very-secret-key-with-more-than-32-chars")
-	defer func() { secretKey = originalKey }()
+	secretKey := []byte("this-is-a-very-secret-key-with-more-than-32-chars")
+	tokens := NewTokenService(string(secretKey), issuer)
 
 	t.Run("None Algorithm Attack", func(t *testing.T) {
 		// Create a token with "none" algorithm
@@ -31,7 +29,7 @@ func TestJWTSecurity(t *testing.T) {
 		// SigningMethodNone returns an empty string and no error with jwt.UnsafeAllowNoneSignatureType
 		tokenStr, _ := token.SignedString(jwt.UnsafeAllowNoneSignatureType)
 
-		_, err := ValidateToken(tokenStr)
+		_, err := tokens.ValidateToken(tokenStr)
 		if err == nil {
 			t.Errorf("expected error for 'none' algorithm token, got nil")
 		} else {
@@ -55,23 +53,23 @@ func TestJWTSecurity(t *testing.T) {
 
 		tokenStr, _ := token.SignedString(secretKey)
 
-		_, err := ValidateToken(tokenStr)
+		_, err := tokens.ValidateToken(tokenStr)
 		if err == nil {
 			t.Errorf("expected error for HS384 algorithm token, got nil")
 		}
 	})
 
 	t.Run("Expired Token", func(t *testing.T) {
-		tokenStr, _ := GenerateToken(123, RoleUser, 1, -time.Hour) // Already expired
+		tokenStr, _ := tokens.GenerateToken(123, RoleUser, 1, -time.Hour) // Already expired
 
-		_, err := ValidateToken(tokenStr)
+		_, err := tokens.ValidateToken(tokenStr)
 		if err == nil {
 			t.Errorf("expected error for expired token, got nil")
 		}
 	})
 
 	t.Run("Invalid Signature (Tampering)", func(t *testing.T) {
-		tokenStr, _ := GenerateToken(123, RoleUser, 1, time.Hour)
+		tokenStr, _ := tokens.GenerateToken(123, RoleUser, 1, time.Hour)
 
 		// Tamper with the token (modify one character in the payload part)
 		// JWT is header.payload.signature
@@ -79,14 +77,14 @@ func TestJWTSecurity(t *testing.T) {
 
 		tamperedTokenStr := tokenStr[:len(tokenStr)-10] + "tampered" // just break the signature
 
-		_, err := ValidateToken(tamperedTokenStr)
+		_, err := tokens.ValidateToken(tamperedTokenStr)
 		if err == nil {
 			t.Errorf("expected error for tampered token signature, got nil")
 		}
 	})
 
 	t.Run("Information Leakage - Header", func(t *testing.T) {
-		tokenStr, _ := GenerateToken(123, RoleUser, 1, time.Hour)
+		tokenStr, _ := tokens.GenerateToken(123, RoleUser, 1, time.Hour)
 		token, _, _ := jwt.NewParser().ParseUnverified(tokenStr, jwt.MapClaims{})
 
 		// Check if we are leaking sensitive info in the header
@@ -97,12 +95,9 @@ func TestJWTSecurity(t *testing.T) {
 }
 
 func TestSecretKeyRequirement(t *testing.T) {
-	// Temporarily set a short key
-	originalKey := secretKey
-	secretKey = []byte("short")
-	defer func() { secretKey = originalKey }()
+	tokens := NewTokenService("short", issuer)
 
-	_, err := GenerateToken(123, RoleUser, 1, time.Hour)
+	_, err := tokens.GenerateToken(123, RoleUser, 1, time.Hour)
 	if err == nil {
 		t.Errorf("expected error for short secret key, got nil")
 	} else if err.Error() != "JWT secret too short" {

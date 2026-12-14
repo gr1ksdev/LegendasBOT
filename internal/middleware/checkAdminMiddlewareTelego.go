@@ -1,8 +1,6 @@
 package middleware
 
 import (
-	"context"
-
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/mymmrac/telego"
@@ -18,11 +16,11 @@ func CheckAdminMiddlewareTelego(c *container.AppContainer) telegohandler.Handler
 			return ctx.Next(update)
 		}
 
-		user, err := c.UserService.GetUserByID(context.Background(), userID)
+		user, err := c.UserService.GetUserByID(ctx, userID)
 		if err != nil || user == nil || !user.IsAdmin {
 			// Se for um callback, avisa que não tem permissão
 			if update.CallbackQuery != nil {
-				_ = ctx.Bot().AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+				_ = ctx.Bot().AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 					CallbackQueryID: update.CallbackQuery.ID,
 					Text:            "⛔ Acesso restrito a administradores.",
 					ShowAlert:       true,

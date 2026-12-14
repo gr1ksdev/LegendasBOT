@@ -1,7 +1,6 @@
 package admincontroller
 
 import (
-	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -103,7 +102,7 @@ func (c *AuditController) GetCheckBotAudit(ctx *gin.Context) {
 
 	for _, ch := range foundChannels {
 		if _, ok := userGroups[ch.OwnerID]; !ok {
-			owner, _ := c.container.UserService.GetUserByID(context.Background(), ch.OwnerID)
+			owner, _ := c.container.UserService.GetUserByID(ctx.Request.Context(), ch.OwnerID)
 			name := "Desconhecido"
 			if owner != nil {
 				name = owner.FirstName

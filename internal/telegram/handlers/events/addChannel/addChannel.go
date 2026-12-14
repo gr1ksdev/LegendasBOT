@@ -16,7 +16,7 @@ import (
 	"github.com/mymmrac/telego/telegohandler"
 )
 
-func SendAddChannelPromptTelego(bot *telego.Bot, fromID, chatID int64, chatTitle, firstName string) error {
+func SendAddChannelPromptTelego(ctx context.Context, bot *telego.Bot, fromID, chatID int64, chatTitle, firstName string) error {
 	logger.Bot("AskAddChannel: Solicitação para o canal %d pelo usuário %d", chatID, fromID)
 
 	data := map[string]string{
@@ -35,7 +35,7 @@ func SendAddChannelPromptTelego(bot *telego.Bot, fromID, chatID int64, chatTitle
 		},
 	}
 
-	_, err := bot.SendMessage(context.Background(), &telego.SendMessageParams{
+	_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
 		ChatID:      telego.ChatID{ID: fromID},
 		Text:        text,
 		ReplyMarkup: kb,
@@ -60,13 +60,13 @@ func AskAddChannelHandlerTelego(c *container.AppContainer) telegohandler.Handler
 		}
 
 		// Verificar se o canal já existe no banco
-		existing, _ := c.ChannelService.GetChannelByID(context.Background(), chatID)
+		existing, _ := c.ChannelService.GetChannelByID(ctx, chatID)
 		if existing != nil {
 			logger.Bot("AskAddChannel: Canal %d já existe no banco.", chatID)
 			return nil
 		}
 
-		return SendAddChannelPromptTelego(ctx.Bot(), fromID, chatID, chatTitle, firstName)
+		return SendAddChannelPromptTelego(ctx, ctx.Bot(), fromID, chatID, chatTitle, firstName)
 	}
 }
 
@@ -77,7 +77,7 @@ func UpdateChannelInfoHandlerTelego(c *container.AppContainer) telegohandler.Han
 		}
 
 		chatID := update.MyChatMember.Chat.ID
-		channel, err := c.ChannelService.GetChannelByID(context.Background(), chatID)
+		channel, err := c.ChannelService.GetChannelByID(ctx, chatID)
 		if err != nil {
 			return nil
 		}
@@ -112,12 +112,12 @@ func AddYesHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		logger.Bot("AddYes: Iniciando vínculo do canal %d", chatID)
 
 		// Buscar informações completas do chat
-		chat, err := bot.GetChat(context.Background(), &telego.GetChatParams{ChatID: telego.ChatID{ID: chatID}})
+		chat, err := bot.GetChat(ctx, &telego.GetChatParams{ChatID: telego.ChatID{ID: chatID}})
 		if err != nil {
 			logger.Error("BOT", "Erro ao buscar chat %d: %v", chatID, err)
 
 			text, kb := parser.GetMessageTelego("toadd-notfound-permissions-message", nil)
-			_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+			_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 				ChatID:      update.CallbackQuery.Message.GetChat().ChatID(),
 				MessageID:   update.CallbackQuery.Message.GetMessageID(),
 				Text:        text,
@@ -125,7 +125,7 @@ func AddYesHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 				ParseMode:   telego.ModeHTML,
 			})
 
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao obter dados do canal.",
 				ShowAlert:       true,
@@ -139,7 +139,7 @@ func AddYesHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		// Buscar legendas globais das configurações do servidor
-		serverConfig, _ := c.ServerService.GetConfig(context.Background())
+		serverConfig, _ := c.ServerService.GetConfig(ctx)
 		globalDefault := ""
 		globalNewPack := ""
 		if serverConfig != nil {
@@ -148,17 +148,17 @@ func AddYesHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		}
 
 		// Substituir placeholders dinâmicos (como username do bot)
-		botInfo, _ := bot.GetMe(context.Background())
+		botInfo, _ := bot.GetMe(ctx)
 		if botInfo != nil {
 			globalDefault = strings.ReplaceAll(globalDefault, "{usernameBot}", botInfo.Username)
 			globalNewPack = strings.ReplaceAll(globalNewPack, "{usernameBot}", botInfo.Username)
 		}
 
-		channel, err := c.ChannelService.CreateChannelWithDefaults(context.Background(), chatID, chat.Title, inviteURL, globalNewPack, globalDefault, update.CallbackQuery.From.ID)
+		channel, err := c.ChannelService.CreateChannelWithDefaults(ctx, chatID, chat.Title, inviteURL, globalNewPack, globalDefault, update.CallbackQuery.From.ID)
 		if err != nil {
 			logger.Error("BOT", "Erro ao vincular canal: %v", err)
 
-			_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 				CallbackQueryID: update.CallbackQuery.ID,
 				Text:            "❌ Erro ao vincular canal no banco de dados.",
 				ShowAlert:       true,
@@ -188,10 +188,10 @@ func AddYesHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		msg, err := bot.EditMessageText(context.Background(), params)
+		msg, err := bot.EditMessageText(ctx, params)
 
 		if err == nil {
-			_ = bot.SetMessageReaction(context.Background(), &telego.SetMessageReactionParams{
+			_ = bot.SetMessageReaction(ctx, &telego.SetMessageReactionParams{
 				ChatID:    msg.GetChat().ChatID(),
 				MessageID: msg.GetMessageID(),
 				Reaction: []telego.ReactionType{
@@ -204,12 +204,12 @@ func AddYesHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			})
 		}
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "✅ Canal vinculado com sucesso!",
 		})
 
-		logs.LogAdminTelego(bot, channel)
+		logs.LogAdminTelego(ctx, bot, channel)
 
 		return nil
 	}
@@ -234,9 +234,9 @@ func AddNotHandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 			Text:            "Operação cancelada.",
 		})

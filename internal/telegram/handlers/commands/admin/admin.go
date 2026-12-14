@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/leirbagxis/FreddyBot/internal/container"
@@ -63,7 +62,7 @@ func AdminHelpHandlerTelego(app *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.SendMessage(context.Background(), params)
+		_, _ = bot.SendMessage(ctx, params)
 		return nil
 	}
 }

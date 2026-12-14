@@ -7,7 +7,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 )
 
-func recordPostBuilderEvent(c *container.AppContainer, eventType, status string, actorID int64, channelID int64, sessionID string, metadata map[string]any, err error) {
+func recordPostBuilderEvent(ctx context.Context, c *container.AppContainer, eventType, status string, actorID int64, channelID int64, sessionID string, metadata map[string]any, err error) {
 	if c == nil || c.ChannelEventService == nil {
 		return
 	}
@@ -22,10 +22,10 @@ func recordPostBuilderEvent(c *container.AppContainer, eventType, status string,
 		Metadata:  metadata,
 	}
 	if channelID != 0 {
-		if channel, loadErr := c.ChannelService.GetChannelWithRelations(context.Background(), channelID); loadErr == nil && channel != nil {
+		if channel, loadErr := c.ChannelService.GetChannelWithRelations(ctx, channelID); loadErr == nil && channel != nil {
 			input.ChannelTitle = channel.Title
 			input.OwnerID = channel.OwnerID
 		}
 	}
-	c.ChannelEventService.Record(context.Background(), input)
+	c.ChannelEventService.Record(ctx, input)
 }

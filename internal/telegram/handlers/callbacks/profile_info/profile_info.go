@@ -1,7 +1,6 @@
 package profileinfo
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/leirbagxis/FreddyBot/internal/container"
@@ -22,10 +21,10 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 		userID := update.CallbackQuery.From.ID
 		bot := ctx.Bot()
 
-		user, err := c.UserService.GetUserByID(context.Background(), userID)
+		user, err := c.UserService.GetUserByID(ctx, userID)
 		if err != nil {
 			if err == gorm.ErrRecordNotFound {
-				_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+				_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 					ChatID:    update.CallbackQuery.Message.GetChat().ChatID(),
 					MessageID: update.CallbackQuery.Message.GetMessageID(),
 					Text:      "❌ Usuário não encontrado no banco de dados.",
@@ -36,10 +35,10 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			return nil
 		}
 
-		countChannel, err := c.ChannelService.CountUserChannels(context.Background(), userID)
+		countChannel, err := c.ChannelService.CountUserChannels(ctx, userID)
 		if err != nil {
 			if err == gorm.ErrRecordNotFound {
-				_, _ = bot.EditMessageText(context.Background(), &telego.EditMessageTextParams{
+				_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 					ChatID:    update.CallbackQuery.Message.GetChat().ChatID(),
 					MessageID: update.CallbackQuery.Message.GetMessageID(),
 					Text:      "❌ Usuário não encontrado no banco de dados.",
@@ -81,9 +80,9 @@ func HandlerTelego(c *container.AppContainer) telegohandler.Handler {
 			params.ReplyMarkup = kb
 		}
 
-		_, _ = bot.EditMessageText(context.Background(), params)
+		_, _ = bot.EditMessageText(ctx, params)
 
-		_ = bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		_ = bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 			CallbackQueryID: update.CallbackQuery.ID,
 		})
 
