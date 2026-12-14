@@ -226,32 +226,29 @@ export default function App() {
           </div>
         </main>
 
-        {/* Footer de abas do app de nutrição: pílula preta fixa. */}
+        {/* Footer do app de nutrição: pílula preta com as abas e o
+            botão "+" azul separado, no canto direito. */}
         <div className="absolute inset-x-0 bottom-0 z-40 pb-safe">
-          <div className="mb-3 px-4">
+          <div className="mb-3 flex items-center gap-3 px-4">
             <nav
-              className="flex items-center justify-between rounded-full bg-[var(--dock)] p-1.5 shadow-xl ring-1 ring-[var(--dock-ring)]"
+              className="flex flex-1 items-center justify-between rounded-full bg-[var(--dock)] p-1.5 shadow-xl ring-1 ring-[var(--dock-ring)]"
               aria-label="Navegação principal"
             >
-              {TABS.slice(0, 2).map((item) => (
-                <TabButton key={item.id} item={item} active={tab === item.id} onSelect={() => setTab(item.id)} />
-              ))}
-              {/* Ação principal: botão "+" azul no centro do footer,
-                  abre a janela de novo post de baixo pra cima. */}
-              <button
-                type="button"
-                aria-label="Novo post"
-                aria-haspopup="dialog"
-                aria-expanded={composerOpen}
-                onClick={() => setComposerOpen(true)}
-                className="-my-2.5 flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xl ring-4 ring-[var(--bg)]"
-              >
-                <Plus size={30} />
-              </button>
-              {TABS.slice(2).map((item) => (
+              {TABS.map((item) => (
                 <TabButton key={item.id} item={item} active={tab === item.id} onSelect={() => setTab(item.id)} />
               ))}
             </nav>
+            {/* Ação principal: abre a janela de novo post de baixo pra cima. */}
+            <button
+              type="button"
+              aria-label="Novo post"
+              aria-haspopup="dialog"
+              aria-expanded={composerOpen}
+              onClick={() => setComposerOpen(true)}
+              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xl"
+            >
+              <Plus size={30} />
+            </button>
           </div>
         </div>
 
