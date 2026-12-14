@@ -30,13 +30,6 @@ interface Profile {
 
 type AuthState = "loading" | "authenticated" | "guest" | "error" | "blacklisted";
 
-/** Canal da rota /dashboard/:channelId, quando a dashboard é aberta
- * direto num canal. */
-function routeChannelId(): number | null {
-  const match = window.location.pathname.match(/\/dashboard\/(-?\d+)/);
-  return match ? Number(match[1]) : null;
-}
-
 function greeting(): string {
   const hour = new Date().getHours();
   if (hour < 12) return "Bom dia";
@@ -105,7 +98,7 @@ export default function App() {
   return (
     <div className="bg-[var(--backdrop)] sm:flex sm:min-h-dvh sm:items-center sm:justify-center sm:py-6">
       <div className="relative mx-auto flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-[var(--bg)] sm:h-[min(900px,calc(100dvh-3rem))] sm:rounded-[2.6rem] sm:shadow-2xl sm:ring-1 sm:ring-black/15">
-        <main className="flex-1 overflow-y-auto pb-28 pt-safe">
+        <main className="flex-1 overflow-y-auto pb-32 pt-safe">
           <div className="flex flex-col gap-5 px-5 pt-3">
             <header className="flex items-center gap-3">
               <div
@@ -229,9 +222,9 @@ export default function App() {
         {/* Footer do app de nutrição: pílula preta com as abas e o
             botão "+" azul separado, no canto direito. */}
         <div className="absolute inset-x-0 bottom-0 z-40 pb-safe">
-          <div className="mb-3 flex items-center gap-3 px-4">
+          <div className="mb-4 flex items-center gap-3 px-4">
             <nav
-              className="flex flex-1 items-center justify-between rounded-full bg-[var(--dock)] p-1.5 shadow-xl ring-1 ring-[var(--dock-ring)]"
+              className="flex flex-1 items-center justify-between rounded-full bg-[var(--dock)] p-2 shadow-xl ring-1 ring-[var(--dock-ring)]"
               aria-label="Navegação principal"
             >
               {TABS.map((item) => (
@@ -245,19 +238,15 @@ export default function App() {
               aria-haspopup="dialog"
               aria-expanded={composerOpen}
               onClick={() => setComposerOpen(true)}
-              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xl"
+              className="flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xl"
             >
-              <Plus size={30} />
+              <Plus size={34} />
             </button>
           </div>
         </div>
 
         {composerOpen && (
-          <PostComposerSheet
-            authenticated={auth === "authenticated"}
-            routeChannelId={routeChannelId()}
-            onClose={() => setComposerOpen(false)}
-          />
+          <PostComposerSheet onClose={() => setComposerOpen(false)} />
         )}
       </div>
     </div>
@@ -279,11 +268,11 @@ function TabButton({
       aria-label={item.label}
       aria-current={active ? "page" : undefined}
       onClick={onSelect}
-      className={`flex h-14 w-14 items-center justify-center rounded-full ${
+      className={`flex h-16 w-16 items-center justify-center rounded-full ${
         active ? "bg-white text-[#17181c]" : "text-white/75"
       }`}
     >
-      <item.icon size={26} />
+      <item.icon size={28} />
     </button>
   );
 }
