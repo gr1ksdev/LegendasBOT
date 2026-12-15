@@ -134,8 +134,8 @@ export function Toaster() {
 
   return (
     <div
-      className="pointer-events-none absolute right-4 z-[70] flex w-[min(320px,calc(100%-2rem))] flex-col items-end gap-2"
-      style={{ top: "calc(env(safe-area-inset-top) + 1.25rem)" }}
+      className="pointer-events-none absolute right-4 z-[70] flex max-w-[min(300px,calc(100%-2rem))] flex-col items-end gap-2"
+      style={{ top: "calc(env(safe-area-inset-top) + 3rem)" }}
     >
       {items.map((item) => {
         const style = KIND_STYLE[item.kind];
@@ -144,26 +144,26 @@ export function Toaster() {
           <div
             key={item.id}
             role={item.kind === "error" || item.kind === "warning" ? "alert" : "status"}
-            className={`toast-item pointer-events-auto flex w-full items-start gap-2.5 rounded-2xl py-3 pl-3.5 pr-2 shadow-xl ring-1 ring-black/10 ${
+            className={`toast-item pointer-events-auto flex w-auto max-w-full items-center gap-2 rounded-2xl py-2.5 pl-3 pr-1.5 shadow-xl ring-1 ring-black/10 ${
               item.leaving ? "toast-leaving" : ""
             }`}
             style={{ background: style.bg, color: style.text }}
           >
             <span
               aria-hidden="true"
-              className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white"
+              className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-white"
               style={{ background: style.accent }}
             >
               <Icon size={14} strokeWidth={3} />
             </span>
-            <p className="min-w-0 flex-1 text-center text-sm font-bold leading-relaxed">
+            <p className="min-w-0 flex-1 text-center text-[15px] font-semibold leading-snug">
               {item.text}
             </p>
             <button
               type="button"
               onClick={() => dismiss(item.id)}
               aria-label="Fechar aviso"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full active:scale-95"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full active:scale-95"
               style={{ color: style.text }}
             >
               <X size={16} />
