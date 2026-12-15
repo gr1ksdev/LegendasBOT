@@ -112,19 +112,9 @@ func (s *ButtonService) UpdateButtonsLayout(ctx context.Context, channelID int64
 		return 0, errors.ErrNotFound
 	}
 
-	var buttonsToUpdate []struct {
-		ID string
-		X  int
-		Y  int
-	}
-	for y, row := range layoutData.Layout {
-		for x, button := range row {
-			buttonsToUpdate = append(buttonsToUpdate, struct {
-				ID string
-				X  int
-				Y  int
-			}{ID: button.ID, X: x, Y: y})
-		}
+	buttonsToUpdate, err := layoutPositions(layoutData.Layout)
+	if err != nil {
+		return 0, err
 	}
 
 	err = s.buttonRepo.UpdateButtonsLayout(ctx, channelID, buttonsToUpdate, channel.ReactionPosition)
@@ -235,19 +225,15 @@ func (s *ButtonService) UpdateCustomCaptionLayout(ctx context.Context, channelID
 		return 0, errors.ErrNotFound
 	}
 
-	var buttonsToUpdate []struct {
-		ID string
-		X  int
-		Y  int
-	}
+	layout := make([][]types.ButtonLayoutItem, len(layoutData.Layout))
 	for y, row := range layoutData.Layout {
-		for x, button := range row {
-			buttonsToUpdate = append(buttonsToUpdate, struct {
-				ID string
-				X  int
-				Y  int
-			}{ID: button.ID, X: x, Y: y})
+		for _, item := range row {
+			layout[y] = append(layout[y], types.ButtonLayoutItem{ID: item.ID, PositionX: item.PositionX, PositionY: item.PositionY})
 		}
+	}
+	buttonsToUpdate, err := layoutPositions(layout)
+	if err != nil {
+		return 0, err
 	}
 
 	err = s.customCaptionRepo.UpdateCustomCaptionLayout(ctx, captionID, buttonsToUpdate)
@@ -257,6 +243,53 @@ func (s *ButtonService) UpdateCustomCaptionLayout(ctx context.Context, channelID
 
 	s.cache.InvalidateChannel(ctx, channelID)
 	return len(buttonsToUpdate), nil
+}
+
+// layoutPositions resolve a posição de cada botão do layout: x/y
+// explícitos do item quando presentes (preserva buracos da grade),
+// senão os índices da grade (clientes antigos). Recusa posição
+// negativa/absurda, botão repetido e dois botões na mesma célula.
+func layoutPositions(layout [][]types.ButtonLayoutItem) ([]struct {
+	ID string
+	X  int
+	Y  int
+}, error) {
+	var positions []struct {
+		ID string
+		X  int
+		Y  int
+	}
+	seenIDs := map[string]bool{}
+	seenCells := map[[2]int]bool{}
+	for y, row := range layout {
+		for x, button := range row {
+			posX, posY := x, y
+			if button.PositionX != nil {
+				posX = *button.PositionX
+			}
+			if button.PositionY != nil {
+				posY = *button.PositionY
+			}
+			if posX < 0 || posY < 0 || posX > 100 || posY > 100 {
+				return nil, errors.BadRequest("Posição de botão inválida")
+			}
+			if seenIDs[button.ID] {
+				return nil, errors.BadRequest("Botão repetido no layout")
+			}
+			cell := [2]int{posX, posY}
+			if seenCells[cell] {
+				return nil, errors.BadRequest("Dois botões na mesma posição")
+			}
+			seenIDs[button.ID] = true
+			seenCells[cell] = true
+			positions = append(positions, struct {
+				ID string
+				X  int
+				Y  int
+			}{ID: button.ID, X: posX, Y: posY})
+		}
+	}
+	return positions, nil
 }
 
 // --- AUXILIARES ---

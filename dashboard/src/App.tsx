@@ -4,6 +4,7 @@ import { login } from "./api/auth";
 import { disconnectChannel, fetchChannel, fetchMyChannels, fetchMySchedules } from "./api/channels";
 import { ChannelOverview, ChannelsList } from "./components/Channels";
 import { LegendasTab } from "./components/LegendasTab";
+import { BotoesTab } from "./components/BotoesTab";
 import type { ChannelDTO, ScheduledPost } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
@@ -12,9 +13,9 @@ import "./types";
 
 /* Nova dashboard do LegendasBOT — casca visual do app de nutrição
  * aprovado (design system, proporções, temas e footer de abas).
- * Passo atual: lista de canais, overview e aba Legendas (legenda
- * padrão + New Pack) ligados na API.
- * Botões, config e admin entram nos próximos passos;
+ * Passo atual: lista de canais, overview, aba Legendas (legenda
+ * padrão + New Pack) e aba Botões ligados na API.
+ * Config e admin entram nos próximos passos;
  * a dashboard anterior está em dashboard-legacy/. */
 
 type Tab = "inicio" | "legendas" | "botoes" | "config";
@@ -59,6 +60,8 @@ export default function App() {
   // Edição de legenda não salva: a aba fica montada (escondida) ao
   // trocar de aba, então nada se perde; sair do canal pede confirmação.
   const [captionsDirty, setCaptionsDirty] = useState(false);
+  const [buttonsDirty, setButtonsDirty] = useState(false);
+  const unsavedDirty = captionsDirty || buttonsDirty;
   const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null);
   const initialChannelId = useRef(routeChannelId());
   const { pref: themePref, setPref: setThemePref, isDark } = useTheme();
@@ -159,20 +162,20 @@ export default function App() {
   // continua montada, só escondida.
   const guardDiscard = useCallback(
     (action: () => void) => {
-      if (captionsDirty) setPendingDiscard(() => action);
+      if (unsavedDirty) setPendingDiscard(() => action);
       else action();
     },
-    [captionsDirty],
+    [unsavedDirty],
   );
 
   useEffect(() => {
-    if (!captionsDirty) return;
+    if (!unsavedDirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [captionsDirty]);
+  }, [unsavedDirty]);
 
   const handleChannelUpdated = useCallback((updated: ChannelDTO) => {
     setSelected(updated);
@@ -338,10 +341,21 @@ export default function App() {
                 text="Selecione um canal na aba Início para editar as legendas dele."
               />
             )}
-            {tab === "botoes" && (
+            {auth === "authenticated" && selected && (
+              <div className={tab === "botoes" ? undefined : "hidden"}>
+                <BotoesTab
+                  key={selected.id}
+                  channel={selected}
+                  loading={detailLoading}
+                  onChannelUpdated={handleChannelUpdated}
+                  onDirtyChange={setButtonsDirty}
+                />
+              </div>
+            )}
+            {tab === "botoes" && !(auth === "authenticated" && selected) && (
               <Placeholder
                 title="Botões"
-                text={selected ? `A adição e personalização dos botões de ${selected.title} entra aqui, num próximo passo.` : "Selecione um canal na aba Início para personalizar os botões dele."}
+                text="Selecione um canal na aba Início para personalizar os botões dele."
               />
             )}
             {tab === "config" && (
@@ -425,7 +439,7 @@ export default function App() {
             >
               <p className="font-black text-[var(--text)]">Descartar alterações?</p>
               <p className="mt-1 text-sm font-semibold leading-relaxed text-[var(--dim)]">
-                Você editou uma legenda e ainda não salvou. Se sair agora, a alteração se perde.
+                Você fez alterações e ainda não salvou. Se sair agora, elas se perdem.
               </p>
               <div className="mt-5 grid grid-cols-2 gap-2">
                 <button
@@ -441,6 +455,7 @@ export default function App() {
                     const action = pendingDiscard;
                     setPendingDiscard(null);
                     setCaptionsDirty(false);
+                    setButtonsDirty(false);
                     action();
                   }}
                   className="min-h-[52px] rounded-full bg-[var(--error-text)] font-extrabold text-white"

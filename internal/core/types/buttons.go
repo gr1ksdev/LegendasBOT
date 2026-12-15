@@ -16,6 +16,11 @@ type ButtonPosition struct {
 
 type ButtonLayoutItem struct {
 	ID string `json:"buttonId" binding:"required"`
+	// Posição exata na grade (x = coluna, y = linha). Opcionais:
+	// clientes antigos mandam só o buttonId e a posição vem dos
+	// índices da grade; com x/y, buracos na grade são preservados.
+	PositionX *int `json:"positionX,omitempty"`
+	PositionY *int `json:"positionY,omitempty"`
 }
 
 type UpdateLayoutRequest struct {

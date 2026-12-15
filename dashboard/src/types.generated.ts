@@ -77,6 +77,8 @@ export interface ButtonCreateRequest {
 
 export interface ButtonLayoutItem {
   buttonId: string;
+  positionX?: number;
+  positionY?: number;
 }
 
 /** Grade de botões: linhas de itens {buttonId}. */

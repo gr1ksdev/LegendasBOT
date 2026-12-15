@@ -3060,6 +3060,8 @@ components:
       - buttonId
       properties:
         buttonId: *id012
+        positionX: *id013
+        positionY: *id013
     UpdateLayoutRequest:
       description: 'Grade de botões: linhas de itens {buttonId}.'
       type: object
