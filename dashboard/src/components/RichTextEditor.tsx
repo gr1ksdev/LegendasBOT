@@ -251,11 +251,11 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
   const toolBtnActive = "bg-[var(--surface-soft)] text-[var(--accent)]";
 
   return (
-    <div className="overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--surface-soft)] focus-within:border-[var(--accent)]">
+    <div className="overflow-hidden rounded-[20px] bg-[var(--surface-soft)] focus-within:ring-2 focus-within:ring-[var(--accent)]">
       <div
         role="toolbar"
         aria-label="Formatação"
-        className="flex items-center gap-0.5 overflow-x-auto border-b border-[var(--border)] px-1.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex items-center gap-0.5 overflow-x-auto px-1.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {FORMATS.map((f) => (
         <button
@@ -381,7 +381,7 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
       />
 
       {recentEmojiIds.length > 0 && (
-        <div aria-label="Emojis recentes" className="flex items-center gap-0.5 overflow-x-auto border-t border-[var(--border)] px-1.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div aria-label="Emojis recentes" className="flex items-center gap-0.5 overflow-x-auto px-1.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {recentEmojiIds.slice(-30).map((id) => (
             <button
               key={id}

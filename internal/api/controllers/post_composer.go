@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -167,8 +169,13 @@ func (ctrl *PostController) SchedulePostController(ctx *gin.Context) {
 
 	mediaType := ""
 	mediaFileID := ""
+	mediaName := ""
 	if media != nil {
 		mediaType = media.Kind
+		mediaName = filepath.Base(strings.TrimSpace(media.Filename))
+		if mediaName == "." || mediaName == "/" {
+			mediaName = ""
+		}
 		stageCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx.Request.Context()), 3*time.Minute)
 		mediaFileID, err = channelpost.StageMediaFileID(stageCtx, ctrl.container.TelegoBot, userID, media)
 		cancel()
@@ -185,6 +192,7 @@ func (ctrl *PostController) SchedulePostController(ctx *gin.Context) {
 		PublishPostRequest: normalized,
 		MediaFileID:        mediaFileID,
 		MediaType:          mediaType,
+		MediaName:          mediaName,
 	}
 	postData, err := json.Marshal(snapshot)
 	if err != nil {

@@ -28,6 +28,9 @@ interface Props {
   footer?: React.ReactNode;
   /** Mudou, a rolagem do conteúdo volta pro topo (troca de passo). */
   resetScrollKey?: string;
+  /** Janela menor, com altura automática pelo conteúdo (~55% num
+   * passo de sucesso), sem redimensionar arrastando. */
+  compact?: boolean;
   children?: React.ReactNode;
 }
 
@@ -38,7 +41,7 @@ interface DragState {
   containerHeight: number;
 }
 
-export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, resetScrollKey, children }: Props) {
+export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, resetScrollKey, compact = false, children }: Props) {
   const [entered, setEntered] = useState(false);
   const [closing, setClosing] = useState(false);
   const [heightPct, setHeightPct] = useState(DEFAULT_PCT);
@@ -78,7 +81,7 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, reset
   }, [resetScrollKey]);
 
   const onDragPointerDown = (event: React.PointerEvent) => {
-    if (closingRef.current) return;
+    if (closingRef.current || compact) return;
     dragRef.current = {
       pointerId: event.pointerId,
       startY: event.clientY,
@@ -157,7 +160,8 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, reset
       <div
         className="relative flex w-full flex-col rounded-t-[2rem] bg-[var(--surface)] shadow-2xl"
         style={{
-          height: `${heightPct}%`,
+          height: compact ? "auto" : `${heightPct}%`,
+          maxHeight: compact ? "92%" : undefined,
           transform: sheetTransform,
           transition: dragging
             ? "none"
@@ -195,11 +199,16 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, reset
           </button>
         </div>
 
-        <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 pt-4">
+        <div
+          ref={contentRef}
+          className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 ${compact ? "pb-2 pt-1" : "pb-6 pt-4"}`}
+        >
           {children}
         </div>
 
-        {footer && <div className="shrink-0 px-6 pb-6 pt-4">{footer}</div>}
+        {footer && (
+          <div className={`shrink-0 px-6 pb-6 ${compact ? "pt-2" : "pt-4"}`}>{footer}</div>
+        )}
       </div>
     </div>
   );

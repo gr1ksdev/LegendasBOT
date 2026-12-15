@@ -81,16 +81,18 @@ interface ExtraButton {
   row: number;
 }
 
-function buttonColors(style: string | undefined): React.CSSProperties {
+/** Cor do extra indicada por uma bolinha discreta na linha
+ * surface-soft (a linha inteira não é pintada). */
+function styleDotColor(style: string | undefined): string | null {
   switch (style) {
     case "primary":
-      return { background: "#2481cc", color: "#fff" };
+      return "#2481cc";
     case "success":
-      return { background: "#0ea573", color: "#fff" };
+      return "#0ea573";
     case "danger":
-      return { background: "#e83e3e", color: "#fff" };
+      return "#e83e3e";
     default:
-      return { background: "var(--surface-soft)", color: "var(--text)" };
+      return null;
   }
 }
 
@@ -167,6 +169,7 @@ interface PostSnapshot {
 
 interface SuccessInfo {
   kind: "published" | "scheduled";
+  channelTitle: string;
   summary?: string;
   code: string | null;
   snapshot: PostSnapshot;
@@ -451,9 +454,14 @@ export function PostComposerSheet({
     setBusy(true);
     try {
       await publishPost(snap.channelId, snap.payload, snap.media);
-      toast.success(`Post publicado no canal ${channel.title || ""}.`.trim());
+      toast.success("Post publicado");
       const code = await successCode(snap);
-      setSuccessInfo({ kind: "published", code, snapshot: snap });
+      setSuccessInfo({
+        kind: "published",
+        channelTitle: channel.title || "sem nome",
+        code,
+        snapshot: snap,
+      });
       setPbVisible(false);
       clearDraft();
       setStep("success");
@@ -490,7 +498,13 @@ export function PostComposerSheet({
       toast.success("Post agendado");
       onSchedulesChanged?.();
       const code = await successCode(snap);
-      setSuccessInfo({ kind: "scheduled", summary: scheduleSummary, code, snapshot: snap });
+      setSuccessInfo({
+        kind: "scheduled",
+        channelTitle: channel?.title || "sem nome",
+        summary: scheduleSummary,
+        code,
+        snapshot: snap,
+      });
       setPbVisible(false);
       clearDraft();
       setStep("success");
@@ -530,7 +544,7 @@ export function PostComposerSheet({
       : step === "scheduleConfirm"
         ? `Agendar para ${scheduleSummary}?`
         : step === "schedule" && channel
-          ? `Canal ${channel.title || "sem nome"}`
+          ? `No canal ${channel.title || "sem nome"}`
           : undefined;
 
   const footer =
@@ -602,7 +616,7 @@ export function PostComposerSheet({
         </button>
       </div>
     ) : step === "scheduleConfirm" ? (
-      <div className="grid grid-cols-[1fr_1.6fr] gap-2.5">
+      <div className="grid grid-cols-[0.8fr_1.7fr] gap-2.5">
         <button
           type="button"
           disabled={busy}
@@ -619,9 +633,13 @@ export function PostComposerSheet({
           type="button"
           disabled={busy}
           onClick={() => void confirmSchedule()}
-          className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99] disabled:opacity-60"
+          className="flex min-h-[56px] items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--accent)] px-3 text-[15px] font-extrabold text-[var(--on-accent)] active:scale-[0.99] disabled:opacity-60"
         >
-          {busy ? <Loader2 size={19} className="animate-spin" /> : <CalendarClock size={19} />}
+          {busy ? (
+            <Loader2 size={18} className="shrink-0 animate-spin" />
+          ) : (
+            <CalendarClock size={18} className="shrink-0" />
+          )}
           {busy ? "Agendando…" : "Confirmar agendamento"}
         </button>
       </div>
@@ -636,7 +654,7 @@ export function PostComposerSheet({
     );
 
   const preview = channel && (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <TelegramPreview
         channel={channel}
         text={text.trim()}
@@ -664,7 +682,15 @@ export function PostComposerSheet({
   );
 
   return (
-    <BottomSheet ariaLabel={title} title={title} subtitle={subtitle} onClose={handleClose} footer={footer} resetScrollKey={step}>
+    <BottomSheet
+      ariaLabel={title}
+      title={step === "success" ? undefined : title}
+      subtitle={subtitle}
+      onClose={handleClose}
+      footer={footer}
+      resetScrollKey={step}
+      compact={step === "success"}
+    >
       {!authenticated ? (
         <p className="rounded-[18px] bg-[var(--surface-soft)] px-5 py-4 text-sm font-semibold leading-relaxed text-[var(--dim)]">
           Abra a dashboard pelo Telegram para publicar nos seus canais.
@@ -675,19 +701,24 @@ export function PostComposerSheet({
           publicar por aqui.
         </p>
       ) : step === "success" && successInfo ? (
-        <div className="flex flex-col items-center gap-4 pt-2 text-center">
-          <span className="flex size-16 items-center justify-center rounded-full bg-[var(--success-bg)] text-[var(--success-accent)]">
-            <Check size={32} strokeWidth={2.5} />
+        <div className="flex flex-col items-center gap-2.5 text-center">
+          <span className="flex size-12 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
+            <Check size={24} strokeWidth={2.5} />
           </span>
           <div>
-            <p className="text-lg font-black text-[var(--text)]">
-              {successInfo.kind === "scheduled" ? "Post agendado" : "Post publicado"}
+            <p className="text-[17px] font-black leading-snug text-[var(--text)]">
+              {successInfo.kind === "scheduled"
+                ? `Agendado no canal ${successInfo.channelTitle}`
+                : `Publicado no canal ${successInfo.channelTitle}`}
             </p>
             {successInfo.summary && (
               <p className="mt-1 font-semibold text-[var(--dim)]">{successInfo.summary}</p>
             )}
           </div>
-          <div className="w-full text-left">
+          <p className="text-[15px] font-semibold leading-snug text-[var(--dim)]">
+            Quer reutilizar este post em qualquer chat? Use o código PostBuilder:
+          </p>
+          <div className="w-full">
             <PostBuilderCode
               code={successInfo.code}
               loading={pbLoading}
@@ -928,8 +959,8 @@ export function PostComposerSheet({
           </section>
 
           {/* Legenda e botões do canal */}
-          <div className="flex items-center gap-4 rounded-[18px] bg-[var(--surface-soft)] px-5 py-4">
-            <span className="min-w-0 flex-1 font-extrabold leading-snug text-[var(--text)]">
+          <div className="flex min-h-[52px] items-center gap-3 rounded-[18px] bg-[var(--surface-soft)] px-4 py-2.5">
+            <span className="min-w-0 flex-1 truncate whitespace-nowrap text-[15px] font-extrabold text-[var(--text)]">
               Usar legenda e botões do canal
             </span>
             <Switch label="Usar legenda e botões do canal" checked={useChannel} onChange={setUseChannel} />
@@ -998,8 +1029,9 @@ function Switch({
   );
 }
 
-/* Ação discreta do código PostBuilder: botão pequeno; gerado,
- * mostra o código com Copiar e a instrução de uso. */
+/* Ação discreta do código PostBuilder: pill surface-soft de
+ * largura total abaixo da mini-tela; gerado, mostra o código
+ * inteiro centralizado, Copiar e a instrução de uso. */
 function PostBuilderCode({
   code,
   loading,
@@ -1017,28 +1049,26 @@ function PostBuilderCode({
         type="button"
         disabled={loading}
         onClick={onGenerate}
-        className="flex min-h-[44px] items-center gap-2 self-start rounded-full bg-[var(--surface-soft)] px-4 text-sm font-extrabold text-[var(--dim)] active:scale-95 disabled:opacity-60"
+        className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[var(--surface-soft)] px-4 font-extrabold text-[var(--accent)] active:scale-[0.99] disabled:opacity-60"
       >
-        {loading ? <Loader2 size={16} className="animate-spin" /> : <Code2 size={16} />}
-        {loading ? "Gerando código…" : "Código PostBuilder"}
+        {loading ? <Loader2 size={17} className="animate-spin" /> : <Code2 size={17} />}
+        {loading ? "Gerando código…" : "Gerar código PostBuilder"}
       </button>
     );
   }
   return (
-    <div className="flex flex-col gap-2.5 rounded-[18px] bg-[var(--surface-soft)] p-4">
-      <div className="flex items-center gap-2.5">
-        <code className="min-w-0 flex-1 select-all truncate font-mono text-base font-bold text-[var(--text)]">
-          {code}
-        </code>
-        <button
-          type="button"
-          onClick={() => onCopy(code)}
-          className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-sm font-extrabold text-[var(--on-accent)] active:scale-95"
-        >
-          <Copy size={15} />
-          Copiar
-        </button>
-      </div>
+    <div className="flex flex-col items-center gap-2.5 rounded-[20px] bg-[var(--surface-soft)] p-3.5 text-center">
+      <code className="w-full select-all break-all font-mono text-[15px] font-bold leading-snug text-[var(--text)]">
+        {code}
+      </code>
+      <button
+        type="button"
+        onClick={() => onCopy(code)}
+        className="flex min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--accent)] px-6 font-extrabold text-[var(--on-accent)] active:scale-95"
+      >
+        <Copy size={15} />
+        Copiar
+      </button>
       <p className="text-sm font-semibold leading-relaxed text-[var(--dim)]">
         Cole em qualquer chat do Telegram para enviar este post
       </p>
@@ -1101,7 +1131,11 @@ function SchedulePanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Tipo de agendamento">
+      <div
+        className="grid grid-cols-3 gap-1 rounded-full bg-[var(--surface-soft)] p-1"
+        role="radiogroup"
+        aria-label="Tipo de agendamento"
+      >
         {types.map((type) => (
           <button
             key={type.id}
@@ -1109,10 +1143,10 @@ function SchedulePanel({
             role="radio"
             aria-checked={choice.type === type.id}
             onClick={() => onChange({ ...choice, type: type.id })}
-            className={`min-h-[52px] rounded-full font-extrabold active:scale-[0.98] ${
+            className={`min-h-[44px] rounded-full font-extrabold active:scale-[0.98] ${
               choice.type === type.id
                 ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                : "bg-[var(--surface-soft)] text-[var(--text)]"
+                : "text-[var(--text)]"
             }`}
           >
             {type.label}
@@ -1157,7 +1191,7 @@ function SchedulePanel({
       <div className={choice.type === "once" ? "grid grid-cols-2 gap-2.5" : undefined}>
         {choice.type === "once" && (
           <label className="block">
-            <span className="mb-2 block text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">
+            <span className="mb-2 block text-sm font-bold text-[var(--dim)]">
               Data
             </span>
             <input
@@ -1171,7 +1205,7 @@ function SchedulePanel({
           </label>
         )}
         <label className="block">
-          <span className="mb-2 block text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">
+          <span className="mb-2 block text-sm font-bold text-[var(--dim)]">
             Hora
           </span>
           <input
@@ -1185,10 +1219,21 @@ function SchedulePanel({
         </label>
       </div>
 
-      <p className="flex items-center gap-2.5 rounded-[16px] bg-[var(--surface-soft)] px-4 py-3.5 font-extrabold text-[var(--text)]">
-        <CalendarClock size={19} className="shrink-0 text-[var(--accent)]" />
-        {formatScheduleChoice(choice)}
-      </p>
+      <div className="flex items-center gap-3 rounded-[18px] bg-[var(--surface-soft)] px-4 py-3.5">
+        <CalendarClock size={20} className="shrink-0 text-[var(--accent)]" />
+        <span className="min-w-0">
+          <span className="block font-black leading-snug text-[var(--text)]">
+            {choice.type === "daily"
+              ? "Envio diário"
+              : choice.type === "weekly"
+                ? "Envio semanal"
+                : "Envio agendado"}
+          </span>
+          <span className="block font-semibold leading-snug text-[var(--dim)]">
+            {formatScheduleChoice(choice)}
+          </span>
+        </span>
+      </div>
     </div>
   );
 }
@@ -1417,26 +1462,26 @@ function ExtraButtonsEditor({
   const dropLine = (index: number) =>
     drag?.active && drag.drop?.type === "newRow" && drag.drop.index === index ? (
       // Margens negativas cancelam a altura: indicar não desloca as linhas.
-      <div aria-hidden className="-my-1.5 h-1 rounded-full bg-[var(--accent)]" />
+      <div aria-hidden className="-my-[5px] h-1 rounded-full bg-[var(--accent)]" />
     ) : null;
 
   return (
     <section aria-label="Botões extras" className="flex flex-col gap-3">
-      <div>
-        <h4 className="font-black text-[var(--text)]">Botões extras</h4>
+      <div className="flex items-baseline gap-3">
+        <h4 className="shrink-0 font-black text-[var(--text)]">Botões extras</h4>
         {extras.length > 0 && (
-          <p className="mt-0.5 text-sm font-semibold text-[var(--dim)]">
-            Arraste p/ juntar · toque p/ editar
+          <p className="min-w-0 flex-1 truncate text-right text-sm font-semibold text-[var(--dim)]">
+            {extras.length >= 2 ? "Arraste para reordenar" : "Toque no botão para editar"}
           </p>
         )}
       </div>
 
       {extras.length > 0 && (
-        <div ref={containerRef} className="flex flex-col gap-2">
+        <div ref={containerRef} className="flex flex-col gap-1.5">
           {rows.map((row, rowIndex) => (
-            <div key={`row-${rowIndex}`} className="flex flex-col gap-2">
+            <div key={`row-${rowIndex}`} className="flex flex-col gap-1.5">
               {dropLine(rowIndex)}
-              <div data-extra-row={rowIndex} className="flex gap-2">
+              <div data-extra-row={rowIndex} className="flex gap-1">
                 {row.map((extra) => {
                   const isDragging = drag?.active && drag.id === extra.id;
                   const joinSide =
@@ -1462,20 +1507,34 @@ function ExtraButtonsEditor({
                           openEdit(extra);
                         }
                       }}
-                      className={`relative flex min-h-[52px] min-w-0 flex-1 touch-none select-none items-center justify-center rounded-full py-2 pl-4 pr-9 text-sm font-extrabold ${
+                      className={`relative flex h-11 min-w-0 flex-1 touch-none select-none items-center rounded-[14px] bg-[var(--surface-soft)] px-8 text-sm font-bold text-[var(--text)] ${
                         isDragging ? "opacity-35" : ""
                       } ${blocked ? "ring-2 ring-[var(--error-accent)]" : ""}`}
-                      style={buttonColors(extra.style)}
                     >
                       {joinSide && (
                         <span
                           aria-hidden
-                          className={`absolute top-1/2 h-8 w-1 -translate-y-1/2 rounded-full bg-[var(--accent)] ${
-                            joinSide === "left" ? "-left-1.5" : "-right-1.5"
+                          className={`absolute top-1/2 z-10 h-8 w-1 -translate-y-1/2 rounded-full bg-[var(--accent)] ${
+                            joinSide === "left" ? "-left-[3px]" : "-right-[3px]"
                           }`}
                         />
                       )}
-                      <span className="pointer-events-none truncate">{extra.name}</span>
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute left-2 text-[15px] leading-none tracking-[-2px] text-[var(--dim)]"
+                      >
+                        ⠿
+                      </span>
+                      {styleDotColor(extra.style) && (
+                        <span
+                          aria-hidden
+                          className="pointer-events-none absolute left-7 size-2 shrink-0 rounded-full"
+                          style={{ background: styleDotColor(extra.style) ?? undefined }}
+                        />
+                      )}
+                      <span className="pointer-events-none w-full truncate text-center">
+                        {extra.name}
+                      </span>
                       <button
                         type="button"
                         aria-label={`Remover botão extra ${extra.name}`}
@@ -1484,9 +1543,9 @@ function ExtraButtonsEditor({
                           e.stopPropagation();
                           removeExtra(extra.id);
                         }}
-                        className="absolute right-1.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-black/15 active:scale-90"
+                        className="absolute right-1.5 flex size-6 min-h-6 shrink-0 items-center justify-center rounded-full bg-[var(--border)] text-[var(--dim)] active:scale-90"
                       >
-                        <X size={13} strokeWidth={2.5} />
+                        <X size={12} strokeWidth={2.5} />
                       </button>
                     </div>
                   );
@@ -1501,16 +1560,24 @@ function ExtraButtonsEditor({
       {drag?.active && draggingExtra && (
         <span
           aria-hidden
-          className="pointer-events-none fixed z-[60] flex items-center justify-center rounded-full px-4 text-sm font-extrabold shadow-2xl"
+          className="pointer-events-none fixed z-[60] flex items-center rounded-[14px] bg-[var(--surface-soft)] px-8 text-sm font-bold text-[var(--text)] shadow-2xl ring-1 ring-[var(--border)]"
           style={{
-            ...buttonColors(draggingExtra.style),
             width: drag.width,
             height: drag.height,
             left: drag.x - drag.width / 2,
             top: drag.y - drag.height / 2,
           }}
         >
-          <span className="truncate">{draggingExtra.name}</span>
+          <span className="absolute left-2 text-[15px] leading-none tracking-[-2px] text-[var(--dim)]">
+            ⠿
+          </span>
+          {styleDotColor(draggingExtra.style) && (
+            <span
+              className="absolute left-7 size-2 shrink-0 rounded-full"
+              style={{ background: styleDotColor(draggingExtra.style) ?? undefined }}
+            />
+          )}
+          <span className="w-full truncate text-center">{draggingExtra.name}</span>
         </span>
       )}
 
@@ -1531,7 +1598,7 @@ function ExtraButtonsEditor({
             ariaLabel="Destino do botão extra"
             className="min-h-[50px] rounded-[14px] bg-[var(--surface)] px-4"
           />
-          <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Cor do botão extra">
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Cor do botão extra">
             {STYLE_OPTIONS.map((option) => (
               <button
                 key={option.id || "padrao"}
@@ -1539,7 +1606,7 @@ function ExtraButtonsEditor({
                 role="radio"
                 aria-checked={style === option.id}
                 onClick={() => setStyle(option.id)}
-                className={`flex min-h-[42px] items-center gap-2 rounded-full px-4 text-sm font-extrabold text-[var(--text)] ${
+                className={`flex min-h-[42px] items-center justify-center gap-2 rounded-full bg-[var(--surface)] px-4 text-sm font-extrabold text-[var(--text)] ${
                   style === option.id ? "ring-2 ring-[var(--accent)]" : "ring-1 ring-[var(--border)]"
                 }`}
               >
@@ -1573,9 +1640,9 @@ function ExtraButtonsEditor({
             <button
               type="button"
               onClick={() => removeExtra(editingId)}
-              className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--surface)] font-extrabold text-[var(--error-text)]"
+              className="flex min-h-[40px] items-center justify-center gap-1.5 self-center px-4 text-sm font-bold text-[var(--error-text)] active:scale-95"
             >
-              <Trash2 size={16} />
+              <Trash2 size={15} />
               Remover botão
             </button>
           )}

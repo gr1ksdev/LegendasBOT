@@ -12,10 +12,12 @@ import {
 import {
   channelSchedules,
   deleteSchedule,
+  parseSchedulePost,
   patchSchedule,
   updateScheduleStatus,
   type ScheduleDTO,
   type SchedulePatch,
+  type SchedulePostButton,
   type ScheduleType,
 } from "../api/schedules";
 import type { ChannelDTO } from "../types.generated";
@@ -29,7 +31,7 @@ import {
   toTimeInputValue,
 } from "../lib/scheduleFormat";
 import { BottomSheet } from "./BottomSheet";
-import { TelegramPreview } from "./TelegramPreview";
+import { TelegramPreview, type PreviewButton, type PreviewMedia } from "./TelegramPreview";
 import { toast } from "./Toast";
 
 /* Tela Agendamentos do canal (sem aba no footer: entrada pelo card
@@ -38,6 +40,57 @@ import { toast } from "./Toast";
  * próximo envio legível e Pendente/Pausado; toque no card abre o
  * preview Telegram somente leitura; Editar/Pausar-Retomar/Excluir
  * com confirmação na exclusão. */
+
+/** Ícone e rótulo da mídia do card/preview, por tipo. */
+function mediaInfo(mediaType?: string): { icon: string; label: string } {
+  switch (mediaType) {
+    case "video":
+      return { icon: "🎬", label: "Vídeo" };
+    case "photo":
+      return { icon: "🖼️", label: "Foto" };
+    case "animation":
+    case "gif":
+      return { icon: "🎞️", label: "GIF" };
+    case "audio":
+    case "voice":
+      return { icon: "🎵", label: "Áudio" };
+    case "sticker":
+      return { icon: "🏷️", label: "Sticker" };
+    default:
+      return { icon: "📄", label: "Arquivo" };
+  }
+}
+
+/** Agrupa botões por linha (row); sem row, cada um na sua linha. */
+function buttonRowsOf(buttons: SchedulePostButton[]): PreviewButton[][] {
+  const rows = new Map<number, PreviewButton[]>();
+  let ownRow =
+    buttons.reduce((max, b) => (typeof b.row === "number" ? Math.max(max, b.row) : max), -1) + 1;
+  for (const button of buttons) {
+    const row = typeof button.row === "number" ? button.row : ownRow++;
+    const line = rows.get(row) ?? [];
+    line.push({ name: button.name, url: button.url, style: button.style });
+    rows.set(row, line);
+  }
+  return [...rows.entries()].sort(([a], [b]) => a - b).map(([, row]) => row);
+}
+
+/** Grade de botões do canal (positionY/X), como no preview do "+". */
+function channelButtonRows(channel: ChannelDTO): PreviewButton[][] {
+  const byRow = new Map<number, NonNullable<ChannelDTO["buttons"]>>();
+  for (const button of channel.buttons ?? []) {
+    const row = byRow.get(button.positionY) ?? [];
+    row.push(button);
+    byRow.set(button.positionY, row);
+  }
+  return [...byRow.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, row]) =>
+      [...row]
+        .sort((a, b) => a.positionX - b.positionX)
+        .map((b) => ({ name: b.nameButton, url: b.buttonUrl, style: b.style })),
+    );
+}
 
 interface Props {
   channel: ChannelDTO;
@@ -57,6 +110,16 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
   const [editing, setEditing] = useState<ScheduleDTO | null>(null);
 
   const list = channelSchedules(schedules, channel.id);
+  const activeCount = list.filter(
+    (s) => s.status === "pending" || s.status === "processing",
+  ).length;
+  const pausedCount = list.filter((s) => s.status === "paused").length;
+  const countLabel =
+    pausedCount > 0
+      ? `${activeCount} ${activeCount === 1 ? "ativo" : "ativos"} · ${pausedCount} ${
+          pausedCount === 1 ? "pausado" : "pausados"
+        }`
+      : `${activeCount} ${activeCount === 1 ? "ativo" : "ativos"}`;
 
   const toggleStatus = async (schedule: ScheduleDTO) => {
     if (busyId) return;
@@ -98,11 +161,16 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
         <ChevronLeft size={20} /> Overview
       </button>
 
-      <div className="mb-2">
-        <h2 className="text-lg font-black text-[var(--text)]">Agendamentos</h2>
-        <p className="mt-1 truncate text-sm font-semibold text-[var(--dim)]">
-          {channel.title || "Canal sem nome"}
-        </p>
+      <div className="mb-2 flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg font-black text-[var(--text)]">Agendamentos</h2>
+          <p className="mt-1 truncate text-sm font-semibold text-[var(--dim)]">
+            {channel.title || "Canal sem nome"}
+          </p>
+        </div>
+        {list.length > 0 && (
+          <span className="shrink-0 pb-0.5 text-sm font-bold text-[var(--dim)]">{countLabel}</span>
+        )}
       </div>
 
       {list.length === 0 ? (
@@ -120,46 +188,63 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
             className="mt-4 flex min-h-[52px] items-center gap-2 rounded-full bg-[var(--accent)] px-5 font-extrabold text-[var(--on-accent)] active:scale-[0.98]"
           >
             <Plus size={19} />
-            Agendar um post
+            Novo post
           </button>
         </div>
       ) : (
         list.map((schedule) => {
           const paused = schedule.status === "paused";
           const busy = busyId === schedule.id;
+          const media =
+            schedule.mediaName || schedule.mediaType
+              ? mediaInfo(schedule.mediaType)
+              : null;
           return (
             <div
               key={schedule.id}
-              className={`rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm ${
-                paused ? "opacity-60" : ""
-              }`}
+              className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm"
             >
               <button
                 type="button"
                 onClick={() => setPreviewing(schedule)}
                 aria-label="Ver preview do post agendado"
-                className="block w-full text-left active:scale-[0.99]"
+                className={`flex w-full items-start gap-3 text-left active:scale-[0.99] ${
+                  paused ? "opacity-60" : ""
+                }`}
               >
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-extrabold text-[var(--accent)]">
-                    {scheduleTypeLabel(schedule.scheduleType)}
-                  </span>
-                  <span
-                    className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${
-                      paused
-                        ? "bg-[var(--warning-bg)] text-[var(--warning-text)]"
-                        : "bg-[var(--success-bg)] text-[var(--success-text)]"
-                    }`}
-                  >
-                    {paused ? "Pausado" : "Pendente"}
-                  </span>
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
+                  <CalendarClock size={21} aria-hidden />
                 </span>
-                <span className="mt-2.5 line-clamp-2 block font-semibold leading-relaxed text-[var(--text)]">
-                  {schedule.previewText?.trim() || "Post agendado"}
-                </span>
-                <span className="mt-1.5 flex items-center gap-1.5 text-sm font-bold text-[var(--dim)]">
-                  <CalendarClock size={15} aria-hidden />
-                  {formatNextRun(schedule)}
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-full bg-[var(--info-bg)] px-2.5 py-1 text-xs font-extrabold text-[var(--info-text)]">
+                      {scheduleTypeLabel(schedule.scheduleType)}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${
+                        paused
+                          ? "bg-[var(--warning-bg)] text-[var(--warning-text)]"
+                          : "bg-[var(--success-bg)] text-[var(--success-text)]"
+                      }`}
+                    >
+                      {paused ? "Pausado" : "Pendente"}
+                    </span>
+                  </span>
+                  {/* Sem `block`: ele anulava o display do line-clamp. */}
+                  <span className="mt-2 line-clamp-2 font-extrabold leading-snug text-[var(--text)]">
+                    {schedule.previewText?.trim() || "Post agendado"}
+                  </span>
+                  {media && (
+                    <span className="mt-1.5 flex items-center gap-1.5 text-sm font-bold text-[var(--dim)]">
+                      <span aria-hidden>{media.icon}</span>
+                      <span className="min-w-0 truncate">
+                        {schedule.mediaName || media.label}
+                      </span>
+                    </span>
+                  )}
+                  <span className="mt-1.5 block text-sm font-extrabold text-[var(--dim)]">
+                    {formatNextRun(schedule)}
+                  </span>
                 </span>
               </button>
 
@@ -203,35 +288,61 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
         })
       )}
 
-      {/* Preview somente leitura: DTO traz o trecho (previewText),
-          sem post completo — bolha simples com trecho + canal. */}
-      {previewing && (
-        <BottomSheet
-          ariaLabel="Preview do agendamento"
-          title="Agendamento"
-          subtitle={`${scheduleTypeLabel(previewing.scheduleType)} · ${formatNextRun(previewing)}`}
-          onClose={() => setPreviewing(null)}
-          footer={
-            <button
-              type="button"
-              onClick={() => setPreviewing(null)}
-              className="flex min-h-[56px] w-full items-center justify-center rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99]"
+      {/* Preview somente leitura do post completo (parseado do
+          postData do DTO), em janela compacta — sem 80% vazia. */}
+      {previewing &&
+        (() => {
+          const post = parseSchedulePost(previewing);
+          const media: PreviewMedia | null =
+            post.mediaName || post.mediaType
+              ? {
+                  // Sem URL (só file_id no servidor): o bloco de
+                  // arquivo da bolha mostra nome e tipo da mídia.
+                  kind: "document",
+                  name: `${mediaInfo(post.mediaType).icon} ${
+                    post.mediaName || mediaInfo(post.mediaType).label
+                  }`,
+                  sizeLabel: mediaInfo(post.mediaType).label,
+                }
+              : null;
+          return (
+            <BottomSheet
+              compact
+              ariaLabel="Preview do agendamento"
+              title="Agendamento"
+              subtitle={`${scheduleTypeLabel(previewing.scheduleType)} · ${formatNextRun(previewing)}`}
+              onClose={() => setPreviewing(null)}
+              footer={
+                <button
+                  type="button"
+                  onClick={() => setPreviewing(null)}
+                  className="flex min-h-[56px] w-full items-center justify-center rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99]"
+                >
+                  Fechar
+                </button>
+              }
             >
-              Fechar
-            </button>
-          }
-        >
-          <TelegramPreview
-            channel={channel}
-            text={previewing.previewText?.trim() || "Post agendado"}
-            timeLabel={
-              previewing.nextRunAt
-                ? toTimeInputValue(new Date(previewing.nextRunAt))
-                : undefined
-            }
-          />
-        </BottomSheet>
-      )}
+              <TelegramPreview
+                channel={channel}
+                text={post.text}
+                caption={
+                  post.useChannelCaption ? (channel.defaultCaption?.caption ?? "") : ""
+                }
+                media={media}
+                buttonRows={[
+                  ...(post.useChannelButtons ? channelButtonRows(channel) : []),
+                  ...buttonRowsOf(post.buttons),
+                ]}
+                reactions={post.reactions}
+                timeLabel={
+                  previewing.nextRunAt
+                    ? toTimeInputValue(new Date(previewing.nextRunAt))
+                    : undefined
+                }
+              />
+            </BottomSheet>
+          );
+        })()}
 
       {editing && (
         <EditScheduleSheet
@@ -287,8 +398,8 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
   );
 }
 
-/* Editar agendamento: janela 80% redimensionável (BottomSheet),
- * 5 tipos, data/hora, intervalo em minutos + janela início/fim.
+/* Editar agendamento: janela compacta (BottomSheet compact),
+ * 5 tipos em segmented, data/hora, intervalo + janela início/fim.
  * Data passada: caixa vermelha sem texto de erro e Salvar bloqueado. */
 function EditScheduleSheet({
   schedule,
@@ -368,19 +479,36 @@ function EditScheduleSheet({
   ];
 
   const inputClass = (red: boolean) =>
-    `min-h-[56px] w-full rounded-[16px] bg-[var(--surface-soft)] px-4 font-bold text-[var(--text)] outline-none ${
+    `min-h-[52px] w-full rounded-[16px] bg-[var(--surface-soft)] px-4 font-bold text-[var(--text)] outline-none ${
       red
         ? "ring-2 ring-[var(--error-accent)] focus:ring-2 focus:ring-[var(--error-accent)]"
         : "focus:ring-2 focus:ring-[var(--accent)]"
     }`;
-  const labelClass =
-    "mb-2 block text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]";
+  const labelClass = "mb-2 block text-sm font-extrabold text-[var(--dim)]";
+
+  // Resumo legível da escolha atual, igual ao texto do card.
+  const summary = formatNextRun({
+    ...schedule,
+    scheduleType: type,
+    scheduleTime: time,
+    weekday,
+    scheduleDays: [weekday],
+    intervalMin: Number.isFinite(intervalValue) ? Math.round(intervalValue) : 0,
+    windowStart,
+    windowEnd,
+    nextRunAt: when ? when.toISOString() : schedule.nextRunAt,
+  });
 
   return (
     <BottomSheet
+      compact
       ariaLabel="Editar agendamento"
       title="Editar agendamento"
-      subtitle={schedule.previewText?.trim() || "Post agendado"}
+      subtitle={(() => {
+        const excerpt = schedule.previewText?.trim() || "Post agendado";
+        const chars = Array.from(excerpt);
+        return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : excerpt;
+      })()}
       onClose={onClose}
       footer={
         <div className="grid grid-cols-2 gap-2.5">
@@ -404,19 +532,24 @@ function EditScheduleSheet({
         </div>
       }
     >
-      <div className="flex flex-col gap-5">
-        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tipo de agendamento">
-          {types.map((item) => (
+      <div className="flex flex-col gap-4">
+        {/* Segmented em grade limpa: 3 em cima, 2 embaixo. */}
+        <div
+          className="grid grid-cols-6 gap-1.5 rounded-[24px] bg-[var(--surface-soft)] p-1.5"
+          role="radiogroup"
+          aria-label="Tipo de agendamento"
+        >
+          {types.map((item, index) => (
             <button
               key={item.id}
               type="button"
               role="radio"
               aria-checked={type === item.id}
               onClick={() => setType(item.id)}
-              className={`min-h-[48px] rounded-full px-4 font-extrabold active:scale-[0.98] ${
+              className={`${index < 3 ? "col-span-2" : "col-span-3"} min-h-[44px] rounded-full font-extrabold active:scale-[0.98] ${
                 type === item.id
-                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                  : "bg-[var(--surface-soft)] text-[var(--text)]"
+                  ? "bg-[var(--accent)] text-[var(--on-accent)] shadow-sm"
+                  : "text-[var(--dim)]"
               }`}
             >
               {item.label}
@@ -538,6 +671,8 @@ function EditScheduleSheet({
             </div>
           </>
         )}
+
+        <p className="text-sm font-extrabold text-[var(--dim)]">{summary}</p>
       </div>
     </BottomSheet>
   );

@@ -163,6 +163,10 @@ type DashboardPostSnapshot struct {
 	PublishPostRequest
 	MediaFileID string `json:"mediaFileId,omitempty"`
 	MediaType   string `json:"mediaType,omitempty"`
+	// MediaName é o nome original do arquivo enviado, só para a
+	// lista/preview de agendamentos mostrarem a mídia; o envio usa
+	// o MediaFileID.
+	MediaName string `json:"mediaName,omitempty"`
 }
 
 const (

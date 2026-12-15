@@ -4276,6 +4276,12 @@ components:
         previewText:
           type: string
           description: Trecho legível do post (texto/título/corpo) para a lista de agendamentos.
+        mediaName:
+          type: string
+          description: Nome original do arquivo de mídia do post agendado, quando houver (snapshot da dashboard).
+        mediaType:
+          type: string
+          description: Tipo da mídia do post agendado (photo, video, document, ...), quando houver.
         weekday:
           type: integer
           description: Dia único do weekly (0=domingo), derivado de scheduleDays.

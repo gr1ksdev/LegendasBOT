@@ -1,15 +1,18 @@
-import { ArrowLeft, ArrowUpRight, Eye, FileText, Megaphone, MoreVertical } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Eye, FileText, MoreVertical, Send } from "lucide-react";
 import type { ChannelDTO } from "../types.generated";
 import { CaptionPreview } from "./CaptionPreview";
 import { ChannelAvatar, channelUsername } from "./Channels";
 
-/* Mini-tela do Telegram (validada no mock): fundo de conversa,
- * cabeçalho flutuante voltar+avatar/nome/@+⋮, selo Hoje, bolha com
- * mídia no topo, texto formatado e só o conteúdo da legenda, links
- * azuis, olho+0+horário no rodapé da bolha, botões colados na
- * largura da bolha (grade do canal/extras translúcidos, cores e ↗
- * de URL), reações como linha de emoji dividindo a largura e barra
- * Transmitir. Título/Voltar/Confirmar ficam fora, na janela. */
+/* Mini-tela do Telegram (validada no mock): fundo de conversa em
+ * degradê com doodles, cabeçalho flutuante voltar+avatar/nome/@+⋮,
+ * selo Hoje, bolha com mídia no topo, texto formatado e só o
+ * conteúdo da legenda, links azuis, olho+0+horário no rodapé da
+ * bolha, botões colados na largura da bolha (grade do canal/extras
+ * translúcidos, cores e ↗ de URL), reações como linha verde
+ * translúcida de emoji dividindo a largura e barra Transmitir
+ * dentro da mini-tela. Compacta de propósito: cabeçalho + bolha +
+ * botões + reações + Transmitir cabem sem rolar na janela de 80%
+ * com um post típico. Título/Voltar/Confirmar ficam fora, na janela. */
 
 export interface PreviewButton {
   name: string;
@@ -71,49 +74,49 @@ export function TelegramPreview({
       className="tg-screen relative overflow-hidden rounded-[24px] ring-1 ring-black/10"
     >
       {/* Cabeçalho flutuante da conversa */}
-      <div className="tg-header absolute inset-x-3 top-3 z-10 flex items-center gap-2.5 rounded-full py-2 pl-3 pr-2 shadow-lg">
-        <ArrowLeft size={21} aria-hidden className="shrink-0" />
-        <ChannelAvatar channel={channel} size={38} />
+      <div className="tg-header absolute inset-x-2.5 top-2.5 z-10 flex items-center gap-2 rounded-full py-1.5 pl-2.5 pr-1.5 shadow-lg">
+        <ArrowLeft size={19} aria-hidden className="shrink-0" />
+        <ChannelAvatar channel={channel} size={34} />
         <span className="min-w-0 flex-1 leading-tight">
-          <span className="block truncate font-extrabold">
+          <span className="block truncate text-[15px] font-extrabold">
             {channel.title || "Canal sem nome"}
           </span>
           {username && (
-            <span className="tg-header-dim block truncate text-[13px] font-semibold">
+            <span className="tg-header-dim block truncate text-xs font-semibold">
               {username}
             </span>
           )}
         </span>
-        <MoreVertical size={21} aria-hidden className="shrink-0" />
+        <MoreVertical size={19} aria-hidden className="shrink-0" />
       </div>
 
-      <div className="flex flex-col items-start px-3 pb-3.5 pt-[72px]">
+      <div className="flex flex-col items-start px-2.5 pb-1.5 pt-[54px]">
         {/* Selo do dia */}
-        <span className="tg-badge mx-auto rounded-full px-3 py-1 text-[13px] font-extrabold shadow-sm">
+        <span className="tg-badge mx-auto rounded-full px-2.5 py-0.5 text-xs font-extrabold shadow-sm">
           Hoje
         </span>
 
-        <div className="mt-3 flex w-full max-w-[92%] flex-col gap-1">
+        <div className="mt-2 flex w-full max-w-[94%] flex-col gap-[3px]">
           {hasBubble && (
-            <div className="tg-bubble overflow-hidden rounded-[18px] rounded-bl-[6px] shadow-sm">
+            <div className="tg-bubble overflow-hidden rounded-[16px] rounded-bl-[6px] shadow-sm">
               {media?.kind === "photo" && media.url && (
-                <img src={media.url} alt="" className="max-h-80 w-full object-cover" />
+                <img src={media.url} alt="" className="max-h-60 w-full object-cover" />
               )}
               {media?.kind === "video" && media.url && (
-                <video src={media.url} controls className="max-h-80 w-full" />
+                <video src={media.url} controls className="max-h-60 w-full" />
               )}
-              <div className="px-3.5 pb-2.5 pt-2.5">
+              <div className="px-3 pb-1.5 pt-2">
                 {media?.kind === "document" && (
-                  <div className="mb-2 flex items-center gap-3">
-                    <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#2481cc] text-white">
-                      <FileText size={20} />
+                  <div className="mb-1.5 flex items-center gap-2.5">
+                    <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#2481cc] text-white">
+                      <FileText size={18} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-extrabold">
+                      <span className="block truncate text-sm font-extrabold">
                         {media.name || "Arquivo"}
                       </span>
                       {media.sizeLabel && (
-                        <span className="tg-bubble-dim block text-sm font-semibold">
+                        <span className="tg-bubble-dim block text-[13px] font-semibold">
                           {media.sizeLabel}
                         </span>
                       )}
@@ -122,12 +125,12 @@ export function TelegramPreview({
                 )}
                 {text.trim() && <CaptionPreview text={text} emptyText="" />}
                 {caption.trim() && (
-                  <div className={text.trim() || media ? "mt-3" : undefined}>
+                  <div className={text.trim() || media ? "mt-2" : undefined}>
                     <CaptionPreview text={caption} emptyText="" />
                   </div>
                 )}
-                <p className="tg-bubble-dim mt-1.5 flex items-center justify-end gap-1.5 text-xs font-semibold">
-                  <Eye size={14} aria-hidden />
+                <p className="tg-bubble-dim mt-0.5 flex items-center justify-end gap-1 text-[11px] font-semibold">
+                  <Eye size={13} aria-hidden />
                   <span>0</span>
                   <span>{time}</span>
                 </p>
@@ -135,20 +138,21 @@ export function TelegramPreview({
             </div>
           )}
 
-          {/* Botões colados, largura total da bolha */}
+          {/* Botões colados, largura total da bolha; texto inteiro,
+              quebrando em vez de truncar feio. */}
           {buttonRows.map((row, rowIndex) => (
-            <div key={`row-${rowIndex}`} className="flex gap-1">
+            <div key={`row-${rowIndex}`} className="flex gap-[3px]">
               {row.map((button, i) => (
                 <span
                   key={`${button.name}-${i}`}
-                  className={`relative flex min-h-[42px] min-w-0 flex-1 items-center justify-center rounded-[10px] px-4 text-center text-[15px] font-bold shadow-sm ${buttonClass(button.style)}`}
+                  className={`relative flex min-h-[32px] min-w-0 flex-1 items-center justify-center rounded-[9px] px-2.5 py-1 text-center text-[13px] font-bold leading-tight shadow-sm ${buttonClass(button.style)}`}
                 >
-                  <span className="truncate">{button.name}</span>
+                  <span className="break-words">{button.name}</span>
                   {button.url && (
                     <ArrowUpRight
-                      size={13}
+                      size={12}
                       aria-hidden
-                      className="absolute right-1.5 top-1.5 shrink-0 opacity-80"
+                      className="absolute right-1 top-1 shrink-0 opacity-80"
                     />
                   )}
                 </span>
@@ -156,13 +160,13 @@ export function TelegramPreview({
             </div>
           ))}
 
-          {/* Reações: linha de emoji dividindo a largura */}
+          {/* Reações: linha verde translúcida dividindo a largura */}
           {reactions.length > 0 && (
-            <div className="flex gap-1" aria-label="Reações do post">
+            <div className="flex gap-[3px]" aria-label="Reações do post">
               {reactions.map((emoji, i) => (
                 <span
                   key={`${emoji}-${i}`}
-                  className="tg-btn flex min-h-[42px] min-w-0 flex-1 items-center justify-center rounded-[10px] text-[20px] leading-none shadow-sm"
+                  className="tg-reaction flex min-h-[32px] min-w-0 flex-1 items-center justify-center rounded-[9px] text-lg leading-none shadow-sm"
                 >
                   {emoji}
                 </span>
@@ -172,10 +176,29 @@ export function TelegramPreview({
         </div>
       </div>
 
-      {/* Barra Transmitir */}
-      <div className="tg-broadcast flex min-h-[48px] items-center justify-center gap-2 text-[15px] font-extrabold uppercase tracking-wide shadow-[0_-2px_12px_rgba(0,0,0,0.08)]">
-        <Megaphone size={18} aria-hidden />
-        Transmitir
+      {/* Barra Transmitir dentro da mini-tela: pill translúcida
+          "😊 Transmitir 🔔 📎" + círculo azul de envio. */}
+      <div className="flex items-center gap-2 px-2.5 pb-2 pt-1">
+        <div className="tg-broadcast flex h-[38px] min-w-0 flex-1 items-center gap-2 rounded-full pl-3 pr-3 shadow-md">
+          <span aria-hidden className="shrink-0 text-lg leading-none">
+            😊
+          </span>
+          <span className="min-w-0 flex-1 truncate text-center text-[15px] font-semibold">
+            Transmitir
+          </span>
+          <span aria-hidden className="shrink-0 text-base leading-none">
+            🔔
+          </span>
+          <span aria-hidden className="shrink-0 text-base leading-none">
+            📎
+          </span>
+        </div>
+        <span
+          aria-hidden
+          className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#2481cc] text-white shadow-md"
+        >
+          <Send size={17} className="-ml-0.5" />
+        </span>
       </div>
     </div>
   );

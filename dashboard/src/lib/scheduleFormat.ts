@@ -72,12 +72,10 @@ export function formatDateTimeReadable(date: Date, now = new Date()): string {
   return `${dayMonth(date)} às ${time}`;
 }
 
-/** Versão curta pro card do overview: "Amanhã 19:00" / "16/12 19:00". */
-export function formatDateTimeShort(date: Date, now = new Date()): string {
-  const time = toTimeInputValue(date);
-  if (sameDay(date, now)) return `Hoje ${time}`;
-  if (sameDay(date, addDays(now, 1))) return `Amanhã ${time}`;
-  return `${dayMonth(date)} ${time}`;
+/** Versão curta pro card do overview: sempre "15/12, 17:16"
+ * (mock aprovado: sem "Hoje"/"Amanhã"). */
+export function formatDateTimeShort(date: Date): string {
+  return `${dayMonth(date)}, ${toTimeInputValue(date)}`;
 }
 
 export interface ScheduleChoice {

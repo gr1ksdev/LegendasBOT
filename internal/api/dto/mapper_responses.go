@@ -297,6 +297,7 @@ func ToScheduledPostDTO(p *models.ScheduledPost) ScheduledPostDTO {
 	if p == nil {
 		return ScheduledPostDTO{}
 	}
+	mediaName, mediaType := scheduledPostMedia(p.PostData)
 	return ScheduledPostDTO{
 		ID:            p.ID,
 		OwnerID:       p.OwnerID,
@@ -304,6 +305,8 @@ func ToScheduledPostDTO(p *models.ScheduledPost) ScheduledPostDTO {
 		ChannelTitle:  p.ChannelTitle,
 		PostData:      p.PostData,
 		PreviewText:   scheduledPostPreviewText(p.PostData),
+		MediaName:     mediaName,
+		MediaType:     mediaType,
 		ScheduleType:  p.ScheduleType,
 		ScheduleTime:  p.ScheduleTime,
 		ScheduledAt:   p.ScheduledAt,
@@ -485,6 +488,37 @@ func scheduledPostPreviewText(postData string) string {
 		preview = string([]rune(preview)[:140]) + "…"
 	}
 	return preview
+}
+
+// scheduledPostMedia extrai nome/tipo da mídia do PostData:
+// snapshot da dashboard (mediaName/mediaType) ou PostBuilder
+// antigo (media_type, sem nome — o file_id não guarda o arquivo).
+// Sem mídia (ou JSON inválido), ambos vazios.
+func scheduledPostMedia(postData string) (name, mediaType string) {
+	var raw struct {
+		MediaName    string `json:"mediaName"`
+		MediaType    string `json:"mediaType"`
+		LegacyName   string `json:"media_name"`
+		LegacyType   string `json:"media_type"`
+		MediaFileID  string `json:"mediaFileId"`
+		LegacyFileID string `json:"media_file_id"`
+	}
+	if err := json.Unmarshal([]byte(postData), &raw); err != nil {
+		return "", ""
+	}
+	name = strings.TrimSpace(raw.MediaName)
+	if name == "" {
+		name = strings.TrimSpace(raw.LegacyName)
+	}
+	mediaType = strings.TrimSpace(raw.MediaType)
+	if mediaType == "" {
+		mediaType = strings.TrimSpace(raw.LegacyType)
+	}
+	if mediaType == "" && name == "" &&
+		raw.MediaFileID == "" && raw.LegacyFileID == "" {
+		return "", ""
+	}
+	return name, mediaType
 }
 
 func scheduledPostWeekday(scheduleDays string) *int {

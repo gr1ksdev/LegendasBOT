@@ -204,7 +204,12 @@ type ScheduledPostDTO struct {
 	// PreviewText é o trecho legível do post (título/corpo/texto
 	// do PostData), para a lista de agendamentos não precisar
 	// interpretar o payload inteiro.
-	PreviewText  string     `json:"previewText"`
+	PreviewText string `json:"previewText"`
+	// MediaName/MediaType vêm do PostData (snapshot da dashboard
+	// ou PostBuilder antigo), para o card/preview mostrarem a
+	// mídia sem interpretar o payload. Ausentes sem mídia.
+	MediaName    string     `json:"mediaName,omitempty"`
+	MediaType    string     `json:"mediaType,omitempty"`
 	ScheduleType string     `json:"scheduleType"`
 	ScheduleTime string     `json:"scheduleTime"`
 	ScheduledAt  *time.Time `json:"scheduledAt"`

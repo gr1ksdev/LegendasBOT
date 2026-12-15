@@ -30,6 +30,27 @@ func TestScheduledPostPreviewTextEWeekday(t *testing.T) {
 		t.Fatalf("vários dias não têm weekday único: %v", *dto.Weekday)
 	}
 
+	// Mídia do snapshot da dashboard: nome e tipo expostos no DTO.
+	withMedia := ToScheduledPostDTO(&models.ScheduledPost{
+		PostData: `{"kind":"dashboard_post","version":1,"text":"Maratona","mediaFileId":"fid","mediaType":"video","mediaName":"maratona-terca.mp4"}`,
+	})
+	if withMedia.MediaName != "maratona-terca.mp4" || withMedia.MediaType != "video" {
+		t.Fatalf("mídia do snapshot inesperada: %q/%q", withMedia.MediaName, withMedia.MediaType)
+	}
+
+	// PostBuilder antigo: só o tipo (media_type), sem nome.
+	legacy := ToScheduledPostDTO(&models.ScheduledPost{
+		PostData: `{"title":"T","media_type":"photo","media_file_id":"fid"}`,
+	})
+	if legacy.MediaName != "" || legacy.MediaType != "photo" {
+		t.Fatalf("mídia legada inesperada: %q/%q", legacy.MediaName, legacy.MediaType)
+	}
+
+	// Sem mídia: campos vazios (omitempty no JSON).
+	if dto.MediaName != "" || dto.MediaType != "" {
+		t.Fatalf("sem mídia deveria vir vazio: %q/%q", dto.MediaName, dto.MediaType)
+	}
+
 	long := ToScheduledPostDTO(&models.ScheduledPost{
 		PostData: `{"text":"` + strings.Repeat("a", 300) + `"}`,
 	})

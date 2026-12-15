@@ -594,6 +594,10 @@ export interface ScheduledPost {
   postData: string;
   /** Trecho legível do post (texto/título/corpo) para a lista de agendamentos. */
   previewText: string;
+  /** Nome original do arquivo de mídia do post agendado, quando houver (snapshot da dashboard). */
+  mediaName?: string;
+  /** Tipo da mídia do post agendado (photo, video, document, ...), quando houver. */
+  mediaType?: string;
   /** Dia único do weekly (0=domingo), derivado de scheduleDays. */
   weekday?: number;
   scheduleType: string;

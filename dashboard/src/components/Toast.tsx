@@ -134,8 +134,8 @@ export function Toaster() {
 
   return (
     <div
-      className="pointer-events-none absolute right-4 z-[70] flex max-w-[min(300px,calc(100%-2rem))] flex-col items-end gap-2"
-      style={{ top: "calc(env(safe-area-inset-top) + 3rem)" }}
+      className="pointer-events-none absolute right-3 z-[70] flex max-w-[min(300px,calc(100%-1.5rem))] flex-col items-end gap-2"
+      style={{ top: "calc(env(safe-area-inset-top) + 0.75rem)" }}
     >
       {items.map((item) => {
         const style = KIND_STYLE[item.kind];
@@ -144,7 +144,7 @@ export function Toaster() {
           <div
             key={item.id}
             role={item.kind === "error" || item.kind === "warning" ? "alert" : "status"}
-            className={`toast-item pointer-events-auto flex w-auto max-w-full items-center gap-2 rounded-2xl py-2.5 pl-3 pr-1.5 shadow-xl ring-1 ring-black/10 ${
+            className={`toast-item pointer-events-auto flex w-fit max-w-full items-center gap-2 rounded-2xl py-2 pl-2.5 pr-1 shadow-xl ring-1 ring-black/10 ${
               item.leaving ? "toast-leaving" : ""
             }`}
             style={{ background: style.bg, color: style.text }}
@@ -156,7 +156,7 @@ export function Toaster() {
             >
               <Icon size={14} strokeWidth={3} />
             </span>
-            <p className="min-w-0 flex-1 text-center text-[15px] font-semibold leading-snug">
+            <p className="min-w-0 text-center text-[15px] font-semibold leading-snug">
               {item.text}
             </p>
             <button

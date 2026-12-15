@@ -5,8 +5,8 @@ import { apiFetch } from "./client";
  * cliente); PUT /api/schedule/:id/status pausa/retoma;
  * PATCH /api/schedule/:id edita tipo/data/hora/intervalo;
  * DELETE /api/schedule/:id exclui.
- * Tipos locais: types.generated.ts ainda não traz previewText nem
- * os campos novos — não editar o gerado (o pai regenera). */
+ * Tipos locais enxutos (o gerado traz o DTO completo); os campos
+ * de mídia/preview vêm do mesmo DTO. */
 
 export type ScheduleType = "once" | "daily" | "weekly" | "interval" | "queue";
 export type ScheduleStatus = "pending" | "paused" | "processing" | "sent" | "cancelled" | "failed";
@@ -26,6 +26,13 @@ export interface ScheduleDTO {
   status: ScheduleStatus | string;
   /** Trecho do post para a lista/preview somente leitura. */
   previewText?: string;
+  /** JSON do post (snapshot dashboard_post ou PostBuilder antigo),
+   * já exposto pelo DTO do dono; o preview completo parseia aqui. */
+  postData?: string;
+  /** Nome original do arquivo de mídia, quando houver. */
+  mediaName?: string;
+  /** Tipo da mídia (photo/video/document/...), quando houver. */
+  mediaType?: string;
   intervalMin?: number;
   windowStart?: string;
   windowEnd?: string;
@@ -120,4 +127,119 @@ export function nextChannelSchedule(
   return schedules
     .filter((s) => s.channelId === channelId && s.status === "pending" && s.nextRunAt)
     .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt))[0];
+}
+
+/* Preview completo do post agendado, parseado do postData que o
+ * DTO já expõe ao dono (posse validada no backend): snapshot
+ * dashboard_post da janela do "+" ou PostBuilderState antigo. */
+
+export interface SchedulePostButton {
+  name: string;
+  url?: string;
+  style?: string;
+  /** Linha do teclado (0-based); ausente = linha própria. */
+  row?: number;
+}
+
+export interface SchedulePostPreview {
+  text: string;
+  /** Legenda padrão do canal entra no envio (resolvida na hora). */
+  useChannelCaption: boolean;
+  /** Botões do canal entram no envio (resolvidos na hora). */
+  useChannelButtons: boolean;
+  /** Extras do snapshot ou botões do PostBuilder antigo. */
+  buttons: SchedulePostButton[];
+  reactions: string[];
+  mediaName?: string;
+  mediaType?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function parseButtons(raw: unknown): SchedulePostButton[] {
+  if (!Array.isArray(raw)) return [];
+  const buttons: SchedulePostButton[] = [];
+  for (const item of raw) {
+    const button = asRecord(item);
+    const name = asString(button.nameButton) || asString(button.text);
+    if (!name.trim()) continue;
+    buttons.push({
+      name,
+      url: asString(button.buttonUrl) || asString(button.url) || undefined,
+      style: asString(button.style) || undefined,
+      row: typeof button.row === "number" ? button.row : undefined,
+    });
+  }
+  return buttons;
+}
+
+/** Post completo para o preview somente leitura da lista. */
+export function parseSchedulePost(schedule: ScheduleDTO): SchedulePostPreview {
+  const fallback: SchedulePostPreview = {
+    text: schedule.previewText?.trim() || "",
+    useChannelCaption: false,
+    useChannelButtons: false,
+    buttons: [],
+    reactions: [],
+    mediaName: schedule.mediaName || undefined,
+    mediaType: schedule.mediaType || undefined,
+  };
+  if (!schedule.postData) return fallback;
+
+  let raw: Record<string, unknown>;
+  try {
+    raw = asRecord(JSON.parse(schedule.postData) as unknown);
+  } catch {
+    return fallback;
+  }
+
+  const mediaName =
+    schedule.mediaName || asString(raw.mediaName) || asString(raw.media_name) || undefined;
+  const mediaType =
+    schedule.mediaType || asString(raw.mediaType) || asString(raw.media_type) || undefined;
+
+  // Snapshot da janela do "+": texto + extras + reações, com
+  // legenda/botões do canal pelos flags useChannel*.
+  if (raw.kind === "dashboard_post" || typeof raw.text === "string" || Array.isArray(raw.extraButtons)) {
+    const combined = raw.useChannelCaptionButtons === true;
+    return {
+      text: asString(raw.text),
+      useChannelCaption:
+        typeof raw.useChannelCaption === "boolean" ? raw.useChannelCaption : combined,
+      useChannelButtons:
+        typeof raw.useChannelButtons === "boolean" ? raw.useChannelButtons : combined,
+      buttons: parseButtons(raw.extraButtons),
+      reactions:
+        raw.reactionsEnabled === true && Array.isArray(raw.reactions)
+          ? raw.reactions.filter((r): r is string => typeof r === "string" && r.trim() !== "")
+          : [],
+      mediaName,
+      mediaType,
+    };
+  }
+
+  // PostBuilder antigo: título/corpo/rodapé, botões já montados e
+  // reações em string separada por vírgula.
+  const text = [asString(raw.title), asString(raw.body), asString(raw.footer)]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("\n");
+  return {
+    text: text || fallback.text,
+    useChannelCaption: false,
+    useChannelButtons: false,
+    buttons: parseButtons(raw.buttons),
+    reactions: asString(raw.reactions)
+      .split(",")
+      .map((r) => r.trim())
+      .filter(Boolean),
+    mediaName,
+    mediaType,
+  };
 }
