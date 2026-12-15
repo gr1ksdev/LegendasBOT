@@ -135,7 +135,7 @@ export function Toaster() {
   return (
     <div
       className="pointer-events-none absolute right-4 z-[70] flex w-[min(320px,calc(100%-2rem))] flex-col items-end gap-2"
-      style={{ top: "calc(env(safe-area-inset-top) + 0.75rem)" }}
+      style={{ top: "calc(env(safe-area-inset-top) + 1.25rem)" }}
     >
       {items.map((item) => {
         const style = KIND_STYLE[item.kind];
@@ -156,7 +156,9 @@ export function Toaster() {
             >
               <Icon size={14} strokeWidth={3} />
             </span>
-            <p className="min-w-0 flex-1 text-sm font-bold leading-relaxed">{item.text}</p>
+            <p className="min-w-0 flex-1 text-center text-sm font-bold leading-relaxed">
+              {item.text}
+            </p>
             <button
               type="button"
               onClick={() => dismiss(item.id)}
