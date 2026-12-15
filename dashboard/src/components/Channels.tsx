@@ -11,7 +11,9 @@ import {
   Settings,
   Smile,
 } from "lucide-react";
-import type { ChannelDTO, ScheduledPost } from "../types.generated";
+import type { ChannelDTO } from "../types.generated";
+import { nextChannelSchedule, type ScheduleDTO } from "../api/schedules";
+import { formatDateTimeShort } from "../lib/scheduleFormat";
 
 /* Lista de canais + overview do canal, no padrão visual do app de
  * nutrição aprovado. Só dados reais da API — nada inventado. */
@@ -164,14 +166,16 @@ export function ChannelOverview({
   loading,
   onBack,
   onShortcut,
+  onOpenSchedules,
   onDisconnect,
   disconnecting,
 }: {
   channel: ChannelDTO;
-  schedules: ScheduledPost[];
+  schedules: ScheduleDTO[];
   loading: boolean;
   onBack: () => void;
   onShortcut: (tab: "legendas" | "botoes" | "config") => void;
+  onOpenSchedules: () => void;
   onDisconnect: () => void;
   disconnecting: boolean;
 }) {
@@ -179,9 +183,9 @@ export function ChannelOverview({
   const username = channelUsername(channel);
   const buttons = channel.buttons?.length ?? 0;
   const customCaptions = channel.customCaptions?.length ?? 0;
-  const nextSchedule = schedules
-    .filter((s) => s.channelId === channel.id && s.status === "pending" && s.nextRunAt)
-    .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt))[0];
+  // Próximo agendamento derivado da lista real do canal
+  // (menor nextRunAt pendente); o card abre a tela Agendamentos.
+  const nextSchedule = nextChannelSchedule(schedules, channel.id);
 
   const summaries = [
     {
@@ -212,18 +216,6 @@ export function ChannelOverview({
       icon: Hash,
       label: "Legendas customizadas",
       value: `${customCaptions}`,
-    },
-    {
-      icon: CalendarClock,
-      label: "Próximo agendamento",
-      value: nextSchedule
-        ? new Date(nextSchedule.nextRunAt).toLocaleString("pt-BR", {
-            day: "2-digit",
-            month: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-          })
-        : "Nenhum",
     },
   ];
 
@@ -270,6 +262,27 @@ export function ChannelOverview({
             <p className="text-sm font-semibold text-[var(--dim)]">{item.label}</p>
           </div>
         ))}
+        <button
+          type="button"
+          onClick={onOpenSchedules}
+          aria-label="Abrir agendamentos do canal"
+          className="relative rounded-[var(--radius)] bg-[var(--surface)] p-4 text-left shadow-sm active:scale-[0.99]"
+        >
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
+            <CalendarClock size={21} />
+          </span>
+          <ChevronRight
+            size={20}
+            aria-hidden
+            className="absolute right-3.5 top-4 text-[var(--dim)]"
+          />
+          <p className="mt-2.5 font-extrabold leading-snug text-[var(--text)]">
+            {nextSchedule
+              ? formatDateTimeShort(new Date(nextSchedule.nextRunAt))
+              : "Nenhum agendamento"}
+          </p>
+          <p className="text-sm font-semibold text-[var(--dim)]">Próximo agendamento</p>
+        </button>
       </div>
 
       <div className="flex flex-col gap-2.5">

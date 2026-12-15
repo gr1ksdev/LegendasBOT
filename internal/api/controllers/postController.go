@@ -44,32 +44,43 @@ func NewPostController(c Deps) *PostController {
 	return &PostController{container: c}
 }
 
-func (ctrl *PostController) PublishPostController(ctx *gin.Context) {
+// authorizePublish resolve canal + posse para os três destinos do
+// compositor (publicar, código PostBuilder, agendar). Em erro já
+// escreve no contexto e devolve ok=false.
+func (ctrl *PostController) authorizePublish(ctx *gin.Context) (channel *dbmodels.Channel, channelID, userID int64, ok bool) {
 	channelID, err := strconv.ParseInt(ctx.Param("channelId"), 10, 64)
 	if err != nil {
 		ctx.Error(errors.BadRequest("ID do canal inválido"))
-		return
+		return nil, 0, 0, false
 	}
-	userID := ctx.GetInt64("userID")
+	userID = ctx.GetInt64("userID")
 	if userID == 0 {
 		ctx.Error(errors.New(http.StatusUnauthorized, "Não autorizado"))
-		return
+		return nil, 0, 0, false
 	}
 	roleValue, _ := ctx.Get("role")
 	role, _ := roleValue.(auth.Role)
 	privileged := role == auth.RoleAdmin || role == auth.RoleOwner
 
-	channel, err := ctrl.container.ChannelService.GetChannelWithRelations(ctx.Request.Context(), channelID)
+	channel, err = ctrl.container.ChannelService.GetChannelWithRelations(ctx.Request.Context(), channelID)
 	if err != nil {
 		ctx.Error(errors.ErrNotFound)
-		return
+		return nil, 0, 0, false
 	}
 	if err := channelpost.EnsureCanPublish(channel, userID, privileged); err != nil {
 		ctx.Error(err)
-		return
+		return nil, 0, 0, false
 	}
 	if ctrl.container.TelegoBot == nil {
 		ctx.Error(errors.New(http.StatusServiceUnavailable, "Bot indisponível para publicar agora"))
+		return nil, 0, 0, false
+	}
+	return channel, channelID, userID, true
+}
+
+func (ctrl *PostController) PublishPostController(ctx *gin.Context) {
+	channel, channelID, _, ok := ctrl.authorizePublish(ctx)
+	if !ok {
 		return
 	}
 
@@ -81,14 +92,10 @@ func (ctrl *PostController) PublishPostController(ctx *gin.Context) {
 		ctx.Error(err)
 		return
 	}
-
-	extraButtons := make([]dbmodels.Button, 0, len(req.ExtraButtons))
-	for _, b := range req.ExtraButtons {
-		extraButtons = append(extraButtons, dbmodels.Button{
-			NameButton: strings.TrimSpace(b.NameButton),
-			ButtonURL:  strings.TrimSpace(b.ButtonURL),
-			Style:      b.Style,
-		})
+	// Valida o payload (incl. row negativo dos extras) antes de enviar.
+	if _, err := channelpost.NormalizedRequest(req, media); err != nil {
+		ctx.Error(err)
+		return
 	}
 
 	// Upload + envio podem demorar em vídeo grande: teto próprio,
@@ -96,14 +103,8 @@ func (ctrl *PostController) PublishPostController(ctx *gin.Context) {
 	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx.Request.Context()), 3*time.Minute)
 	defer cancel()
 
-	messageID, err := channelpost.Publish(publishCtx, ctrl.container.TelegoBot, channel, channelpost.PublishInput{
-		Text:                     req.Text,
-		UseChannelCaptionButtons: req.UseChannelCaptionButtons,
-		ExtraButtons:             extraButtons,
-		ReactionsEnabled:         req.ReactionsEnabled,
-		Reactions:                req.Reactions,
-		Media:                    media,
-	})
+	messageID, err := channelpost.Publish(publishCtx, ctrl.container.TelegoBot, channel,
+		channelpost.PublishInputFromRequest(req, media))
 	if err != nil {
 		if appErr, ok := err.(*errors.AppError); ok {
 			ctx.Error(appErr)

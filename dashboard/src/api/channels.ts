@@ -19,7 +19,7 @@ export const fetchMyChannels = async (): Promise<ChannelDTO[]> => {
     return res.data ?? [];
 };
 
-import type { ChannelWithOwner, ScheduledPost } from '../types.generated';
+import type { ChannelWithOwner } from '../types.generated';
 
 interface ChannelResponse {
     success: boolean;
@@ -38,18 +38,6 @@ export const fetchChannel = async (channelId: number): Promise<ChannelWithOwner>
  * endpoint que a dashboard antiga usava. */
 export const disconnectChannel = async (channelId: number): Promise<void> => {
     await apiFetch(`/api/channel/${channelId}`, { method: 'DELETE' });
-};
-
-interface SchedulesResponse {
-    success: boolean;
-    message?: string;
-    data?: ScheduledPost[] | null;
-}
-
-/** Agendamentos do usuário (GET /api/schedule). */
-export const fetchMySchedules = async (): Promise<ScheduledPost[]> => {
-    const res = (await apiFetch('/api/schedule')) as SchedulesResponse;
-    return res.data ?? [];
 };
 
 interface SaveResponse {

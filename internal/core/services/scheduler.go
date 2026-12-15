@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
+	coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -46,6 +47,10 @@ type SchedulerService struct {
 	maxSleep       time.Duration
 	// sendFn substitui buildAndSend em teste (nil = envio real).
 	sendFn func(ctx context.Context, post *models.ScheduledPost, state *cache.PostBuilderState) (int, error)
+	// dashboardSendFn publica snapshot kind=dashboard_post pela
+	// montagem da janela do "+". Injetado pelo container: este
+	// pacote não pode importar channelPost (ciclo de import).
+	dashboardSendFn func(ctx context.Context, post *models.ScheduledPost, snap coretypes.DashboardPostSnapshot) (int, error)
 }
 
 func NewSchedulerService(
@@ -69,6 +74,12 @@ func NewSchedulerService(
 
 func (s *SchedulerService) SetAutoDeleteService(svc *AutoDeleteService) {
 	s.autoDeleteService = svc
+}
+
+// SetDashboardPostSender injeta o publicador de snapshots da
+// dashboard (channelPost.PublishDashboardSnapshot via container).
+func (s *SchedulerService) SetDashboardPostSender(fn func(ctx context.Context, post *models.ScheduledPost, snap coretypes.DashboardPostSnapshot) (int, error)) {
+	s.dashboardSendFn = fn
 }
 
 // Wake envia um sinal non-blocking para o loop do scheduler recalcular seu timer imediatamente.

@@ -36,7 +36,7 @@ func NewButtonService(
 // --- BOTÕES DE CANAL (DEFAULT) ---
 
 func (s *ButtonService) CreateButton(ctx context.Context, channelID int64, buttonData types.ButtonCreateRequest) (*models.Button, error) {
-	buttonData.ButtonURL = utils.NormalizeTelegramURL(buttonData.ButtonURL)
+	buttonData.ButtonURL = normalizeButtonURL(buttonData.ButtonURL)
 	if err := s.validateButtonData(buttonData); err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (s *ButtonService) CreateButton(ctx context.Context, channelID int64, butto
 }
 
 func (s *ButtonService) UpdateButton(ctx context.Context, channelID int64, buttonID string, buttonData types.ButtonCreateRequest) (int64, error) {
-	buttonData.ButtonURL = utils.NormalizeTelegramURL(buttonData.ButtonURL)
+	buttonData.ButtonURL = normalizeButtonURL(buttonData.ButtonURL)
 	if err := s.validateButtonData(buttonData); err != nil {
 		return 0, err
 	}
@@ -129,7 +129,7 @@ func (s *ButtonService) UpdateButtonsLayout(ctx context.Context, channelID int64
 // --- BOTÕES DE LEGENDA CUSTOMIZADA ---
 
 func (s *ButtonService) CreateCustomCaptionButton(ctx context.Context, channelID int64, captionID string, body types.ButtonCreateRequest) (*models.CustomCaptionButton, error) {
-	body.ButtonURL = utils.NormalizeTelegramURL(body.ButtonURL)
+	body.ButtonURL = normalizeButtonURL(body.ButtonURL)
 	if err := s.validateButtonData(body); err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (s *ButtonService) CreateCustomCaptionButton(ctx context.Context, channelID
 }
 
 func (s *ButtonService) UpdateCustomCaptionButton(ctx context.Context, channelID int64, captionID, buttonID string, body types.ButtonCreateRequest) (int64, error) {
-	body.ButtonURL = utils.NormalizeTelegramURL(body.ButtonURL)
+	body.ButtonURL = normalizeButtonURL(body.ButtonURL)
 	if err := s.validateButtonData(body); err != nil {
 		return 0, err
 	}
@@ -386,4 +386,14 @@ func (s *ButtonService) validateButtonData(data types.ButtonCreateRequest) error
 		return errors.BadRequest("URL inválida")
 	}
 	return nil
+}
+
+// normalizeButtonURL converte @username válido para
+// https://t.me/username (utils.NormalizeButtonURL); inválido volta
+// cru para validateButtonData recusar com 400.
+func normalizeButtonURL(raw string) string {
+	if normalized, ok := utils.NormalizeButtonURL(raw); ok {
+		return normalized
+	}
+	return raw
 }

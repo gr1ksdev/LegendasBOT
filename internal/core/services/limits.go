@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 )
 
@@ -58,6 +59,11 @@ func validateButtonFields(name, url, style string) error {
 	}
 	if len(url) > maxButtonURLBytes {
 		return errors.BadRequest("URL do botão muito longa")
+	}
+	// Destino válido: URL http/https, t.me ou @username (mín. 5
+	// caracteres) — validação central em utils.NormalizeButtonURL.
+	if !utils.IsValidButtonURL(url) {
+		return errors.BadRequest("URL inválida: use um link http/https ou @username com pelo menos 5 caracteres")
 	}
 	switch style {
 	case "", "primary", "success", "danger":

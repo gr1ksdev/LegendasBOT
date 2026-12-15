@@ -20,6 +20,15 @@ type UpdateScheduleStatusRequest struct {
 }
 
 type EditScheduleRequest struct {
+	// Tipo/data/hora: scheduleType once usa scheduledAt (RFC3339),
+	// daily usa scheduleTime, weekly usa scheduleTime + weekday
+	// (0=domingo) ou scheduleDays, interval usa intervalMin +
+	// windowStart/windowEnd. nextRunAt é o campo histórico: sem
+	// scheduleType, só move o próximo disparo.
+	ScheduleType  string  `json:"scheduleType"`
+	ScheduledAt   string  `json:"scheduledAt"`
+	Weekday       *int    `json:"weekday"`
+	ScheduleDays  []int   `json:"scheduleDays"`
 	NextRunAt     string  `json:"nextRunAt"`
 	ScheduleTime  string  `json:"scheduleTime"`
 	IntervalMin   *int    `json:"intervalMin"`

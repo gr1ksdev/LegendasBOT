@@ -82,8 +82,9 @@ func stripLeadingEmojiFallback(label string) string {
 func buildPostBuilderURLButton(btn cache.PostBuilderButton, useCustomEmoji bool) telego.InlineKeyboardButton {
 	label := strings.TrimSpace(btn.Text)
 	button := telego.InlineKeyboardButton{
-		Text: label,
-		URL:  btn.URL,
+		Text:  label,
+		URL:   btn.URL,
+		Style: btn.Style,
 	}
 
 	if btn.CustomEmojiID == "" || !useCustomEmoji {

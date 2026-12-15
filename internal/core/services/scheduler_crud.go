@@ -18,6 +18,19 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 	if err != nil || channel.OwnerID != ownerID {
 		return nil, apperrors.ErrForbidden
 	}
+	switch opts.ScheduleType {
+	case "once", "daily", "weekly", "queue", "interval":
+	default:
+		return nil, apperrors.BadRequest("tipo de agendamento inválido")
+	}
+	if opts.ScheduleType == "once" {
+		if opts.ScheduledAt == nil {
+			return nil, apperrors.BadRequest("informe a data e hora do agendamento")
+		}
+		if !opts.ScheduledAt.After(time.Now()) {
+			return nil, apperrors.BadRequest("horário no passado: escolha uma data e hora futuras")
+		}
+	}
 	if opts.ScheduleType == "daily" || opts.ScheduleType == "weekly" {
 		h, m, err := validateScheduleTime(opts.ScheduleTime)
 		if err != nil {
@@ -72,15 +85,10 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 	nextRunAt := time.Now().UTC()
 	if opts.ScheduleType == "once" && opts.ScheduledAt != nil {
 		nextRunAt = *opts.ScheduledAt
-	} else if opts.ScheduleType == "daily" || opts.ScheduleType == "weekly" {
-		brazilTZ := utils.BrazilTZ()
-		now := time.Now().In(brazilTZ)
-		hour, min := parseHHMM(opts.ScheduleTime)
-		nextRun := time.Date(now.Year(), now.Month(), now.Day(), hour, min, 0, 0, brazilTZ).UTC()
-		if nextRun.Before(time.Now().UTC()) {
-			nextRun = time.Date(now.Year(), now.Month(), now.Day()+1, hour, min, 0, 0, brazilTZ).UTC()
-		}
-		nextRunAt = nextRun
+	} else if opts.ScheduleType == "daily" {
+		nextRunAt = nextDailyWeeklyRun(opts.ScheduleTime, nil, time.Now())
+	} else if opts.ScheduleType == "weekly" {
+		nextRunAt = nextDailyWeeklyRun(opts.ScheduleTime, opts.ScheduleDays, time.Now())
 	} else if opts.ScheduleType == "interval" {
 		nextRunAt = time.Now().Add(time.Duration(opts.IntervalMin) * time.Minute).UTC()
 		if opts.WindowStart != "" {
@@ -133,12 +141,9 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 }
 
 func (s *SchedulerService) CancelScheduledPost(ctx context.Context, id string, ownerID int64) error {
-	post, err := s.repo.GetByID(ctx, id)
+	_, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
-	}
-	if post.OwnerID != ownerID {
-		return fmt.Errorf("não autorizado")
 	}
 	if err := s.repo.UpdateStatus(ctx, id, "cancelled"); err != nil {
 		return err
@@ -153,12 +158,9 @@ func (s *SchedulerService) CancelScheduledPost(ctx context.Context, id string, o
 }
 
 func (s *SchedulerService) PauseScheduledPost(ctx context.Context, id string, ownerID int64) error {
-	post, err := s.repo.GetByID(ctx, id)
+	_, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
-	}
-	if post.OwnerID != ownerID {
-		return fmt.Errorf("não autorizado")
 	}
 	if err := s.repo.UpdateStatus(ctx, id, "paused"); err != nil {
 		return err
@@ -173,12 +175,9 @@ func (s *SchedulerService) PauseScheduledPost(ctx context.Context, id string, ow
 }
 
 func (s *SchedulerService) ResumeScheduledPost(ctx context.Context, id string, ownerID int64) error {
-	post, err := s.repo.GetByID(ctx, id)
+	post, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
-	}
-	if post.OwnerID != ownerID {
-		return fmt.Errorf("não autorizado")
 	}
 	if err := s.repo.UpdateStatus(ctx, id, "pending"); err != nil {
 		return err
@@ -197,12 +196,9 @@ func (s *SchedulerService) GetUserSchedules(ctx context.Context, ownerID int64) 
 }
 
 func (s *SchedulerService) DeleteScheduledPost(ctx context.Context, id string, ownerID int64) error {
-	post, err := s.repo.GetByID(ctx, id)
+	_, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
-	}
-	if post.OwnerID != ownerID {
-		return fmt.Errorf("não autorizado")
 	}
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return err
@@ -217,12 +213,9 @@ func (s *SchedulerService) DeleteScheduledPost(ctx context.Context, id string, o
 }
 
 func (s *SchedulerService) UpdateScheduleTime(ctx context.Context, id string, ownerID int64, nextRunAt *time.Time, scheduleTime string) error {
-	post, err := s.repo.GetByID(ctx, id)
+	post, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
-	}
-	if post.OwnerID != ownerID {
-		return fmt.Errorf("não autorizado")
 	}
 	if scheduleTime != "" {
 		if _, _, err := validateScheduleTime(scheduleTime); err != nil {
@@ -231,19 +224,11 @@ func (s *SchedulerService) UpdateScheduleTime(ctx context.Context, id string, ow
 		if nextRunAt == nil {
 			switch post.ScheduleType {
 			case "daily":
-				hour, min := parseHHMM(scheduleTime)
-				now := time.Now().In(utils.BrazilTZ())
-				next := time.Date(now.Year(), now.Month(), now.Day(), hour, min, 0, 0, utils.BrazilTZ()).UTC()
-				if !next.After(time.Now().UTC()) {
-					next = next.AddDate(0, 0, 1)
-				}
+				next := nextDailyWeeklyRun(scheduleTime, nil, time.Now())
 				nextRunAt = &next
 			case "weekly":
-				copyPost := *post
-				copyPost.ScheduleTime = scheduleTime
-				if next := s.calculateNextWeekly(&copyPost); next != nil {
-					nextRunAt = next
-				}
+				next := nextDailyWeeklyRun(scheduleTime, parseScheduleDays(post.ScheduleDays), time.Now())
+				nextRunAt = &next
 			}
 		}
 	}
@@ -260,12 +245,9 @@ func (s *SchedulerService) UpdateScheduleTime(ctx context.Context, id string, ow
 }
 
 func (s *SchedulerService) UpdateScheduleInterval(ctx context.Context, id string, ownerID int64, intervalMin int, windowStart, windowEnd string) error {
-	post, err := s.repo.GetByID(ctx, id)
+	_, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
-	}
-	if post.OwnerID != ownerID {
-		return fmt.Errorf("não autorizado")
 	}
 	if intervalMin < 5 {
 		return apperrors.BadRequest("intervalo mínimo é 5 minutos")
@@ -296,27 +278,187 @@ func (s *SchedulerService) UpdateScheduleInterval(ctx context.Context, id string
 }
 
 func (s *SchedulerService) UpdateSchedulePinMessage(ctx context.Context, id string, ownerID int64, pinMessage bool) error {
-	post, err := s.repo.GetByID(ctx, id)
+	_, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
-	}
-	if post.OwnerID != ownerID {
-		return fmt.Errorf("não autorizado")
 	}
 	return s.repo.UpdatePinMessage(ctx, id, pinMessage)
 }
 
 func (s *SchedulerService) UpdateScheduleAutoDelete(ctx context.Context, id string, ownerID int64, autoDeleteMin int) error {
-	post, err := s.repo.GetByID(ctx, id)
+	_, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
-	}
-	if post.OwnerID != ownerID {
-		return fmt.Errorf("não autorizado")
 	}
 	return s.repo.UpdateAutoDelete(ctx, id, autoDeleteMin)
 }
 
 func (s *SchedulerService) GetScheduleByID(ctx context.Context, id string) (*models.ScheduledPost, error) {
 	return s.repo.GetByID(ctx, id)
+}
+
+// getOwnedSchedule carrega o agendamento conferindo a posse:
+// inexistente é 404, de outro dono é 403 (nunca 500 genérico).
+func (s *SchedulerService) getOwnedSchedule(ctx context.Context, id string, ownerID int64) (*models.ScheduledPost, error) {
+	post, err := s.repo.GetByID(ctx, id)
+	if err != nil || post == nil {
+		return nil, apperrors.ErrNotFound
+	}
+	if post.OwnerID != ownerID {
+		return nil, apperrors.ErrForbidden
+	}
+	return post, nil
+}
+
+// ScheduleTimingEdit é a edição de tipo/data/hora de um
+// agendamento (PATCH /api/schedule/:id). Campo nil = mantém o
+// atual; os valores novos são combinados com os existentes antes
+// de validar e recalcular o próximo disparo.
+type ScheduleTimingEdit struct {
+	ScheduleType *string
+	ScheduledAt  *time.Time
+	ScheduleTime *string
+	ScheduleDays []int
+	IntervalMin  *int
+	WindowStart  *string
+	WindowEnd    *string
+}
+
+// UpdateScheduleTiming edita tipo (once/daily/weekly/interval),
+// data/hora e janela, recalculando nextRunAt e a fila. Horário
+// único no passado é 400.
+func (s *SchedulerService) UpdateScheduleTiming(ctx context.Context, id string, ownerID int64, edit ScheduleTimingEdit) error {
+	post, err := s.getOwnedSchedule(ctx, id, ownerID)
+	if err != nil {
+		return err
+	}
+
+	scheduleType := post.ScheduleType
+	if edit.ScheduleType != nil {
+		scheduleType = *edit.ScheduleType
+	}
+	scheduleTime := post.ScheduleTime
+	if edit.ScheduleTime != nil {
+		scheduleTime = *edit.ScheduleTime
+	}
+	scheduleDays := parseScheduleDays(post.ScheduleDays)
+	if len(edit.ScheduleDays) > 0 {
+		scheduleDays = edit.ScheduleDays
+	}
+	intervalMin := post.IntervalMin
+	if edit.IntervalMin != nil {
+		intervalMin = *edit.IntervalMin
+	}
+	windowStart := post.WindowStart
+	if edit.WindowStart != nil {
+		windowStart = *edit.WindowStart
+	}
+	windowEnd := post.WindowEnd
+	if edit.WindowEnd != nil {
+		windowEnd = *edit.WindowEnd
+	}
+
+	updates := map[string]interface{}{"schedule_type": scheduleType}
+	var nextRunAt time.Time
+
+	switch scheduleType {
+	case "once":
+		scheduledAt := edit.ScheduledAt
+		if scheduledAt == nil {
+			scheduledAt = post.ScheduledAt
+		}
+		if scheduledAt == nil {
+			return apperrors.BadRequest("informe a data e hora do agendamento")
+		}
+		if !scheduledAt.After(time.Now()) {
+			return apperrors.BadRequest("horário no passado: escolha uma data e hora futuras")
+		}
+		nextRunAt = scheduledAt.UTC()
+		updates["scheduled_at"] = nextRunAt
+		updates["schedule_time"] = nextRunAt.In(utils.BrazilTZ()).Format("15:04")
+		updates["schedule_days"] = ""
+	case "daily", "weekly":
+		h, m, err := validateScheduleTime(scheduleTime)
+		if err != nil {
+			return apperrors.BadRequest(err.Error())
+		}
+		scheduleTime = fmt.Sprintf("%02d:%02d", h, m)
+		if scheduleType == "weekly" {
+			if len(scheduleDays) == 0 {
+				return apperrors.BadRequest("selecione ao menos um dia da semana")
+			}
+			for _, day := range scheduleDays {
+				if day < 0 || day > 6 {
+					return apperrors.BadRequest("dia da semana inválido")
+				}
+			}
+			daysJSON, _ := json.Marshal(scheduleDays)
+			updates["schedule_days"] = string(daysJSON)
+			nextRunAt = nextDailyWeeklyRun(scheduleTime, scheduleDays, time.Now())
+		} else {
+			updates["schedule_days"] = ""
+			nextRunAt = nextDailyWeeklyRun(scheduleTime, nil, time.Now())
+		}
+		updates["schedule_time"] = scheduleTime
+		updates["scheduled_at"] = nil
+	case "interval":
+		if intervalMin < 5 {
+			return apperrors.BadRequest("intervalo mínimo é 5 minutos")
+		}
+		if intervalMin > 1440 {
+			return apperrors.BadRequest("para intervalos de 24h ou mais, use o tipo 'daily'")
+		}
+		if (windowStart != "" && windowEnd == "") || (windowStart == "" && windowEnd != "") {
+			return apperrors.BadRequest("informe início e fim da janela de horário, ou deixe ambos vazios")
+		}
+		if windowStart != "" {
+			sh, sm, err := validateScheduleTime(windowStart)
+			if err != nil {
+				return apperrors.BadRequest("horário de início da janela inválido")
+			}
+			eh, em, err := validateScheduleTime(windowEnd)
+			if err != nil {
+				return apperrors.BadRequest("horário de fim da janela inválido")
+			}
+			windowStart = fmt.Sprintf("%02d:%02d", sh, sm)
+			windowEnd = fmt.Sprintf("%02d:%02d", eh, em)
+			if windowStart == windowEnd {
+				return apperrors.BadRequest("início e fim da janela não podem ser iguais")
+			}
+		}
+		updates["interval_min"] = intervalMin
+		updates["window_start"] = windowStart
+		updates["window_end"] = windowEnd
+		nextRunAt = time.Now().Add(time.Duration(intervalMin) * time.Minute).UTC()
+		if windowStart != "" {
+			nextRunAt = adjustToWindow(nextRunAt, windowStart, windowEnd).UTC()
+		}
+	default:
+		return apperrors.BadRequest("tipo de agendamento inválido para edição")
+	}
+
+	updates["next_run_at"] = nextRunAt
+	if err := s.repo.UpdateFields(ctx, id, updates); err != nil {
+		return err
+	}
+	if s.queue != nil {
+		if post.Status == "pending" {
+			_ = s.queue.Add(ctx, id, nextRunAt)
+		} else {
+			_ = s.queue.Remove(ctx, id)
+		}
+	}
+	s.Wake()
+	return nil
+}
+
+func parseScheduleDays(raw string) []int {
+	if raw == "" {
+		return nil
+	}
+	var days []int
+	if err := json.Unmarshal([]byte(raw), &days); err != nil {
+		return nil
+	}
+	return days
 }

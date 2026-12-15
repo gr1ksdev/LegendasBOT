@@ -5,7 +5,6 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"html"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -47,32 +46,11 @@ func NormalizeTelegramURL(raw string) string {
 	}
 }
 
+// IsValidButtonURL é a checagem booleana de NormalizeButtonURL
+// (button_url.go), a validação central de destino de botão.
 func IsValidButtonURL(raw string) bool {
-	u := NormalizeTelegramURL(raw)
-	if u == "" {
-		return false
-	}
-
-	parsed, err := url.Parse(u)
-	if err != nil || parsed.Scheme == "" {
-		return false
-	}
-
-	if parsed.Scheme == "tg" {
-		return true
-	}
-
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return false
-	}
-	if parsed.Host == "" {
-		return false
-	}
-	if (parsed.Host == "t.me" || parsed.Host == "telegram.me") && strings.Trim(parsed.Path, "/") == "" {
-		return false
-	}
-
-	return true
+	_, ok := NormalizeButtonURL(raw)
+	return ok
 }
 
 var (

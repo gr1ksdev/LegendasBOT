@@ -131,6 +131,7 @@ func (s *UserCaptionTemplateService) Delete(ctx context.Context, id string, user
 }
 
 func (s *UserCaptionTemplateService) CreateButton(ctx context.Context, input types.UserCaptionTemplateButtonInput) (*models.UserCaptionTemplateButton, error) {
+	input.ButtonURL = normalizeButtonURL(input.ButtonURL)
 	if err := validateButtonFields(input.NameButton, input.ButtonURL, input.Style); err != nil {
 		return nil, err
 	}
@@ -160,6 +161,7 @@ func (s *UserCaptionTemplateService) CreateButton(ctx context.Context, input typ
 }
 
 func (s *UserCaptionTemplateService) UpdateButton(ctx context.Context, templateID, buttonID, name, url, style string) error {
+	url = normalizeButtonURL(url)
 	if err := validateButtonFields(name, url, style); err != nil {
 		return err
 	}

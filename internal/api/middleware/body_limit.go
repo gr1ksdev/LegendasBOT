@@ -33,13 +33,20 @@ func BodyLimit(maxBytes int64) gin.HandlerFunc {
 	}
 }
 
-// isPublishPostRequest reconhece POST /api/channel/<id>/post sem
-// depender do parâmetro de rota (o middleware roda antes do match
-// de handler registrar os params no contexto).
+// isPublishPostRequest reconhece POST /api/channel/<id>/post e os
+// irmãos /post/postbuilder e /post/schedule (mesmo upload de mídia)
+// sem depender do parâmetro de rota (o middleware roda antes do
+// match de handler registrar os params no contexto).
 func isPublishPostRequest(c *gin.Context) bool {
 	if c.Request.Method != http.MethodPost {
 		return false
 	}
 	parts := strings.Split(strings.Trim(c.Request.URL.Path, "/"), "/")
-	return len(parts) == 4 && parts[0] == "api" && parts[1] == "channel" && parts[3] == "post"
+	if len(parts) != 4 && len(parts) != 5 {
+		return false
+	}
+	if parts[0] != "api" || parts[1] != "channel" || parts[3] != "post" {
+		return false
+	}
+	return len(parts) == 4 || parts[4] == "postbuilder" || parts[4] == "schedule"
 }

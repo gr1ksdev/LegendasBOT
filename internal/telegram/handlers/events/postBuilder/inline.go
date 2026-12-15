@@ -6,7 +6,6 @@ import (
 	"time"
 
 	channelpost "github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
-	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
@@ -74,16 +73,9 @@ func InlineHandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 		}
 		caption := sb.String()
 
-		// Safeguard: converte links Markdown crus preservando HTML ja existente, como <tg-emoji>.
-		if utils.HasMarkdownLink(caption) {
-			if strings.Contains(caption, "<") {
-				caption = utils.NormalizeMarkdownLinks(caption, "postbuilder.inline")
-			} else {
-				caption = channelpost.DetectParseMode(caption)
-			}
-		} else if channelpost.IsMarkdown(caption) && !strings.Contains(caption, "<a href=") && !strings.Contains(caption, "<b>") && !strings.Contains(caption, "<tg-emoji") {
-			caption = channelpost.DetectParseMode(caption)
-		}
+		// Safeguard: HTML já pronto fica; formatação do editor
+		// (incl. <u>/<tg-emoji>) passa pelo DetectParseMode.
+		caption = channelpost.FormatPostBuilderText(caption)
 
 		displayCaption := caption
 		if displayCaption == "" {
@@ -93,10 +85,12 @@ func InlineHandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 		var kb *telego.InlineKeyboardMarkup
 		if len(state.Buttons) > 0 || state.Reactions != "" {
 			kb = &telego.InlineKeyboardMarkup{}
-			for _, btn := range state.Buttons {
-				kb.InlineKeyboard = append(kb.InlineKeyboard, []telego.InlineKeyboardButton{
-					buildPostBuilderURLButton(btn, false),
-				})
+			for _, row := range state.ButtonRows() {
+				line := make([]telego.InlineKeyboardButton, 0, len(row))
+				for _, btn := range row {
+					line = append(line, buildPostBuilderURLButton(btn, false))
+				}
+				kb.InlineKeyboard = append(kb.InlineKeyboard, line)
 			}
 
 			if state.Reactions != "" {

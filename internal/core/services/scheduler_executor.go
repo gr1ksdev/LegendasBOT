@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
+	coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -210,19 +211,28 @@ func (s *SchedulerService) sendScheduledPost(ctx context.Context, post *models.S
 	logger.InfoCtx(ctx, "SCHEDULER", "Enviando post agendado %s no canal %d", post.ID, post.ChannelID)
 
 	var state cache.PostBuilderState
-	if err := json.Unmarshal([]byte(post.PostData), &state); err != nil {
-		// PostData corrompido não se conserta com retry.
-		logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao desserializar PostData: %v", err)
-		s.repo.UpdateError(ctx, post.ID, err.Error(), post.RetryCount+1)
-		return
-	}
-
 	var msgID int
 	var err error
-	if s.sendFn != nil {
-		msgID, err = s.sendFn(ctx, post, &state)
+	if snap, ok := coretypes.ParseDashboardPostSnapshot(post.PostData); ok {
+		// Snapshot da janela do "+": mesma montagem da publicação
+		// direta, legenda/botões do canal resolvidos agora.
+		if s.dashboardSendFn == nil {
+			err = fmt.Errorf("publicador de snapshot da dashboard não configurado")
+		} else {
+			msgID, err = s.dashboardSendFn(ctx, post, snap)
+		}
 	} else {
-		msgID, err = s.buildAndSend(ctx, post.ChannelID, &state)
+		if jsonErr := json.Unmarshal([]byte(post.PostData), &state); jsonErr != nil {
+			// PostData corrompido não se conserta com retry.
+			logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao desserializar PostData: %v", jsonErr)
+			s.repo.UpdateError(ctx, post.ID, jsonErr.Error(), post.RetryCount+1)
+			return
+		}
+		if s.sendFn != nil {
+			msgID, err = s.sendFn(ctx, post, &state)
+		} else {
+			msgID, err = s.buildAndSend(ctx, post.ChannelID, &state)
+		}
 	}
 	if err != nil {
 		logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao enviar post %s: %v", post.ID, err)
@@ -368,10 +378,14 @@ func (s *SchedulerService) buildAndSend(ctx context.Context, chatID int64, state
 	var kb telego.ReplyMarkup
 	if len(state.Buttons) > 0 || state.Reactions != "" {
 		ikb := &telego.InlineKeyboardMarkup{}
-		for _, btn := range state.Buttons {
-			ikb.InlineKeyboard = append(ikb.InlineKeyboard, []telego.InlineKeyboardButton{
-				{Text: btn.Text, URL: btn.URL},
-			})
+		for _, row := range state.ButtonRows() {
+			line := make([]telego.InlineKeyboardButton, 0, len(row))
+			for _, btn := range row {
+				line = append(line, telego.InlineKeyboardButton{
+					Text: btn.Text, URL: btn.URL, Style: btn.Style,
+				})
+			}
+			ikb.InlineKeyboard = append(ikb.InlineKeyboard, line)
 		}
 		if state.Reactions != "" {
 			reactions := strings.Split(state.Reactions, ",")

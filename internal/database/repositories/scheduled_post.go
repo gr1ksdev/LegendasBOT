@@ -238,3 +238,15 @@ func (r *ScheduledPostRepository) CountByOwner(ctx context.Context, ownerID int6
 		Count(&count).Error
 	return count, err
 }
+
+// UpdateFields aplica um conjunto de colunas de uma vez (edição de
+// tipo/data/hora do agendamento).
+func (r *ScheduledPostRepository) UpdateFields(ctx context.Context, id string, updates map[string]interface{}) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).
+		Model(&models.ScheduledPost{}).
+		Where("id = ?", id).
+		Updates(updates).Error
+}

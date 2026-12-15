@@ -124,12 +124,13 @@ html, body {
 .cp-bubble s { text-decoration: line-through; }
 .cp-bubble u { text-decoration: underline; }
 .cp-bubble .cp-spoiler {
-  background: var(--dim);
-  color: transparent;
+  background: var(--surface-soft);
   border-radius: 6px;
   padding: 0 4px;
+  filter: blur(5px);
+  transition: filter 160ms ease;
 }
-.cp-bubble .cp-spoiler:hover { color: inherit; background: var(--surface-soft); }
+.cp-bubble .cp-spoiler:hover { filter: blur(0); }
 .cp-bubble .cp-icode {
   font-family: ui-monospace, monospace;
   font-size: 0.88em;
@@ -167,4 +168,79 @@ html, body {
   background: var(--surface);
   border-radius: 6px;
   padding: 1px 6px;
+}
+
+/* Mini-tela do Telegram (confirmação do Novo post, preview de
+ * agendamento): fundo de conversa, cabeçalho flutuante, bolha,
+ * botões translúcidos colados e barra Transmitir. As variáveis do
+ * design system são redefinidas dentro da bolha pra CaptionPreview
+ * herdar as cores do Telegram em vez das do app. */
+.tg-screen {
+  --tg-wall: #dfe8d8;
+  --tg-wall-dot: rgba(90, 120, 80, 0.10);
+  --tg-header-bg: rgba(255, 255, 255, 0.94);
+  --tg-header-text: #000000;
+  --tg-header-dim: #707579;
+  --tg-bubble-bg: #ffffff;
+  --tg-bubble-text: #000000;
+  --tg-bubble-dim: #a0acb6;
+  --tg-link: #2481cc;
+  --tg-btn-bg: rgba(255, 255, 255, 0.78);
+  --tg-btn-text: #2481cc;
+  --tg-badge-bg: rgba(255, 255, 255, 0.72);
+  --tg-badge-text: #5d7a52;
+  background-color: var(--tg-wall);
+  background-image: radial-gradient(var(--tg-wall-dot) 1.2px, transparent 1.3px);
+  background-size: 22px 22px;
+}
+:root[data-resolved-theme="dark"] .tg-screen {
+  --tg-wall: #0e1621;
+  --tg-wall-dot: rgba(255, 255, 255, 0.045);
+  --tg-header-bg: rgba(23, 33, 43, 0.94);
+  --tg-header-text: #ffffff;
+  --tg-header-dim: #7f91a4;
+  --tg-bubble-bg: #182533;
+  --tg-bubble-text: #ffffff;
+  --tg-bubble-dim: #6d7f8f;
+  --tg-link: #64b5ef;
+  --tg-btn-bg: rgba(24, 37, 51, 0.78);
+  --tg-btn-text: #64b5ef;
+  --tg-badge-bg: rgba(24, 37, 51, 0.72);
+  --tg-badge-text: #a8c5e0;
+}
+.tg-header {
+  background: var(--tg-header-bg);
+  color: var(--tg-header-text);
+  backdrop-filter: blur(8px);
+}
+.tg-header-dim { color: var(--tg-header-dim); }
+.tg-badge {
+  background: var(--tg-badge-bg);
+  color: var(--tg-badge-text);
+  backdrop-filter: blur(6px);
+}
+.tg-bubble {
+  background: var(--tg-bubble-bg);
+  color: var(--tg-bubble-text);
+  --text: var(--tg-bubble-text);
+  --dim: var(--tg-bubble-dim);
+  --accent: var(--tg-link);
+  --surface: rgba(127, 145, 164, 0.14);
+  --surface-soft: rgba(127, 145, 164, 0.16);
+  --border: rgba(127, 145, 164, 0.28);
+}
+.tg-bubble .cp-a { color: var(--tg-link); }
+.tg-bubble-dim { color: var(--tg-bubble-dim); }
+.tg-btn {
+  background: var(--tg-btn-bg);
+  color: var(--tg-btn-text);
+  backdrop-filter: blur(6px);
+}
+.tg-btn-primary { background: rgba(36, 129, 204, 0.92); color: #ffffff; }
+.tg-btn-success { background: rgba(14, 165, 115, 0.92); color: #ffffff; }
+.tg-btn-danger { background: rgba(232, 62, 62, 0.92); color: #ffffff; }
+.tg-broadcast {
+  background: var(--tg-header-bg);
+  color: var(--tg-link);
+  backdrop-filter: blur(8px);
 }

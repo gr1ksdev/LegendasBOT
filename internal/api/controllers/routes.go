@@ -87,8 +87,11 @@ func Routes(c *container.AppContainer, tokens *auth.TokenService) []routedef.Rou
 		// /api/channel/:channelId
 		routedef.GET(channel, "", channelController.GetChannelByIDController),
 		routedef.GET(channel, "/photo", captionController.GetChannelPhotoController),
-		// Publicar direto no canal (janela do "+" da dashboard).
+		// Publicar direto no canal (janela do "+" da dashboard) e
+		// os outros destinos do mesmo compositor.
 		routedef.POST(channel, "/post", middleware.RateLimitUser(20, time.Minute), postController.PublishPostController),
+		routedef.POST(channel, "/post/postbuilder", middleware.RateLimitUser(20, time.Minute), postController.PostBuilderCodeController),
+		routedef.POST(channel, "/post/schedule", middleware.RateLimitUser(20, time.Minute), postController.SchedulePostController),
 		routedef.DELETE(channel, "", channelController.DisconectChannel),
 		routedef.PUT(channel, "/caption", captionController.UpdateDefaultCaptionController),
 		routedef.PUT(channel, "/newpackcaption", captionController.UpdateNewPackCaptionController),

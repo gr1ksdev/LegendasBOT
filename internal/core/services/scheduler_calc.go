@@ -13,6 +13,38 @@ import (
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
+// nextDailyWeeklyRun é a próxima ocorrência futura de um horário
+// "HH:MM" (America/Sao_Paulo) nos dias da semana dados (vazio =
+// todo dia), incluindo hoje se o horário ainda não passou. Usado na
+// criação e na edição; calculateNextDaily/Weekly são a ocorrência
+// seguinte depois de um envio.
+func nextDailyWeeklyRun(scheduleTime string, days []int, from time.Time) time.Time {
+	brazilTZ := utils.BrazilTZ()
+	now := from.In(brazilTZ)
+	hour, min := parseHHMM(scheduleTime)
+	for i := 0; i <= 7; i++ {
+		day := now.AddDate(0, 0, i)
+		if len(days) > 0 {
+			match := false
+			for _, d := range days {
+				if int(day.Weekday()) == d {
+					match = true
+					break
+				}
+			}
+			if !match {
+				continue
+			}
+		}
+		candidate := time.Date(day.Year(), day.Month(), day.Day(), hour, min, 0, 0, brazilTZ).UTC()
+		if candidate.After(from.UTC()) {
+			return candidate
+		}
+	}
+	// Inalcançável com days válidos; devolve amanhã por segurança.
+	return time.Date(now.Year(), now.Month(), now.Day()+1, hour, min, 0, 0, brazilTZ).UTC()
+}
+
 func (s *SchedulerService) calculateNextDaily(post *models.ScheduledPost) *time.Time {
 	brazilTZ := utils.BrazilTZ()
 	now := time.Now().In(brazilTZ)

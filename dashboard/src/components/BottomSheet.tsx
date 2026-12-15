@@ -2,12 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 /* Janela que sobe de baixo pra cima, igual à do botão "+" azul:
- * bottom sheet com 80% da tela no mobile e no PC, alça de arrastar,
- * fecha tocando fora, no X, com Esc ou arrastando pra baixo.
- * Sem autofocus — abrir nunca puxa o teclado. */
+ * abre com 80% da tela no mobile e no PC, sem autofocus (abrir
+ * nunca puxa o teclado). Redimensionável arrastando a alça/topo:
+ * segue o dedo entre 45% e 98%, soltar encaixa no mínimo (45%),
+ * 80% ou quase tela cheia (98%); arrastar além do mínimo desliza
+ * pra fechar (translate + fundo clareando) e soltar fecha.
+ * Fecha também tocando fora, no X ou com Esc. As ações do rodapé
+ * ficam fixas e visíveis em qualquer altura; o conteúdo rola. */
 
 const CLOSE_ANIMATION_MS = 260;
-const DRAG_CLOSE_THRESHOLD = 90;
+const MIN_PCT = 45;
+const DEFAULT_PCT = 80;
+const MAX_PCT = 98;
+const SNAP_POINTS = [MIN_PCT, DEFAULT_PCT, MAX_PCT];
+/** Além do mínimo, soltar depois desse deslize fecha a janela. */
+const CLOSE_TRANSLATE_PX = 90;
 
 interface Props {
   ariaLabel: string;
@@ -17,18 +26,33 @@ interface Props {
   onClose: () => void;
   /** Ações fixas embaixo (ex.: Cancelar/Salvar), fora da rolagem. */
   footer?: React.ReactNode;
+  /** Mudou, a rolagem do conteúdo volta pro topo (troca de passo). */
+  resetScrollKey?: string;
   children?: React.ReactNode;
 }
 
-export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, children }: Props) {
+interface DragState {
+  pointerId: number;
+  startY: number;
+  startPct: number;
+  containerHeight: number;
+}
+
+export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, resetScrollKey, children }: Props) {
   const [entered, setEntered] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [dragY, setDragY] = useState(0);
-  const dragStart = useRef<number | null>(null);
+  const [heightPct, setHeightPct] = useState(DEFAULT_PCT);
+  const [translateY, setTranslateY] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<DragState | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<number | undefined>(undefined);
+  const closingRef = useRef(false);
 
   const close = () => {
-    if (closing) return;
+    if (closingRef.current) return;
+    closingRef.current = true;
     setClosing(true);
     closeTimer.current = window.setTimeout(onClose, CLOSE_ANIMATION_MS);
   };
@@ -49,54 +73,111 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, child
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const onHandlePointerDown = (event: React.PointerEvent) => {
-    dragStart.current = event.clientY;
+  useEffect(() => {
+    contentRef.current?.scrollTo({ top: 0 });
+  }, [resetScrollKey]);
+
+  const onDragPointerDown = (event: React.PointerEvent) => {
+    if (closingRef.current) return;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startPct: heightPct,
+      containerHeight: rootRef.current?.clientHeight || window.innerHeight,
+    };
+    setDragging(true);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
-  const onHandlePointerMove = (event: React.PointerEvent) => {
-    if (dragStart.current === null) return;
-    setDragY(Math.max(0, event.clientY - dragStart.current));
-  };
-  const onHandlePointerUp = () => {
-    if (dragStart.current === null) return;
-    dragStart.current = null;
-    if (dragY > DRAG_CLOSE_THRESHOLD) close();
-    else setDragY(0);
+
+  const onDragPointerMove = (event: React.PointerEvent) => {
+    const drag = dragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const deltaPct = ((drag.startY - event.clientY) / drag.containerHeight) * 100;
+    const rawPct = drag.startPct + deltaPct;
+    if (rawPct < MIN_PCT) {
+      // Além do mínimo: altura trava no mínimo e a janela desliza
+      // pra baixo seguindo o dedo (soltar longe fecha).
+      setHeightPct(MIN_PCT);
+      setTranslateY(((MIN_PCT - rawPct) / 100) * drag.containerHeight);
+    } else {
+      setHeightPct(Math.min(MAX_PCT, rawPct));
+      setTranslateY(0);
+    }
   };
 
-  const sheetTransform = closing || !entered ? "translateY(100%)" : `translateY(${dragY}px)`;
+  const onDragPointerEnd = (event: React.PointerEvent) => {
+    const drag = dragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+    if (translateY > CLOSE_TRANSLATE_PX) {
+      close();
+      return;
+    }
+    setTranslateY(0);
+    // Encaixe no ponto mais próximo: mínimo, 80% ou quase tela cheia.
+    setHeightPct((current) =>
+      SNAP_POINTS.reduce((best, point) =>
+        Math.abs(point - current) < Math.abs(best - current) ? point : best,
+      ),
+    );
+  };
+
+  const sheetTransform =
+    closing || !entered ? "translateY(100%)" : `translateY(${translateY}px)`;
+  // Fundo clareia conforme a janela desliza pra fechar.
+  const backdropAlpha =
+    entered && !closing ? Math.max(0, 0.45 * (1 - translateY / 320)) : 0;
+
+  const dragHandlers = {
+    onPointerDown: onDragPointerDown,
+    onPointerMove: onDragPointerMove,
+    onPointerUp: onDragPointerEnd,
+    onPointerCancel: onDragPointerEnd,
+  };
 
   return (
-    <div className="absolute inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={ariaLabel}>
+    <div
+      ref={rootRef}
+      className="absolute inset-0 z-50 flex items-end justify-center"
+      role="dialog"
+      aria-modal="true"
+      aria-label={ariaLabel}
+    >
       <button
         type="button"
         aria-label={`Fechar ${ariaLabel.toLowerCase()}`}
         onClick={close}
-        className={`absolute inset-0 bg-black/45 transition-opacity duration-300 ${
-          entered && !closing ? "opacity-100" : "opacity-0"
-        }`}
-      />
-      {/* 80% da tela no mobile e no PC, com o fundo escurecido visível em cima. */}
-      <div
-        className="relative flex h-[80dvh] max-h-[80%] w-full flex-col rounded-t-[2rem] bg-[var(--surface)] shadow-2xl"
+        className="absolute inset-0"
         style={{
+          backgroundColor: `rgba(0, 0, 0, ${backdropAlpha})`,
+          transition: dragging ? "none" : "background-color 300ms ease",
+        }}
+      />
+      <div
+        className="relative flex w-full flex-col rounded-t-[2rem] bg-[var(--surface)] shadow-2xl"
+        style={{
+          height: `${heightPct}%`,
           transform: sheetTransform,
-          transition: dragStart.current !== null ? "none" : `transform ${CLOSE_ANIMATION_MS}ms ease-out`,
+          transition: dragging
+            ? "none"
+            : `transform ${CLOSE_ANIMATION_MS}ms ease-out, height ${CLOSE_ANIMATION_MS}ms ease-out`,
         }}
       >
-        {/* Alça de arrastar para fechar */}
+        {/* Alça de arrastar: redimensiona e, além do mínimo, fecha. */}
         <div
-          className="flex shrink-0 cursor-grab touch-none justify-center pb-2 pt-3.5 active:cursor-grabbing"
-          onPointerDown={onHandlePointerDown}
-          onPointerMove={onHandlePointerMove}
-          onPointerUp={onHandlePointerUp}
-          onPointerCancel={onHandlePointerUp}
+          className="flex shrink-0 cursor-grab touch-none select-none justify-center pb-2 pt-3.5 active:cursor-grabbing"
+          {...dragHandlers}
           aria-hidden="true"
         >
           <span className="h-1.5 w-12 rounded-full bg-[var(--border)]" />
         </div>
 
-        <div className="flex shrink-0 items-start gap-4 px-6 pb-2">
+        {/* Topo também arrasta (o X fica de fora). */}
+        <div
+          className="flex shrink-0 cursor-grab touch-none select-none items-start gap-4 px-6 pb-2 active:cursor-grabbing"
+          {...dragHandlers}
+        >
           <div className="min-w-0 flex-1">
             {title && <h3 className="text-xl font-black leading-snug text-[var(--text)]">{title}</h3>}
             {subtitle && (
@@ -106,14 +187,17 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, child
           <button
             type="button"
             onClick={close}
+            onPointerDown={(event) => event.stopPropagation()}
             aria-label="Fechar"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--text)] active:scale-95"
+            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--text)] active:scale-95"
           >
             <X size={20} />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-4">{children}</div>
+        <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 pt-4">
+          {children}
+        </div>
 
         {footer && <div className="shrink-0 px-6 pb-6 pt-4">{footer}</div>}
       </div>

@@ -196,15 +196,22 @@ type ChannelEventListDTO struct {
 // ScheduledPostDTO é o equivalente completo do model ScheduledPost.
 // Ponteiros sem omitempty viram null, como no model cru.
 type ScheduledPostDTO struct {
-	ID            string     `json:"id"`
-	OwnerID       int64      `json:"ownerId"`
-	ChannelID     int64      `json:"channelId"`
-	ChannelTitle  string     `json:"channelTitle"`
-	PostData      string     `json:"postData"`
-	ScheduleType  string     `json:"scheduleType"`
-	ScheduleTime  string     `json:"scheduleTime"`
-	ScheduledAt   *time.Time `json:"scheduledAt"`
-	ScheduleDays  string     `json:"scheduleDays"`
+	ID           string `json:"id"`
+	OwnerID      int64  `json:"ownerId"`
+	ChannelID    int64  `json:"channelId"`
+	ChannelTitle string `json:"channelTitle"`
+	PostData     string `json:"postData"`
+	// PreviewText é o trecho legível do post (título/corpo/texto
+	// do PostData), para a lista de agendamentos não precisar
+	// interpretar o payload inteiro.
+	PreviewText  string     `json:"previewText"`
+	ScheduleType string     `json:"scheduleType"`
+	ScheduleTime string     `json:"scheduleTime"`
+	ScheduledAt  *time.Time `json:"scheduledAt"`
+	ScheduleDays string     `json:"scheduleDays"`
+	// Weekday é o dia único do weekly (0=domingo), derivado de
+	// ScheduleDays quando ele tem exatamente um dia.
+	Weekday       *int       `json:"weekday,omitempty"`
 	NextRunAt     time.Time  `json:"nextRunAt"`
 	RepeatUntil   *time.Time `json:"repeatUntil"`
 	IntervalMin   int        `json:"intervalMin"`
@@ -425,6 +432,7 @@ type PostBuilderButtonDTO struct {
 	URL           string `json:"url"`
 	Style         string `json:"style,omitempty"`
 	CustomEmojiID string `json:"custom_emoji_id,omitempty"`
+	Row           *int   `json:"row,omitempty"`
 }
 
 // DeadLetterListDTO é o data de GET /api/admin/dead-letters.
@@ -451,4 +459,12 @@ type DeadLetterClearDTO struct {
 type PublishPostDTO struct {
 	ChannelID int64 `json:"channelId"`
 	MessageID int   `json:"messageId"`
+}
+
+// PublishPostBuilderDTO é o data de
+// POST /api/channel/:channelId/post/postbuilder: a sessão salva e
+// o código inline pronto para colar em qualquer chat.
+type PublishPostBuilderDTO struct {
+	SessionID string `json:"sessionId"`
+	Code      string `json:"code"`
 }

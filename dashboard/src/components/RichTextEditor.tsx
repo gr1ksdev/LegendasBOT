@@ -28,6 +28,9 @@ interface Props {
   rows?: number;
   placeholder?: string;
   ariaLabel: string;
+  /** Recebe uma função para inserir texto no cursor (ex.: emojis
+   * rápidos da janela do "+"). */
+  insertRef?: React.RefObject<((text: string) => void) | null>;
 }
 
 interface HistoryEntry {
@@ -45,7 +48,7 @@ const FORMATS = [
   { key: "spoiler", icon: EyeOff, label: "Spoiler", wrap: ["||", "||"], placeholder: "spoiler" },
 ] as const;
 
-export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLabel }: Props) {
+export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLabel, insertRef }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([{ text: value, selStart: 0, selEnd: 0 }]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -135,6 +138,16 @@ export function RichTextEditor({ value, onChange, rows = 6, placeholder, ariaLab
       }),
     [replaceSelection],
   );
+
+  // Inserção no cursor para quem está fora do editor (emojis rápidos).
+  useEffect(() => {
+    if (!insertRef) return;
+    insertRef.current = (text: string) =>
+      replaceSelection(() => ({ inserted: text, selStart: text.length, selEnd: text.length }));
+    return () => {
+      insertRef.current = null;
+    };
+  }, [insertRef, replaceSelection]);
 
   const insertEmoji = useCallback(
     (emojiId: string) =>

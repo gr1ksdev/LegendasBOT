@@ -96,14 +96,17 @@ func (s *CustomCaptionService) ReplaceCustomCaptionsForChannel(ctx context.Conte
 	if len(captions) > maxCustomCaptionsPerChannel {
 		return errors.BadRequest("Limite de legendas customizadas por canal atingido")
 	}
-	for _, snap := range captions {
+	for i := range captions {
+		snap := &captions[i]
 		if err := validateCaptionText(snap.Caption); err != nil {
 			return err
 		}
 		if len(snap.Buttons) > maxButtonsPerCaption {
 			return errors.BadRequest("Limite de botões por legenda atingido")
 		}
-		for _, btn := range snap.Buttons {
+		for j := range snap.Buttons {
+			snap.Buttons[j].ButtonURL = normalizeButtonURL(snap.Buttons[j].ButtonURL)
+			btn := snap.Buttons[j]
 			if err := validateButtonFields(btn.NameButton, btn.ButtonURL, btn.Style); err != nil {
 				return err
 			}

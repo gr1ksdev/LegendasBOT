@@ -78,10 +78,40 @@ export interface ButtonCreateRequest {
 /** Escolhas do compositor da janela do "+": texto, legenda/botões do canal, botões extras só desse post e reações/vote editáveis. */
 export interface PublishPostRequest {
   text?: string;
+  /** Liga/desliga combinado de legenda + botões do canal. */
   useChannelCaptionButtons?: boolean;
-  extraButtons?: ButtonCreateRequest[];
+  /** Refinamento opcional do combinado (só a legenda do canal). */
+  useChannelCaption?: boolean;
+  /** Refinamento opcional do combinado (só os botões do canal). */
+  useChannelButtons?: boolean;
+  extraButtons?: ExtraButtonRequest[];
   reactionsEnabled?: boolean;
   reactions?: string[];
+  schedule?: PostScheduleRequest;
+}
+
+/** Botão extra só desse post. row é a linha do teclado entre os extras (0-based; mesmo row = lado a lado, na ordem do array; ausente = linha própria). Destino aceita URL http/https, t.me ou @username (mín. 5 caracteres, convertido para https://t.me/username). text/url são aliases aceitos de nameButton/buttonUrl. */
+export interface ExtraButtonRequest {
+  nameButton?: string;
+  text?: string;
+  buttonUrl?: string;
+  url?: string;
+  style?: string;
+  row?: number;
+}
+
+/** Bloco schedule de POST /post/schedule: once usa scheduledAt (RFC3339), daily usa scheduleTime (HH:MM America/Sao_Paulo), weekly usa scheduleTime + weekday (0=domingo). */
+export interface PostScheduleRequest {
+  type: 'once' | 'daily' | 'weekly';
+  scheduledAt?: string;
+  scheduleTime?: string;
+  weekday?: number;
+}
+
+export interface PublishPostBuilder {
+  sessionId: string;
+  /** Código inline pronto, ex.: "@bot pb d0123abcde". */
+  code: string;
 }
 
 export interface PublishPost {
@@ -127,7 +157,12 @@ export interface UpdateScheduleStatusRequest {
   status: 'paused' | 'pending' | 'cancelled';
 }
 
+/** Edição parcial: scheduleType once/daily/weekly/interval com scheduledAt, scheduleTime, weekday/scheduleDays ou intervalMin/windowStart/windowEnd recalcula o próximo disparo; nextRunAt sozinho só move o próximo disparo (histórico). Responde o ScheduledPost atualizado em data. */
 export interface EditScheduleRequest {
+  scheduleType?: 'once' | 'daily' | 'weekly' | 'interval';
+  scheduledAt?: string;
+  weekday?: number;
+  scheduleDays?: number[];
   nextRunAt?: string;
   scheduleTime?: string;
   intervalMin?: number | null;
@@ -555,8 +590,12 @@ export interface ScheduledPost {
   ownerId: number;
   channelId: number;
   channelTitle: string;
-  /** JSON serializado do PostBuilderState. */
+  /** JSON do post: snapshot dashboard_post (janela do "+") ou PostBuilderState antigo. */
   postData: string;
+  /** Trecho legível do post (texto/título/corpo) para a lista de agendamentos. */
+  previewText: string;
+  /** Dia único do weekly (0=domingo), derivado de scheduleDays. */
+  weekday?: number;
   scheduleType: string;
   scheduleTime: string;
   scheduledAt: string | null;

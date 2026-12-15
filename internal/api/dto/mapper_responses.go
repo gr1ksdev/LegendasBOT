@@ -1,6 +1,10 @@
 package dto
 
 import (
+	"encoding/json"
+	"strings"
+	"unicode/utf8"
+
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 )
@@ -299,10 +303,12 @@ func ToScheduledPostDTO(p *models.ScheduledPost) ScheduledPostDTO {
 		ChannelID:     p.ChannelID,
 		ChannelTitle:  p.ChannelTitle,
 		PostData:      p.PostData,
+		PreviewText:   scheduledPostPreviewText(p.PostData),
 		ScheduleType:  p.ScheduleType,
 		ScheduleTime:  p.ScheduleTime,
 		ScheduledAt:   p.ScheduledAt,
 		ScheduleDays:  p.ScheduleDays,
+		Weekday:       scheduledPostWeekday(p.ScheduleDays),
 		NextRunAt:     p.NextRunAt,
 		RepeatUntil:   p.RepeatUntil,
 		IntervalMin:   p.IntervalMin,
@@ -451,5 +457,40 @@ func ToPostBuilderButtonDTO(b *cache.PostBuilderButton) PostBuilderButtonDTO {
 		URL:           b.URL,
 		Style:         b.Style,
 		CustomEmojiID: b.CustomEmojiID,
+		Row:           b.Row,
 	}
+}
+
+// scheduledPostPreviewText extrai um trecho legível do PostData
+// (snapshot da dashboard: text; PostBuilder antigo: title/body/
+// footer) sem expor o payload inteiro. Máximo de 140 runes.
+func scheduledPostPreviewText(postData string) string {
+	var raw struct {
+		Text   string `json:"text"`
+		Title  string `json:"title"`
+		Body   string `json:"body"`
+		Footer string `json:"footer"`
+	}
+	if err := json.Unmarshal([]byte(postData), &raw); err != nil {
+		return ""
+	}
+	parts := make([]string, 0, 3)
+	for _, part := range []string{raw.Text, raw.Title, raw.Body, raw.Footer} {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	preview := strings.Join(parts, "\n")
+	if utf8.RuneCountInString(preview) > 140 {
+		preview = string([]rune(preview)[:140]) + "…"
+	}
+	return preview
+}
+
+func scheduledPostWeekday(scheduleDays string) *int {
+	var days []int
+	if err := json.Unmarshal([]byte(scheduleDays), &days); err != nil || len(days) != 1 {
+		return nil
+	}
+	return &days[0]
 }

@@ -49,14 +49,43 @@ type PublishInput struct {
 	// configurados do canal. Desligado, o post sai cru (só texto/
 	// mídia + extras/reações escolhidos aqui).
 	UseChannelCaptionButtons bool
-	// ExtraButtons são botões só desse post, um por linha, depois
-	// das linhas dos botões do canal.
+	// UseChannelCaption/UseChannelButtons, quando não-nil, refinam
+	// o combinado acima (legenda e botões separados).
+	UseChannelCaption *bool
+	UseChannelButtons *bool
+	// ExtraButtons são botões só desse post, depois das linhas dos
+	// botões do canal. PositionY carrega a linha pedida (row do
+	// payload, 0-based entre os extras); PositionY < 0 = sem linha
+	// pedida, cada um na sua (compatível com o payload antigo).
 	ExtraButtons []dbmodels.Button
 	// ReactionsEnabled/Reactions: linha de botões só de emoji
 	// (vote:), até MaxPublishReactions.
 	ReactionsEnabled bool
 	Reactions        []string
 	Media            *PublishMedia
+	// MediaFileID/MediaKind: mídia já no Telegram (snapshot
+	// agendado), alternativa ao upload em Media. Kind é
+	// "photo", "video" ou "document".
+	MediaFileID string
+	MediaKind   string
+}
+
+func (input PublishInput) useChannelCaption() bool {
+	if input.UseChannelCaption != nil {
+		return *input.UseChannelCaption
+	}
+	return input.UseChannelCaptionButtons
+}
+
+func (input PublishInput) useChannelButtons() bool {
+	if input.UseChannelButtons != nil {
+		return *input.UseChannelButtons
+	}
+	return input.UseChannelCaptionButtons
+}
+
+func (input PublishInput) hasMedia() bool {
+	return input.Media != nil || input.MediaFileID != ""
 }
 
 // PostSender é o subconjunto do bot usado para publicar; o
@@ -83,26 +112,41 @@ func EnsureCanPublish(channel *dbmodels.Channel, userID int64, privileged bool) 
 // ValidatePublishInput confere as escolhas antes de montar/enviar,
 // com mensagens claras para a dashboard mostrar no toast.
 func ValidatePublishInput(input PublishInput) error {
-	if strings.TrimSpace(input.Text) == "" && input.Media == nil {
+	if strings.TrimSpace(input.Text) == "" && !input.hasMedia() {
 		return errors.BadRequest("Escreva um texto ou anexe uma mídia para publicar")
 	}
 	if len(input.ExtraButtons) > MaxPublishExtraButtons {
 		return errors.BadRequest(fmt.Sprintf("Máximo de %d botões extras por post", MaxPublishExtraButtons))
 	}
-	for _, b := range input.ExtraButtons {
+	perRow := map[int]int{}
+	for i := range input.ExtraButtons {
+		b := &input.ExtraButtons[i]
 		if strings.TrimSpace(b.NameButton) == "" {
 			return errors.BadRequest("Todo botão extra precisa de um nome")
 		}
 		if utf8.RuneCountInString(b.NameButton) > 64 {
 			return errors.BadRequest("Nome de botão extra muito longo")
 		}
-		if !utils.IsValidButtonURL(utils.NormalizeTelegramURL(b.ButtonURL)) {
+		// @username válido vira https://t.me/username aqui, para o
+		// teclado e o snapshot já saírem normalizados.
+		normalizedURL, ok := utils.NormalizeButtonURL(b.ButtonURL)
+		if !ok {
 			return errors.BadRequest(fmt.Sprintf("URL inválida no botão extra %q", b.NameButton))
 		}
+		b.ButtonURL = normalizedURL
 		switch b.Style {
 		case "", "primary", "success", "danger":
 		default:
 			return errors.BadRequest("Cor de botão extra inválida")
+		}
+		if b.PositionY >= 0 {
+			if b.PositionY > MaxPublishExtraButtons {
+				return errors.BadRequest("Linha de botão extra inválida")
+			}
+			perRow[b.PositionY]++
+			if perRow[b.PositionY] > 8 {
+				return errors.BadRequest("Máximo de 8 botões extras por linha")
+			}
 		}
 	}
 	if input.ReactionsEnabled && len(input.Reactions) > MaxPublishReactions {
@@ -123,6 +167,12 @@ func ValidatePublishInput(input PublishInput) error {
 		if input.Media.Reader == nil {
 			return errors.BadRequest("Arquivo de mídia vazio")
 		}
+	} else if input.MediaFileID != "" {
+		switch input.MediaKind {
+		case "photo", "video", "document":
+		default:
+			return errors.BadRequest("Tipo de mídia não suportado")
+		}
 	}
 	return nil
 }
@@ -134,7 +184,7 @@ func BuildPublishMessage(channel *dbmodels.Channel, input PublishInput) (string,
 	formattedBase := DetectParseMode(strings.TrimSpace(input.Text))
 
 	dbCaption := ""
-	if input.UseChannelCaptionButtons && channel != nil && channel.DefaultCaption != nil {
+	if input.useChannelCaption() && channel != nil && channel.DefaultCaption != nil {
 		dbCaption = DetectParseMode(channel.DefaultCaption.Caption)
 	}
 	if formattedBase == "" && dbCaption != "" {
@@ -145,10 +195,12 @@ func BuildPublishMessage(channel *dbmodels.Channel, input PublishInput) (string,
 	text := composeMessage(formattedBase, dbCaption, "\n\n", "append")
 
 	// Botões: os do canal na grade deles (ordenados y/x) + extras
-	// um por linha depois da última linha ocupada.
+	// depois da última linha ocupada, agrupados pela linha pedida
+	// (PositionY = row do payload; < 0 = linha própria, depois das
+	// linhas explícitas). Dentro da linha vale a ordem do array.
 	var buttons []dbmodels.Button
 	maxRow := -1
-	if input.UseChannelCaptionButtons && channel != nil {
+	if input.useChannelButtons() && channel != nil {
 		buttons = append(buttons, channel.Buttons...)
 		sort.SliceStable(buttons, func(i, j int) bool {
 			if buttons[i].PositionY != buttons[j].PositionY {
@@ -162,12 +214,35 @@ func BuildPublishMessage(channel *dbmodels.Channel, input PublishInput) (string,
 			}
 		}
 	}
-	for i, extra := range input.ExtraButtons {
-		extra.PositionX = 0
-		extra.PositionY = maxRow + 1 + i
+	extrasBase := maxRow + 1
+	maxExtraRow := -1
+	for _, extra := range input.ExtraButtons {
+		if extra.PositionY > maxExtraRow {
+			maxExtraRow = extra.PositionY
+		}
+	}
+	nextOwnRow := maxExtraRow + 1
+	perRowCount := map[int]int{}
+	lastRow := maxRow
+	for _, extra := range input.ExtraButtons {
+		row := extra.PositionY
+		if row < 0 {
+			row = nextOwnRow
+			nextOwnRow++
+		}
+		extra.PositionX = perRowCount[row]
+		perRowCount[row]++
+		extra.PositionY = extrasBase + row
+		if extra.PositionY > lastRow {
+			lastRow = extra.PositionY
+		}
 		buttons = append(buttons, extra)
 	}
-	lastRow := maxRow + len(input.ExtraButtons)
+	// Teclado monta por linha crescente; ordenar os extras pela
+	// linha final mantém a ordem do array dentro de cada linha.
+	sort.SliceStable(buttons, func(i, j int) bool {
+		return buttons[i].PositionY < buttons[j].PositionY
+	})
 
 	// Canal sintético para o CreateInlineKeyboardTelego: reações
 	// escolhidas aqui (não as salvas) e permissões liberadas, pois
@@ -207,17 +282,38 @@ func channelID(channel *dbmodels.Channel) int64 {
 }
 
 func messageTypeFor(input PublishInput) MessageType {
-	if input.Media == nil {
-		return MessageTypeText
+	kind := input.MediaKind
+	if input.Media != nil {
+		kind = input.Media.Kind
 	}
-	switch input.Media.Kind {
+	switch kind {
 	case "photo":
 		return MessageTypePhoto
 	case "video":
 		return MessageTypeVideo
-	default:
+	case "document":
 		return MessageTypeDocument
+	default:
+		return MessageTypeText
 	}
+}
+
+// ValidatePublishTextLength confere o teto do Telegram para o
+// texto já montado (4096 sem mídia, 1024 de caption com mídia).
+// Usado também antes de agendar/salvar sessão, para não guardar
+// post que nunca vai conseguir sair.
+func ValidatePublishTextLength(text string, hasMedia bool) error {
+	limit := maxPublishTextRunes
+	if hasMedia {
+		limit = maxPublishCaptionRunes
+	}
+	if utf8.RuneCountInString(text) > limit {
+		if hasMedia {
+			return errors.BadRequest(fmt.Sprintf("Texto + legenda passam de %d caracteres, o teto da legenda de mídia no Telegram", limit))
+		}
+		return errors.BadRequest(fmt.Sprintf("Texto + legenda passam de %d caracteres, o teto de mensagem do Telegram", limit))
+	}
+	return nil
 }
 
 // Publish valida, monta e envia o post pelo bot. Devolve o
@@ -231,23 +327,15 @@ func Publish(ctx context.Context, sender PostSender, channel *dbmodels.Channel, 
 	}
 
 	text, keyboard := BuildPublishMessage(channel, input)
-
-	limit := maxPublishTextRunes
-	if input.Media != nil {
-		limit = maxPublishCaptionRunes
-	}
-	if utf8.RuneCountInString(text) > limit {
-		if input.Media != nil {
-			return 0, errors.BadRequest(fmt.Sprintf("Texto + legenda passam de %d caracteres, o teto da legenda de mídia no Telegram", limit))
-		}
-		return 0, errors.BadRequest(fmt.Sprintf("Texto + legenda passam de %d caracteres, o teto de mensagem do Telegram", limit))
+	if err := ValidatePublishTextLength(text, input.hasMedia()); err != nil {
+		return 0, err
 	}
 
 	chatID := telego.ChatID{ID: channel.ID}
 	var msg *telego.Message
 	var err error
 
-	if input.Media == nil {
+	if !input.hasMedia() {
 		params := &telego.SendMessageParams{
 			ChatID:    chatID,
 			Text:      text,
@@ -258,8 +346,13 @@ func Publish(ctx context.Context, sender PostSender, channel *dbmodels.Channel, 
 		}
 		msg, err = sender.SendMessage(ctx, params)
 	} else {
-		file := telego.InputFile{File: namedReader{name: input.Media.Filename, Reader: input.Media.Reader}}
-		switch input.Media.Kind {
+		kind := input.MediaKind
+		file := telego.InputFile{FileID: input.MediaFileID}
+		if input.Media != nil {
+			kind = input.Media.Kind
+			file = telego.InputFile{File: namedReader{name: input.Media.Filename, Reader: input.Media.Reader}}
+		}
+		switch kind {
 		case "photo":
 			params := &telego.SendPhotoParams{
 				ChatID: chatID, Photo: file, Caption: text, ParseMode: telego.ModeHTML,

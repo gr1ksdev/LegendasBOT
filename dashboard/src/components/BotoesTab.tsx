@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Check, LayoutGrid, Minus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { createButton, deleteButton, updateButton, updateButtonsLayout } from "../api/buttons";
 import type { ButtonDTO, ChannelDTO } from "../types.generated";
+import {
+  destinationState,
+  displayDestination,
+  normalizeDestination,
+} from "../lib/buttonDestination";
 import { BottomSheet } from "./BottomSheet";
+import { DestinationInput } from "./DestinationInput";
 import { toast } from "./Toast";
 
 /* Aba Botões: primeira visão é o preview como no Telegram (sem
@@ -75,34 +81,6 @@ function neededCols(buttons: DraftButton[]): number {
 
 function neededRows(buttons: DraftButton[]): number {
   return Math.max(DEFAULT_ROWS, ...buttons.map((b) => b.positionY + 1));
-}
-
-/** Mesmo tratamento de URL da dashboard antiga. */
-function processUrl(url: string): string {
-  const u = url.trim();
-  const lower = u.toLowerCase();
-  if (u.startsWith("@")) return `https://t.me/${u.slice(1).replace(/^\/+/, "")}`;
-  if (lower.startsWith("t.me/")) return `https://t.me/${u.slice(5).replace(/^\/+/, "")}`;
-  if (lower.startsWith("telegram.me/")) return `https://t.me/${u.slice("telegram.me/".length).replace(/^\/+/, "")}`;
-  if (!u.includes("://") && u.includes(".")) return `https://${u}`;
-  return u;
-}
-
-function validUrl(url: string): boolean {
-  const u = processUrl(url);
-  if (!u) return false;
-  try {
-    const parsed = new URL(u);
-    if (parsed.protocol === "tg:") return true;
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    if (!parsed.hostname) return false;
-    if ((parsed.hostname === "t.me" || parsed.hostname === "telegram.me") && !parsed.pathname.replace(/\//g, "")) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function BotoesTab({
@@ -219,7 +197,7 @@ export function BotoesTab({
       x: button.positionX,
       y: button.positionY,
       name: button.nameButton,
-      url: button.buttonUrl,
+      url: displayDestination(button.buttonUrl),
       style: styleOf(button),
     });
   };
@@ -231,11 +209,8 @@ export function BotoesTab({
       setFormError("O nome do botão é obrigatório.");
       return;
     }
-    if (!validUrl(form.url)) {
-      setFormError("Informe uma URL válida (ex.: https://… ou @canal).");
-      return;
-    }
-    const url = processUrl(form.url);
+    const url = normalizeDestination(form.url);
+    if (!url) return; // inválido: só a caixa vermelha, sem texto de erro
     if (form.id === null) {
       const tempId = `new-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       setDraft((current) => [
@@ -413,8 +388,9 @@ export function BotoesTab({
                 </button>
                 <button
                   type="button"
+                  disabled={!form.name.trim() || destinationState(form.url) !== "valid"}
                   onClick={submitForm}
-                  className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)]"
+                  className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] disabled:opacity-50"
                 >
                   <Check size={17} /> {form.id === null ? "Adicionar" : "Salvar botão"}
                 </button>
@@ -768,14 +744,12 @@ function ButtonFormView({
       </label>
 
       <label className="block">
-        <span className="mb-2 block text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">URL</span>
-        <input
+        <span className="mb-2 block text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">Destino</span>
+        <DestinationInput
           value={form.url}
-          inputMode="url"
-          onChange={(e) => onChange({ url: e.target.value })}
-          placeholder="https://… ou @canal"
-          aria-label="URL do botão"
-          className="min-h-[56px] w-full rounded-2xl bg-[var(--surface-soft)] px-5 font-bold text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
+          onChange={(url) => onChange({ url })}
+          ariaLabel="Destino do botão"
+          className="min-h-[56px] rounded-2xl bg-[var(--surface-soft)] px-5"
         />
       </label>
 

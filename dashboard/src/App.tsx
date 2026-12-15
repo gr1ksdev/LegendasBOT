@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Captions, Home, LayoutGrid, Moon, Plus, Settings, Sun } from "lucide-react";
 import { login } from "./api/auth";
-import { disconnectChannel, fetchChannel, fetchMyChannels, fetchMySchedules } from "./api/channels";
+import { disconnectChannel, fetchChannel, fetchMyChannels } from "./api/channels";
+import { fetchSchedules, type ScheduleDTO } from "./api/schedules";
+import { Agendamentos } from "./components/Agendamentos";
 import { ChannelOverview, ChannelsList } from "./components/Channels";
 import { LegendasTab } from "./components/LegendasTab";
 import { BotoesTab } from "./components/BotoesTab";
 import { ChannelConfig } from "./components/ChannelConfig";
-import type { ChannelDTO, ScheduledPost } from "./types.generated";
+import type { ChannelDTO } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
 import { Toaster, toast } from "./components/Toast";
@@ -56,7 +58,9 @@ export default function App() {
   const [channelsError, setChannelsError] = useState("");
   const [selected, setSelected] = useState<ChannelDTO | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [schedules, setSchedules] = useState<ScheduledPost[]>([]);
+  const [schedules, setSchedules] = useState<ScheduleDTO[]>([]);
+  // Tela Agendamentos do canal (sem aba: footer fica em Início).
+  const [showSchedules, setShowSchedules] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   // Edição de legenda não salva: a aba fica montada (escondida) ao
   // trocar de aba, então nada se perde; sair do canal pede confirmação.
@@ -64,7 +68,8 @@ export default function App() {
   const [buttonsDirty, setButtonsDirty] = useState(false);
   const unsavedDirty = captionsDirty || buttonsDirty;
   const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null);
-  const initialChannelId = useRef(routeChannelId());
+  const initialRoute = useRef(parseRoute());
+  const selectedRef = useRef<ChannelDTO | null>(null);
   const { setPref: setThemePref, isDark } = useTheme();
 
   useEffect(() => {
@@ -130,17 +135,34 @@ export default function App() {
     }
   }, []);
 
-  const openChannel = useCallback(async (channel: ChannelDTO, push = true) => {
+  const refreshSchedules = useCallback(async () => {
+    try {
+      setSchedules(await fetchSchedules());
+    } catch {
+      // Lista de agendamentos é complementar: mantém a atual.
+    }
+  }, []);
+
+  const openChannel = useCallback(async (channel: ChannelDTO, push = true, schedulesView = false) => {
     setSelected(channel);
+    selectedRef.current = channel;
     setTab("inicio");
-    if (push) window.history.pushState(null, "", `/dashboard/${channel.id}`);
+    setShowSchedules(schedulesView);
+    if (push) {
+      window.history.pushState(
+        null,
+        "",
+        schedulesView ? `/dashboard/${channel.id}/agendamentos` : `/dashboard/${channel.id}`,
+      );
+    }
     setDetailLoading(true);
     try {
       const [detail, mySchedules] = await Promise.all([
         fetchChannel(channel.id),
-        fetchMySchedules().catch(() => [] as ScheduledPost[]),
+        fetchSchedules().catch(() => [] as ScheduleDTO[]),
       ]);
       setSelected(detail.channel);
+      selectedRef.current = detail.channel;
       setChannels((prev) => prev.map((c) => (c.id === detail.channel.id ? detail.channel : c)));
       setSchedules(mySchedules);
     } catch (err) {
@@ -152,8 +174,24 @@ export default function App() {
 
   const backToChannels = useCallback((push = true) => {
     setSelected(null);
+    selectedRef.current = null;
     setTab("inicio");
+    setShowSchedules(false);
     if (push) window.history.pushState(null, "", "/me/channels");
+  }, []);
+
+  const openSchedules = useCallback(() => {
+    if (!selectedRef.current) return;
+    setShowSchedules(true);
+    window.history.pushState(null, "", `/dashboard/${selectedRef.current.id}/agendamentos`);
+    void refreshSchedules();
+  }, [refreshSchedules]);
+
+  const closeSchedules = useCallback((push = true) => {
+    setShowSchedules(false);
+    if (push && selectedRef.current) {
+      window.history.pushState(null, "", `/dashboard/${selectedRef.current.id}`);
+    }
   }, []);
 
   // Sair do canal com legenda editada e não salva pede confirmação
@@ -178,6 +216,7 @@ export default function App() {
 
   const handleChannelUpdated = useCallback((updated: ChannelDTO) => {
     setSelected(updated);
+    selectedRef.current = updated;
     setChannels((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
   }, []);
 
@@ -187,10 +226,10 @@ export default function App() {
     if (auth !== "authenticated") return;
     (async () => {
       const list = await loadChannels();
-      const wanted = initialChannelId.current;
-      if (wanted) {
-        const found = list.find((c) => c.id === wanted);
-        if (found) void openChannel(found, false);
+      const wanted = initialRoute.current;
+      if (wanted.channelId) {
+        const found = list.find((c) => c.id === wanted.channelId);
+        if (found) void openChannel(found, false, wanted.schedules);
       }
     })();
   }, [auth, loadChannels, openChannel]);
@@ -198,14 +237,20 @@ export default function App() {
   // Botão voltar do celular/navegador sincroniza lista <-> canal.
   useEffect(() => {
     const onPop = () => {
-      const id = routeChannelId();
-      if (!id) {
+      const route = parseRoute();
+      if (!route.channelId) {
         backToChannels(false);
         return;
       }
+      // Mesmo canal: só alterna overview <-> agendamentos.
+      if (selectedRef.current?.id === route.channelId) {
+        setTab("inicio");
+        setShowSchedules(route.schedules);
+        return;
+      }
       setChannels((prev) => {
-        const found = prev.find((c) => c.id === id);
-        if (found) void openChannel(found, false);
+        const found = prev.find((c) => c.id === route.channelId);
+        if (found) void openChannel(found, false, route.schedules);
         return prev;
       });
     };
@@ -292,13 +337,24 @@ export default function App() {
               />
             )}
 
-            {tab === "inicio" && auth === "authenticated" && selected && (
+            {tab === "inicio" && auth === "authenticated" && selected && showSchedules && (
+              <Agendamentos
+                channel={selected}
+                schedules={schedules}
+                onBack={() => closeSchedules()}
+                onChanged={refreshSchedules}
+                onNewPost={() => setComposerOpen(true)}
+              />
+            )}
+
+            {tab === "inicio" && auth === "authenticated" && selected && !showSchedules && (
               <ChannelOverview
                 channel={selected}
                 schedules={schedules}
                 loading={detailLoading}
                 onBack={() => guardDiscard(() => backToChannels())}
                 onShortcut={setTab}
+                onOpenSchedules={openSchedules}
                 onDisconnect={() => guardDiscard(() => void handleDisconnect())}
                 disconnecting={disconnecting}
               />
@@ -393,7 +449,15 @@ export default function App() {
               aria-label="Navegação principal"
             >
               {TABS.map((item) => (
-                <TabButton key={item.id} item={item} active={tab === item.id} onSelect={() => setTab(item.id)} />
+                <TabButton
+                  key={item.id}
+                  item={item}
+                  active={tab === item.id}
+                  onSelect={() => {
+                    if (item.id === "inicio" && showSchedules) closeSchedules();
+                    setTab(item.id);
+                  }}
+                />
               ))}
             </nav>
             {/* Ação principal: abre a janela de novo post de baixo pra cima. */}
@@ -459,6 +523,7 @@ export default function App() {
           channels={channels}
           selectedChannelId={selected?.id ?? null}
           onClose={() => setComposerOpen(false)}
+          onSchedulesChanged={() => void refreshSchedules()}
         />
 
         {/* Toasts no canto superior direito, acima das janelas. */}
@@ -503,8 +568,11 @@ function Placeholder({ title, text }: { title: string; text: string }) {
   );
 }
 
-/** Canal da rota /dashboard/:channelId, se houver. */
-function routeChannelId(): number | null {
-  const match = window.location.pathname.match(/\/dashboard\/(-?\d+)/);
-  return match ? Number(match[1]) : null;
+/** Rota /dashboard/:channelId e /dashboard/:channelId/agendamentos. */
+function parseRoute(): { channelId: number | null; schedules: boolean } {
+  const match = window.location.pathname.match(/\/dashboard\/(-?\d+)(\/agendamentos)?/);
+  return {
+    channelId: match ? Number(match[1]) : null,
+    schedules: Boolean(match?.[2]),
+  };
 }

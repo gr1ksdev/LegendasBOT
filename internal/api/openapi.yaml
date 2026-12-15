@@ -25,7 +25,7 @@ info:
 
 
     Limites globais em `/api/*`: rate limit de 120 req/mín por IP (429) e corpo máximo de 1 MiB (413),
-    exceto o upload de `POST /api/channel/{channelId}/post` (52 MiB).
+    exceto o upload de `POST /api/channel/{channelId}/post` e irmãos `/post/postbuilder` e `/post/schedule` (52 MiB).
     Erros de service não mapeados sobem pelo ErrorHandler com o código do AppError ou 500 genérico.
 
 
@@ -1167,6 +1167,125 @@ paths:
                 payload:
                   type: string
                   description: JSON de PublishPostRequest
+                media:
+                  type: string
+                  format: binary
+                  description: Foto, vídeo ou arquivo (um por post)
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishPostRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/post/postbuilder:
+    post:
+      tags:
+      - Channel
+      operationId: publishChannelPostBuilderCode
+      summary: Salvar o post como sessão do PostBuilder e gerar o código inline
+      responses:
+        '200':
+          description: Código gerado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/PublishPostBuilder'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      description: 'Mesmo multipart de publicar (payload PublishPostRequest + media opcional). Salva a
+        sessão do PostBuilder com texto, legenda/botões do canal congelados, extras nas linhas e reações;
+        mídia de upload vira file_id via chat privado do próprio usuário (mensagem apagada em seguida).
+        O sessionId é determinístico por conteúdo: post sem alteração devolve o mesmo código (TTL de 24h
+        renovado), qualquer alteração gera código novo. code vem pronto: "@bot pb <sessionId>".'
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - payload
+              properties:
+                payload:
+                  type: string
+                  description: JSON de PublishPostRequest
+                media:
+                  type: string
+                  format: binary
+                  description: Foto, vídeo ou arquivo (um por post)
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishPostRequest'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/post/schedule:
+    post:
+      tags:
+      - Channel
+      operationId: scheduleChannelPost
+      summary: Agendar o post do compositor no canal
+      responses:
+        '200':
+          description: Post agendado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ScheduledPost'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      description: 'Mesmo multipart de publicar, com o bloco schedule no payload (once/daily/weekly;
+        horário único no passado é 400). Grava snapshot versionado dashboard_post no PostData: texto,
+        extras, reações e mídia (file_id obtido na hora) congelados; legenda/botões do canal resolvidos
+        na hora do envio. O executor publica pela mesma montagem da publicação direta.'
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - payload
+              properties:
+                payload:
+                  type: string
+                  description: JSON de PublishPostRequest com schedule
                 media:
                   type: string
                   format: binary
@@ -3125,15 +3244,68 @@ components:
         text: *id012
         useChannelCaptionButtons:
           type: boolean
+          description: Liga/desliga combinado de legenda + botões do canal.
+        useChannelCaption:
+          type: boolean
+          description: Refinamento opcional do combinado (só a legenda do canal).
+        useChannelButtons:
+          type: boolean
+          description: Refinamento opcional do combinado (só os botões do canal).
         extraButtons:
           type: array
           items:
-            $ref: '#/components/schemas/ButtonCreateRequest'
+            $ref: '#/components/schemas/ExtraButtonRequest'
         reactionsEnabled:
           type: boolean
         reactions:
           type: array
           items: *id012
+        schedule:
+          $ref: '#/components/schemas/PostScheduleRequest'
+    ExtraButtonRequest:
+      description: 'Botão extra só desse post. row é a linha do teclado entre os extras (0-based;
+        mesmo row = lado a lado, na ordem do array; ausente = linha própria). Destino aceita URL
+        http/https, t.me ou @username (mín. 5 caracteres, convertido para https://t.me/username).
+        text/url são aliases aceitos de nameButton/buttonUrl.'
+      type: object
+      properties:
+        nameButton: *id012
+        text: *id012
+        buttonUrl: *id012
+        url: *id012
+        style: *id012
+        row:
+          type: integer
+          minimum: 0
+    PostScheduleRequest:
+      description: 'Bloco schedule de POST /post/schedule: once usa scheduledAt (RFC3339), daily usa
+        scheduleTime (HH:MM America/Sao_Paulo), weekly usa scheduleTime + weekday (0=domingo).'
+      type: object
+      required:
+      - type
+      properties:
+        type:
+          type: string
+          enum:
+          - once
+          - daily
+          - weekly
+        scheduledAt: *id012
+        scheduleTime: *id012
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+    PublishPostBuilder:
+      type: object
+      required:
+      - sessionId
+      - code
+      properties:
+        sessionId: *id012
+        code:
+          type: string
+          description: 'Código inline pronto, ex.: "@bot pb d0123abcde".'
     PublishPost:
       type: object
       required:
@@ -3219,8 +3391,28 @@ components:
           - pending
           - cancelled
     EditScheduleRequest:
+      description: 'Edição parcial: scheduleType once/daily/weekly/interval com scheduledAt,
+        scheduleTime, weekday/scheduleDays ou intervalMin/windowStart/windowEnd recalcula o próximo
+        disparo; nextRunAt sozinho só move o próximo disparo (histórico). Responde o ScheduledPost
+        atualizado em data.'
       type: object
       properties:
+        scheduleType:
+          type: string
+          enum:
+          - once
+          - daily
+          - weekly
+          - interval
+        scheduledAt: *id012
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+        scheduleDays:
+          type: array
+          items:
+            type: integer
         nextRunAt: *id012
         scheduleTime: *id012
         intervalMin:
@@ -4051,6 +4243,7 @@ components:
       - channelId
       - channelTitle
       - postData
+      - previewText
       - scheduleType
       - scheduleTime
       - scheduledAt
@@ -4079,7 +4272,13 @@ components:
         channelTitle: *id012
         postData:
           type: string
-          description: JSON serializado do PostBuilderState.
+          description: 'JSON do post: snapshot dashboard_post (janela do "+") ou PostBuilderState antigo.'
+        previewText:
+          type: string
+          description: Trecho legível do post (texto/título/corpo) para a lista de agendamentos.
+        weekday:
+          type: integer
+          description: Dia único do weekly (0=domingo), derivado de scheduleDays.
         scheduleType: *id012
         scheduleTime: *id012
         scheduledAt:

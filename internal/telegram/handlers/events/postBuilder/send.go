@@ -7,7 +7,6 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	channelpost "github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
-	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -163,24 +162,17 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c Dep
 	}
 	caption := sb.String()
 
-	// Safeguard: converte links Markdown crus preservando HTML ja existente, como <tg-emoji>.
-	if utils.HasMarkdownLink(caption) {
-		if strings.Contains(caption, "<") {
-			caption = utils.NormalizeMarkdownLinks(caption, "postbuilder.final")
-		} else {
-			caption = channelpost.DetectParseMode(caption)
-		}
-	} else if channelpost.IsMarkdown(caption) && !strings.Contains(caption, "<a href=") && !strings.Contains(caption, "<b>") && !strings.Contains(caption, "<tg-emoji") {
-		caption = channelpost.DetectParseMode(caption)
-	}
+	caption = channelpost.FormatPostBuilderText(caption)
 
 	var kb telego.ReplyMarkup
 	if len(state.Buttons) > 0 || state.Reactions != "" {
 		ikb := &telego.InlineKeyboardMarkup{}
-		for _, btn := range state.Buttons {
-			ikb.InlineKeyboard = append(ikb.InlineKeyboard, []telego.InlineKeyboardButton{
-				buildPostBuilderURLButton(btn, true),
-			})
+		for _, row := range state.ButtonRows() {
+			line := make([]telego.InlineKeyboardButton, 0, len(row))
+			for _, btn := range row {
+				line = append(line, buildPostBuilderURLButton(btn, true))
+			}
+			ikb.InlineKeyboard = append(ikb.InlineKeyboard, line)
 		}
 
 		if state.Reactions != "" {

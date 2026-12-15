@@ -12,7 +12,10 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/botidentity"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/container"
+	coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
+	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
+	channelpost "github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -33,6 +36,18 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	}
 
 	app := container.NewAppContainer(db, tb)
+
+	// Snapshot agendado da janela do "+" publica pela mesma
+	// montagem da publicação direta, com legenda/botões do canal
+	// lidos na hora do envio. Ligado aqui (composition root)
+	// porque services/container não importam channelPost (ciclo).
+	app.SchedulerService.SetDashboardPostSender(func(ctx context.Context, post *models.ScheduledPost, snap coretypes.DashboardPostSnapshot) (int, error) {
+		channel, err := app.ChannelService.GetChannelWithRelations(ctx, post.ChannelID)
+		if err != nil {
+			return 0, err
+		}
+		return channelpost.PublishDashboardSnapshot(ctx, tb, channel, snap)
+	})
 
 	botInfo, err := tb.GetMe(ctx)
 	if err != nil {

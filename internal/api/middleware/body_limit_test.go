@@ -36,3 +36,24 @@ func TestBodyLimitExcecaoUploadPublicacao(t *testing.T) {
 		t.Fatalf("upload acima do teto deveria dar 413, veio %d", code)
 	}
 }
+
+func TestBodyLimitExcecaoPostBuilderESchedule(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, path := range []string{
+		"/api/channel/-1001/post/postbuilder",
+		"/api/channel/-1001/post/schedule",
+	} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(""))
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = req
+		if !isPublishPostRequest(ctx) {
+			t.Errorf("%s deveria ter o teto de upload da publicação", path)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/channel/-1001/post/outro", strings.NewReader(""))
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = req
+	if isPublishPostRequest(ctx) {
+		t.Error("subcaminho desconhecido não deveria ganhar o teto de upload")
+	}
+}

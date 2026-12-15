@@ -3,7 +3,8 @@ import {
   CalendarClock,
   Check,
   ChevronDown,
-  Eye,
+  Code2,
+  Copy,
   FileText,
   Image as ImageIcon,
   Loader2,
@@ -11,37 +12,59 @@ import {
   Plus,
   Send,
   Smile,
+  Trash2,
   Video,
   X,
 } from "lucide-react";
 import { fetchChannel } from "../api/channels";
-import { publishPost } from "../api/post";
-import type { ButtonDTO, ChannelDTO, PublishPostRequest } from "../types.generated";
+import {
+  createPostBuilderCode,
+  publishPost,
+  schedulePost,
+  type PostPayload,
+} from "../api/post";
+import type { ButtonDTO, ChannelDTO } from "../types.generated";
+import {
+  destinationState,
+  displayDestination,
+  normalizeDestination,
+} from "../lib/buttonDestination";
+import {
+  WEEKDAY_SHORT,
+  addDays,
+  formatScheduleChoice,
+  parseDateTime,
+  toDateInputValue,
+  toTimeInputValue,
+  type ScheduleChoice,
+} from "../lib/scheduleFormat";
 import { BottomSheet } from "./BottomSheet";
-import { CaptionPreview } from "./CaptionPreview";
 import { ChannelAvatar } from "./Channels";
+import { DestinationInput } from "./DestinationInput";
+import { RichTextEditor } from "./RichTextEditor";
+import { TelegramPreview, type PreviewButton } from "./TelegramPreview";
 import { toast } from "./Toast";
 
-/* Janela do "+" (Novo post), fluxo aprovado com o Gabriel:
- * escrever sem preview ao vivo -> Publicar abre "Confirmar envio"
- * com a representação fiel da postagem do Telegram (bolha, legenda
- * só o conteúdo, botões inline em linhas, reações como botões só de
- * emoji dividindo a largura) -> Confirmar envia pelo bot.
- * Opções do post: mídia por upload (um arquivo), botões extras só
- * desse post, reações/vote editáveis e o interruptor de legenda/
- * botões do canal. Fechar preserva o rascunho enquanto o app viver
- * (o componente fica montado, só a janela abre/fecha).
- * Agendar fica visível mas desligado: a API de agendamento atual
- * depende da sessão do PostBuilder e o executor perde grade/cores/
- * upload — ligar aqui criaria um fluxo quebrado. */
+/* Janela do "+" (Novo post), fluxo validado com o Gabriel no mock:
+ * escrever sem preview ao vivo (RichTextEditor igual ao das
+ * legendas) -> Publicar abre a confirmação como tela do Telegram
+ * -> Confirmar envia pelo bot. Agendar abre o painel de horário e
+ * confirma na mesma tela do Telegram. O código PostBuilder é ação
+ * discreta no preview e na tela de sucesso (nunca no rodapé de
+ * escrever); some ao sair do preview/fechar e só volta pelo botão.
+ * Botões extras vivem em linhas de 1 a 3 (arrastar junta/separa,
+ * toque curto edita). Fechar preserva o rascunho enquanto o app
+ * viver (o componente fica montado, só a janela abre/fecha). */
 
 const MAX_EXTRA_BUTTONS = 20;
+const MAX_PER_ROW = 3;
 const VOTE_SLOTS = 5;
 const MAX_PHOTO_BYTES = 10 << 20;
 const MAX_MEDIA_BYTES = 50 << 20;
 const QUICK_EMOJIS = ["😀", "😂", "❤️", "🔥", "👍", "🎉", "😍", "👏", "💯", "⭐", "🥰", "🤩"];
 
 type ButtonStyle = "" | "primary" | "success" | "danger";
+type Step = "compose" | "confirm" | "schedule" | "scheduleConfirm" | "success";
 
 const STYLE_OPTIONS: { id: ButtonStyle; label: string; bg: string }[] = [
   { id: "", label: "Padrão", bg: "var(--surface-soft)" },
@@ -51,9 +74,11 @@ const STYLE_OPTIONS: { id: ButtonStyle; label: string; bg: string }[] = [
 ];
 
 interface ExtraButton {
+  id: string;
   name: string;
   url: string;
   style: ButtonStyle;
+  row: number;
 }
 
 function buttonColors(style: string | undefined): React.CSSProperties {
@@ -66,38 +91,6 @@ function buttonColors(style: string | undefined): React.CSSProperties {
       return { background: "#e83e3e", color: "#fff" };
     default:
       return { background: "var(--surface-soft)", color: "var(--text)" };
-  }
-}
-
-/** Mesmo tratamento de URL da aba Botões/dashboard antiga. */
-function processUrl(url: string): string {
-  const u = url.trim();
-  const lower = u.toLowerCase();
-  if (u.startsWith("@")) return `https://t.me/${u.slice(1).replace(/^\/+/, "")}`;
-  if (lower.startsWith("t.me/")) return `https://t.me/${u.slice(5).replace(/^\/+/, "")}`;
-  if (lower.startsWith("telegram.me/"))
-    return `https://t.me/${u.slice("telegram.me/".length).replace(/^\/+/, "")}`;
-  if (!u.includes("://") && u.includes(".")) return `https://${u}`;
-  return u;
-}
-
-function validUrl(url: string): boolean {
-  const u = processUrl(url);
-  if (!u) return false;
-  try {
-    const parsed = new URL(u);
-    if (parsed.protocol === "tg:") return true;
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    if (!parsed.hostname) return false;
-    if (
-      (parsed.hostname === "t.me" || parsed.hostname === "telegram.me") &&
-      !parsed.pathname.replace(/\//g, "")
-    ) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -139,6 +132,46 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
 }
 
+/** Agrupa extras por linha preservando a ordem dentro da linha. */
+function groupExtras(extras: ExtraButton[]): ExtraButton[][] {
+  const rows = new Map<number, ExtraButton[]>();
+  for (const extra of extras) {
+    const row = rows.get(extra.row) ?? [];
+    row.push(extra);
+    rows.set(extra.row, row);
+  }
+  return [...rows.entries()].sort(([a], [b]) => a - b).map(([, row]) => row);
+}
+
+/** Achata as linhas de volta, renumerando row 0-based sem buracos. */
+function flattenRows(rows: ExtraButton[][]): ExtraButton[] {
+  return rows.flatMap((row, rowIndex) => row.map((extra) => ({ ...extra, row: rowIndex })));
+}
+
+function defaultScheduleChoice(): ScheduleChoice {
+  const tomorrow = addDays(new Date(), 1);
+  return {
+    type: "once",
+    date: toDateInputValue(tomorrow),
+    time: "09:00",
+    weekday: tomorrow.getDay(),
+  };
+}
+
+interface PostSnapshot {
+  channelId: number;
+  payload: PostPayload;
+  media: File | null;
+  fingerprint: string;
+}
+
+interface SuccessInfo {
+  kind: "published" | "scheduled";
+  summary?: string;
+  code: string | null;
+  snapshot: PostSnapshot;
+}
+
 interface Props {
   open: boolean;
   authenticated: boolean;
@@ -146,6 +179,8 @@ interface Props {
   /** Canal aberto na dashboard; o seletor começa nele. */
   selectedChannelId: number | null;
   onClose: () => void;
+  /** Depois de agendar: overview/lista recarregam os agendamentos. */
+  onSchedulesChanged?: () => void;
 }
 
 export function PostComposerSheet({
@@ -154,8 +189,9 @@ export function PostComposerSheet({
   channels,
   selectedChannelId,
   onClose,
+  onSchedulesChanged,
 }: Props) {
-  const [step, setStep] = useState<"compose" | "confirm">("compose");
+  const [step, setStep] = useState<Step>("compose");
   const [channelId, setChannelId] = useState<number | null>(null);
   const [details, setDetails] = useState<Record<number, ChannelDTO>>({});
   const [detailLoading, setDetailLoading] = useState(false);
@@ -166,35 +202,49 @@ export function PostComposerSheet({
   const [media, setMedia] = useState<File | null>(null);
   const [mediaUrl, setMediaUrl] = useState("");
   const [extras, setExtras] = useState<ExtraButton[]>([]);
-  const [extraFormOpen, setExtraFormOpen] = useState(false);
-  const [extraName, setExtraName] = useState("");
-  const [extraUrl, setExtraUrl] = useState("");
-  const [extraStyle, setExtraStyle] = useState<ButtonStyle>("");
   const [reactionsEnabled, setReactionsEnabled] = useState(true);
   const [reactionSlots, setReactionSlots] = useState<string[]>(() => slotsFrom(undefined));
   const reactionsTouched = useRef(false);
   const [useChannel, setUseChannel] = useState(true);
   const [emojiOpen, setEmojiOpen] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [scheduleChoice, setScheduleChoice] = useState<ScheduleChoice>(defaultScheduleChoice);
+  // Remonta editor/extras ao limpar o rascunho (histórico/form zerados).
+  const [draftKey, setDraftKey] = useState(0);
+
+  // Código PostBuilder: escondido por padrão, só aparece pelo botão
+  // no preview/sucesso; conteúdo igual reusa, alterado gera novo.
+  const [pbCode, setPbCode] = useState<{ code: string; fingerprint: string } | null>(null);
+  const [pbVisible, setPbVisible] = useState(false);
+  const [pbLoading, setPbLoading] = useState(false);
+  const [successInfo, setSuccessInfo] = useState<SuccessInfo | null>(null);
 
   const photoInput = useRef<HTMLInputElement>(null);
   const videoInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const textRef = useRef<HTMLTextAreaElement>(null);
+  const insertTextRef = useRef<((text: string) => void) | null>(null);
+  const wasOpen = useRef(false);
 
-  // Abrir volta pro passo de escrever; o canal começa no aberto
-  // (ou no primeiro da lista) se ainda não houver escolha no rascunho.
+  // Abrir volta pro passo de escrever (código escondido); o canal
+  // começa no aberto (ou no primeiro) se o rascunho não tiver escolha.
   useEffect(() => {
-    if (!open) return;
-    setStep("compose");
-    setChannelMenuOpen(false);
-    setChannelId((current) => {
-      if (current && channels.some((c) => c.id === current)) return current;
-      if (selectedChannelId && channels.some((c) => c.id === selectedChannelId)) {
-        return selectedChannelId;
-      }
-      return channels[0]?.id ?? null;
-    });
+    if (open && !wasOpen.current) {
+      setStep("compose");
+      setChannelMenuOpen(false);
+      setPbVisible(false);
+      setSuccessInfo(null);
+      // Detalhe fresco a cada abertura: legenda/botões/reações do
+      // preview refletem edições feitas nas abas.
+      setDetails({});
+      setChannelId((current) => {
+        if (current && channels.some((c) => c.id === current)) return current;
+        if (selectedChannelId && channels.some((c) => c.id === selectedChannelId)) {
+          return selectedChannelId;
+        }
+        return channels[0]?.id ?? null;
+      });
+    }
+    wasOpen.current = open;
   }, [open, channels, selectedChannelId]);
 
   const channel: ChannelDTO | null = useMemo(() => {
@@ -243,11 +293,112 @@ export function PostComposerSheet({
     return () => URL.revokeObjectURL(url);
   }, [media]);
 
+  // Linhas do preview: grade do canal (positionY/X) e depois extras.
+  const previewRows: PreviewButton[][] = useMemo(() => {
+    const channelButtons: ButtonDTO[] = useChannel ? (channel?.buttons ?? []) : [];
+    const byRow = new Map<number, ButtonDTO[]>();
+    for (const button of channelButtons) {
+      const row = byRow.get(button.positionY) ?? [];
+      row.push(button);
+      byRow.set(button.positionY, row);
+    }
+    const channelRows = [...byRow.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, row]) =>
+        [...row]
+          .sort((a, b) => a.positionX - b.positionX)
+          .map((b) => ({ name: b.nameButton, url: b.buttonUrl, style: b.style })),
+      );
+    const extraRows = groupExtras(extras).map((row) =>
+      row.map((b) => ({ name: b.name, url: b.url, style: b.style || undefined })),
+    );
+    return [...channelRows, ...extraRows];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel, useChannel, extras]);
+
+
   if (!open) return null;
 
   const reactions = reactionSlots.filter(Boolean);
   const caption = useChannel ? (channel?.defaultCaption?.caption ?? "") : "";
-  const channelButtons: ButtonDTO[] = useChannel ? (channel?.buttons ?? []) : [];
+
+  const mediaKind = !media
+    ? null
+    : media.type.startsWith("image/") && media.type !== "image/gif"
+      ? "photo"
+      : media.type.startsWith("video/")
+        ? "video"
+        : "document";
+
+  const buildPayload = (): PostPayload => ({
+    text: text.trim(),
+    useChannelCaptionButtons: useChannel,
+    extraButtons: extras.map((b) => ({
+      nameButton: b.name,
+      buttonUrl: b.url,
+      style: b.style || undefined,
+      row: b.row,
+    })),
+    reactionsEnabled,
+    reactions: reactionsEnabled ? reactions : [],
+  });
+
+  const snapshot = (): PostSnapshot | null => {
+    if (!channel) return null;
+    const payload = buildPayload();
+    return {
+      channelId: channel.id,
+      payload,
+      media,
+      fingerprint: JSON.stringify({
+        channelId: channel.id,
+        payload,
+        media: media ? [media.name, media.size, media.lastModified] : null,
+      }),
+    };
+  };
+
+  /** Gera (ou reusa, se o conteúdo não mudou) o código PostBuilder. */
+  const generateCode = async (snap: PostSnapshot): Promise<string> => {
+    if (pbCode && pbCode.fingerprint === snap.fingerprint) return pbCode.code;
+    const session = await createPostBuilderCode(snap.channelId, snap.payload, snap.media);
+    setPbCode({ code: session.code, fingerprint: snap.fingerprint });
+    return session.code;
+  };
+
+  const showCode = async () => {
+    const snap = snapshot();
+    if (!snap || pbLoading) return;
+    setPbLoading(true);
+    try {
+      await generateCode(snap);
+      setPbVisible(true);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar o código.");
+    } finally {
+      setPbLoading(false);
+    }
+  };
+
+  const copyCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast.success("Código copiado");
+    } catch {
+      toast.error("Não foi possível copiar o código.");
+    }
+  };
+
+  const handleClose = () => {
+    // Fechar esconde o código; reabrir mostra só o botão de novo.
+    setPbVisible(false);
+    onClose();
+  };
+
+  const backToCompose = () => {
+    setPbVisible(false);
+    setStep("compose");
+  };
 
   const pickMedia = (file: File | undefined) => {
     if (!file) return;
@@ -262,135 +413,258 @@ export function PostComposerSheet({
     setMedia(file);
   };
 
-  const addExtra = () => {
-    const name = extraName.trim();
-    if (!name) {
-      toast.error("Dê um nome ao botão extra.");
-      return;
-    }
-    if (!validUrl(extraUrl)) {
-      toast.error("URL do botão extra inválida.");
-      return;
-    }
-    if (extras.length >= MAX_EXTRA_BUTTONS) {
-      toast.error(`Máximo de ${MAX_EXTRA_BUTTONS} botões extras por post.`);
-      return;
-    }
-    setExtras((prev) => [...prev, { name, url: processUrl(extraUrl), style: extraStyle }]);
-    setExtraName("");
-    setExtraUrl("");
-    setExtraStyle("");
-    setExtraFormOpen(false);
-  };
-
-  const goConfirm = () => {
+  const validatePost = (): boolean => {
     if (!channel) {
       toast.error("Selecione um canal para publicar.");
-      return;
+      return false;
     }
     if (!text.trim() && !media) {
       toast.error("Escreva um texto ou anexe uma mídia para publicar.");
-      return;
+      return false;
     }
-    setStep("confirm");
+    return true;
+  };
+
+  const clearDraft = () => {
+    setText("");
+    setMedia(null);
+    setExtras([]);
+    setScheduleChoice(defaultScheduleChoice());
+    reactionsTouched.current = false;
+    setDraftKey((k) => k + 1);
+  };
+
+  /** Código da tela de sucesso: reusa o já gerado se o conteúdo é o
+   * mesmo; senão pede um novo. Erro vira toast e não trava nada. */
+  const successCode = async (snap: PostSnapshot): Promise<string | null> => {
+    try {
+      return await generateCode(snap);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar o código.");
+      return null;
+    }
   };
 
   const publish = async () => {
-    if (!channel || publishing) return;
-    const payload: PublishPostRequest = {
-      text: text.trim(),
-      useChannelCaptionButtons: useChannel,
-      extraButtons: extras.map((b) => ({
-        nameButton: b.name,
-        buttonUrl: b.url,
-        style: b.style || undefined,
-      })),
-      reactionsEnabled,
-      reactions: reactionsEnabled ? reactions : [],
-    };
-    setPublishing(true);
+    const snap = snapshot();
+    if (!snap || !channel || busy) return;
+    setBusy(true);
     try {
-      await publishPost(channel.id, payload, media);
+      await publishPost(snap.channelId, snap.payload, snap.media);
       toast.success(`Post publicado no canal ${channel.title || ""}.`.trim());
-      // Limpa o post enviado; canal e interruptores ficam pro próximo.
-      setText("");
-      setMedia(null);
-      setExtras([]);
-      reactionsTouched.current = false;
-      onClose();
+      const code = await successCode(snap);
+      setSuccessInfo({ kind: "published", code, snapshot: snap });
+      setPbVisible(false);
+      clearDraft();
+      setStep("success");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao publicar o post.");
     } finally {
-      setPublishing(false);
+      setBusy(false);
     }
   };
 
-  const mediaKind = !media
-    ? null
-    : media.type.startsWith("image/") && media.type !== "image/gif"
-      ? "photo"
-      : media.type.startsWith("video/")
-        ? "video"
-        : "document";
+  const scheduleWhen = parseDateTime(scheduleChoice.date, scheduleChoice.time);
+  const scheduleInvalid =
+    scheduleChoice.type === "once"
+      ? !scheduleWhen || scheduleWhen.getTime() <= Date.now()
+      : !scheduleChoice.time;
+  const scheduleSummary = formatScheduleChoice(scheduleChoice);
+
+  const confirmSchedule = async () => {
+    const snap = snapshot();
+    if (!snap || busy || scheduleInvalid) return;
+    const payload: PostPayload = {
+      ...snap.payload,
+      schedule: {
+        type: scheduleChoice.type,
+        ...(scheduleChoice.type === "once" && scheduleWhen
+          ? { scheduledAt: scheduleWhen.toISOString() }
+          : { scheduleTime: scheduleChoice.time }),
+        ...(scheduleChoice.type === "weekly" ? { weekday: scheduleChoice.weekday } : {}),
+      },
+    };
+    setBusy(true);
+    try {
+      await schedulePost(snap.channelId, payload, snap.media);
+      toast.success("Post agendado");
+      onSchedulesChanged?.();
+      const code = await successCode(snap);
+      setSuccessInfo({ kind: "scheduled", summary: scheduleSummary, code, snapshot: snap });
+      setPbVisible(false);
+      clearDraft();
+      setStep("success");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao agendar o post.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retrySuccessCode = async () => {
+    if (!successInfo || pbLoading) return;
+    setPbLoading(true);
+    try {
+      const code = await generateCode(successInfo.snapshot);
+      setSuccessInfo({ ...successInfo, code });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar o código.");
+    } finally {
+      setPbLoading(false);
+    }
+  };
+
+  const title =
+    step === "compose"
+      ? "Novo post"
+      : step === "confirm"
+        ? "Confirmar envio"
+        : step === "schedule" || step === "scheduleConfirm"
+          ? "Agendar post"
+          : successInfo?.kind === "scheduled"
+            ? "Post agendado"
+            : "Post publicado";
+  const subtitle =
+    step === "confirm" && channel
+      ? `Enviar para o canal ${channel.title || "sem nome"}?`
+      : step === "scheduleConfirm"
+        ? `Agendar para ${scheduleSummary}?`
+        : step === "schedule" && channel
+          ? `Canal ${channel.title || "sem nome"}`
+          : undefined;
+
+  const footer =
+    step === "compose" ? (
+      <div className="grid grid-cols-[1fr_1.4fr] gap-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            if (validatePost()) setStep("schedule");
+          }}
+          className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--text)] active:scale-[0.99]"
+        >
+          <CalendarClock size={19} />
+          Agendar
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (!validatePost()) return;
+            setPbVisible(false);
+            setStep("confirm");
+          }}
+          className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99]"
+        >
+          <Send size={19} />
+          Publicar
+        </button>
+      </div>
+    ) : step === "confirm" ? (
+      <div className="grid grid-cols-[1fr_1.6fr] gap-2.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={backToCompose}
+          className="flex min-h-[56px] items-center justify-center rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--text)] disabled:opacity-50"
+        >
+          Voltar
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void publish()}
+          className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99] disabled:opacity-60"
+        >
+          {busy ? <Loader2 size={19} className="animate-spin" /> : <Send size={19} />}
+          {busy ? "Enviando…" : "Confirmar e enviar"}
+        </button>
+      </div>
+    ) : step === "schedule" ? (
+      <div className="grid grid-cols-[1fr_1.6fr] gap-2.5">
+        <button
+          type="button"
+          onClick={backToCompose}
+          className="flex min-h-[56px] items-center justify-center rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--text)]"
+        >
+          Voltar
+        </button>
+        <button
+          type="button"
+          disabled={scheduleInvalid}
+          onClick={() => {
+            setPbVisible(false);
+            setStep("scheduleConfirm");
+          }}
+          className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99] disabled:opacity-50"
+        >
+          <CalendarClock size={19} />
+          Confirmar horário
+        </button>
+      </div>
+    ) : step === "scheduleConfirm" ? (
+      <div className="grid grid-cols-[1fr_1.6fr] gap-2.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            // Voltar preserva post e horário; código some de novo.
+            setPbVisible(false);
+            setStep("schedule");
+          }}
+          className="flex min-h-[56px] items-center justify-center rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--text)] disabled:opacity-50"
+        >
+          Voltar
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void confirmSchedule()}
+          className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99] disabled:opacity-60"
+        >
+          {busy ? <Loader2 size={19} className="animate-spin" /> : <CalendarClock size={19} />}
+          {busy ? "Agendando…" : "Confirmar agendamento"}
+        </button>
+      </div>
+    ) : (
+      <button
+        type="button"
+        onClick={handleClose}
+        className="flex min-h-[56px] w-full items-center justify-center rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99]"
+      >
+        Fechar
+      </button>
+    );
+
+  const preview = channel && (
+    <div className="flex flex-col gap-4">
+      <TelegramPreview
+        channel={channel}
+        text={text.trim()}
+        caption={caption}
+        media={
+          media && mediaKind
+            ? {
+                kind: mediaKind,
+                url: mediaUrl,
+                name: media.name,
+                sizeLabel: formatBytes(media.size),
+              }
+            : null
+        }
+        buttonRows={previewRows}
+        reactions={reactionsEnabled ? reactions : []}
+      />
+      <PostBuilderCode
+        code={pbVisible ? (pbCode?.code ?? null) : null}
+        loading={pbLoading}
+        onGenerate={() => void showCode()}
+        onCopy={(code) => void copyCode(code)}
+      />
+    </div>
+  );
 
   return (
-    <BottomSheet
-      ariaLabel={step === "compose" ? "Novo post" : "Confirmar envio"}
-      title={step === "compose" ? "Novo post" : "Confirmar envio"}
-      subtitle={
-        step === "confirm" && channel
-          ? `Enviar para o canal ${channel.title || "sem nome"}?`
-          : undefined
-      }
-      onClose={onClose}
-      footer={
-        step === "compose" ? (
-          <div className="grid grid-cols-[1fr_1.4fr] gap-2.5">
-            <button
-              type="button"
-              aria-disabled="true"
-              onClick={() =>
-                toast.info(
-                  "Agendar pela janela do + ainda não está ligado: a API de agendamento depende da sessão do PostBuilder.",
-                )
-              }
-              className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--dim)] opacity-70"
-            >
-              <CalendarClock size={19} />
-              Agendar
-            </button>
-            <button
-              type="button"
-              onClick={goConfirm}
-              className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99]"
-            >
-              <Send size={19} />
-              Publicar
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-[1fr_1.6fr] gap-2.5">
-            <button
-              type="button"
-              disabled={publishing}
-              onClick={() => setStep("compose")}
-              className="flex min-h-[56px] items-center justify-center rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--text)] disabled:opacity-50"
-            >
-              Voltar
-            </button>
-            <button
-              type="button"
-              disabled={publishing}
-              onClick={() => void publish()}
-              className="flex min-h-[56px] items-center justify-center gap-2 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99] disabled:opacity-60"
-            >
-              {publishing ? <Loader2 size={19} className="animate-spin" /> : <Send size={19} />}
-              {publishing ? "Enviando…" : "Confirmar e enviar"}
-            </button>
-          </div>
-        )
-      }
-    >
+    <BottomSheet ariaLabel={title} title={title} subtitle={subtitle} onClose={handleClose} footer={footer} resetScrollKey={step}>
       {!authenticated ? (
         <p className="rounded-[18px] bg-[var(--surface-soft)] px-5 py-4 text-sm font-semibold leading-relaxed text-[var(--dim)]">
           Abra a dashboard pelo Telegram para publicar nos seus canais.
@@ -400,7 +674,33 @@ export function PostComposerSheet({
           Nenhum canal conectado ainda. Adicione o bot como administrador de um canal para
           publicar por aqui.
         </p>
-      ) : step === "compose" ? (
+      ) : step === "success" && successInfo ? (
+        <div className="flex flex-col items-center gap-4 pt-2 text-center">
+          <span className="flex size-16 items-center justify-center rounded-full bg-[var(--success-bg)] text-[var(--success-accent)]">
+            <Check size={32} strokeWidth={2.5} />
+          </span>
+          <div>
+            <p className="text-lg font-black text-[var(--text)]">
+              {successInfo.kind === "scheduled" ? "Post agendado" : "Post publicado"}
+            </p>
+            {successInfo.summary && (
+              <p className="mt-1 font-semibold text-[var(--dim)]">{successInfo.summary}</p>
+            )}
+          </div>
+          <div className="w-full text-left">
+            <PostBuilderCode
+              code={successInfo.code}
+              loading={pbLoading}
+              onGenerate={() => void retrySuccessCode()}
+              onCopy={(code) => void copyCode(code)}
+            />
+          </div>
+        </div>
+      ) : step === "confirm" || step === "scheduleConfirm" ? (
+        preview
+      ) : step === "schedule" ? (
+        <SchedulePanel choice={scheduleChoice} onChange={setScheduleChoice} invalid={scheduleInvalid} />
+      ) : (
         <div className="flex flex-col gap-5">
           {/* Seletor de canal */}
           <div className="relative">
@@ -448,14 +748,15 @@ export function PostComposerSheet({
             )}
           </div>
 
-          {/* Texto do post */}
-          <textarea
-            ref={textRef}
+          {/* Texto do post: mesmo editor das legendas, sem autofocus */}
+          <RichTextEditor
+            key={`editor-${draftKey}`}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={setText}
+            rows={6}
             placeholder="Escreva seu post..."
-            rows={5}
-            className="w-full resize-none rounded-[20px] bg-[var(--surface-soft)] px-5 py-4 text-base font-semibold leading-relaxed text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
+            ariaLabel="Texto do post"
+            insertRef={insertTextRef}
           />
 
           {/* Mídia anexada */}
@@ -543,8 +844,9 @@ export function PostComposerSheet({
                   type="button"
                   aria-label={`Inserir ${emoji}`}
                   onClick={() => {
-                    setText((prev) => prev + emoji);
-                    textRef.current?.focus();
+                    // Insere no cursor do editor; sem editor, no fim.
+                    if (insertTextRef.current) insertTextRef.current(emoji);
+                    else setText((prev) => prev + emoji);
                   }}
                   className="flex size-11 items-center justify-center rounded-full bg-[var(--surface-soft)] text-xl active:scale-95"
                 >
@@ -554,99 +856,8 @@ export function PostComposerSheet({
             </div>
           )}
 
-          {/* Botões extras só desse post */}
-          <section aria-label="Botões extras" className="flex flex-col gap-3">
-            <h4 className="font-black text-[var(--text)]">Botões extras</h4>
-            {extras.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {extras.map((extra, i) => (
-                  <span
-                    key={`${extra.name}-${i}`}
-                    className="flex items-center gap-2 rounded-full py-2 pl-4 pr-2 text-sm font-extrabold"
-                    style={buttonColors(extra.style)}
-                  >
-                    <span className="max-w-40 truncate">{extra.name}</span>
-                    <button
-                      type="button"
-                      aria-label={`Remover botão extra ${extra.name}`}
-                      onClick={() => setExtras((prev) => prev.filter((_, j) => j !== i))}
-                      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-black/15 active:scale-90"
-                    >
-                      <X size={13} strokeWidth={2.5} />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            {extraFormOpen ? (
-              <div className="flex flex-col gap-2.5 rounded-[18px] bg-[var(--surface-soft)] p-4">
-                <input
-                  type="text"
-                  value={extraName}
-                  onChange={(e) => setExtraName(e.target.value)}
-                  placeholder="Nome do botão"
-                  maxLength={64}
-                  className="min-h-[50px] w-full rounded-[14px] bg-[var(--surface)] px-4 font-semibold text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
-                />
-                <input
-                  type="url"
-                  inputMode="url"
-                  value={extraUrl}
-                  onChange={(e) => setExtraUrl(e.target.value)}
-                  placeholder="URL (https://... ou @canal)"
-                  className="min-h-[50px] w-full rounded-[14px] bg-[var(--surface)] px-4 font-semibold text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
-                />
-                <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Cor do botão extra">
-                  {STYLE_OPTIONS.map((option) => (
-                    <button
-                      key={option.id || "padrao"}
-                      type="button"
-                      role="radio"
-                      aria-checked={extraStyle === option.id}
-                      onClick={() => setExtraStyle(option.id)}
-                      className={`flex min-h-[42px] items-center gap-2 rounded-full px-4 text-sm font-extrabold text-[var(--text)] ${
-                        extraStyle === option.id
-                          ? "ring-2 ring-[var(--accent)]"
-                          : "ring-1 ring-[var(--border)]"
-                      }`}
-                    >
-                      <span
-                        aria-hidden
-                        className="size-4 shrink-0 rounded-full ring-1 ring-black/10"
-                        style={{ background: option.bg }}
-                      />
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setExtraFormOpen(false)}
-                    className="min-h-[50px] rounded-full bg-[var(--surface)] font-extrabold text-[var(--text)]"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={addExtra}
-                    className="min-h-[50px] rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)]"
-                  >
-                    Adicionar
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setExtraFormOpen(true)}
-                className="flex min-h-[50px] items-center justify-center gap-2 rounded-full border-2 border-dashed border-[var(--border)] font-extrabold text-[var(--dim)] active:scale-[0.99]"
-              >
-                <Plus size={18} />
-                Adicionar botão
-              </button>
-            )}
-          </section>
+          {/* Botões extras só desse post, em linhas de 1 a 3 */}
+          <ExtraButtonsEditor key={`extras-${draftKey}`} extras={extras} onChange={setExtras} />
 
           {/* Reações / Vote desse post */}
           <section aria-label="Reações / Vote" className="flex flex-col gap-3">
@@ -724,20 +935,6 @@ export function PostComposerSheet({
             <Switch label="Usar legenda e botões do canal" checked={useChannel} onChange={setUseChannel} />
           </div>
         </div>
-      ) : (
-        channel && (
-          <TelegramPostPreview
-            channel={channel}
-            text={text.trim()}
-            caption={caption}
-            media={media}
-            mediaUrl={mediaUrl}
-            mediaKind={mediaKind}
-            channelButtons={channelButtons}
-            extras={extras}
-            reactions={reactionsEnabled ? reactions : []}
-          />
-        )
       )}
     </BottomSheet>
   );
@@ -801,133 +998,598 @@ function Switch({
   );
 }
 
-/* Representação fiel da postagem do canal no Telegram: bolha com o
- * nome do canal, mídia, texto e só o conteúdo da legenda embaixo,
- * visualizações/horário no canto; botões inline colados em linhas
- * ocupando a largura e reações como botões só de emoji dividindo a
- * largura conforme a quantidade. */
-function TelegramPostPreview({
-  channel,
-  text,
-  caption,
-  media,
-  mediaUrl,
-  mediaKind,
-  channelButtons,
-  extras,
-  reactions,
+/* Ação discreta do código PostBuilder: botão pequeno; gerado,
+ * mostra o código com Copiar e a instrução de uso. */
+function PostBuilderCode({
+  code,
+  loading,
+  onGenerate,
+  onCopy,
 }: {
-  channel: ChannelDTO;
-  text: string;
-  caption: string;
-  media: File | null;
-  mediaUrl: string;
-  mediaKind: "photo" | "video" | "document" | null;
-  channelButtons: ButtonDTO[];
-  extras: ExtraButton[];
-  reactions: string[];
+  code: string | null;
+  loading: boolean;
+  onGenerate: () => void;
+  onCopy: (code: string) => void;
 }) {
-  const rows = useMemo(() => {
-    const byRow = new Map<number, ButtonDTO[]>();
-    for (const button of channelButtons) {
-      const row = byRow.get(button.positionY) ?? [];
-      row.push(button);
-      byRow.set(button.positionY, row);
-    }
-    return [...byRow.entries()]
-      .sort(([a], [b]) => a - b)
-      .map(([, row]) => [...row].sort((a, b) => a.positionX - b.positionX));
-  }, [channelButtons]);
+  if (!code) {
+    return (
+      <button
+        type="button"
+        disabled={loading}
+        onClick={onGenerate}
+        className="flex min-h-[44px] items-center gap-2 self-start rounded-full bg-[var(--surface-soft)] px-4 text-sm font-extrabold text-[var(--dim)] active:scale-95 disabled:opacity-60"
+      >
+        {loading ? <Loader2 size={16} className="animate-spin" /> : <Code2 size={16} />}
+        {loading ? "Gerando código…" : "Código PostBuilder"}
+      </button>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2.5 rounded-[18px] bg-[var(--surface-soft)] p-4">
+      <div className="flex items-center gap-2.5">
+        <code className="min-w-0 flex-1 select-all truncate font-mono text-base font-bold text-[var(--text)]">
+          {code}
+        </code>
+        <button
+          type="button"
+          onClick={() => onCopy(code)}
+          className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-sm font-extrabold text-[var(--on-accent)] active:scale-95"
+        >
+          <Copy size={15} />
+          Copiar
+        </button>
+      </div>
+      <p className="text-sm font-semibold leading-relaxed text-[var(--dim)]">
+        Cole em qualquer chat do Telegram para enviar este post
+      </p>
+    </div>
+  );
+}
 
-  const time = new Date().toLocaleTimeString("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+/* Painel Agendar: tipo Uma vez/Diário/Semanal, atalhos, data/hora
+ * nativos e resumo legível. Data passada: caixa vermelha, sem
+ * texto de erro, e o Confirmar horário fica bloqueado. */
+function SchedulePanel({
+  choice,
+  onChange,
+  invalid,
+}: {
+  choice: ScheduleChoice;
+  onChange: (choice: ScheduleChoice) => void;
+  invalid: boolean;
+}) {
+  const shortcut = (date: Date) =>
+    onChange({
+      type: "once",
+      date: toDateInputValue(date),
+      time: toTimeInputValue(date),
+      weekday: date.getDay(),
+    });
+
+  const shortcuts: { label: string; date: () => Date }[] = [
+    { label: "Em 1 hora", date: () => new Date(Date.now() + 60 * 60 * 1000) },
+    {
+      label: "Amanhã 9h",
+      date: () => {
+        const d = addDays(new Date(), 1);
+        d.setHours(9, 0, 0, 0);
+        return d;
+      },
+    },
+    {
+      label: "Hoje 19h",
+      date: () => {
+        const d = new Date();
+        d.setHours(19, 0, 0, 0);
+        return d;
+      },
+    },
+  ];
+
+  const types: { id: ScheduleChoice["type"]; label: string }[] = [
+    { id: "once", label: "Uma vez" },
+    { id: "daily", label: "Diário" },
+    { id: "weekly", label: "Semanal" },
+  ];
+
+  const inputClass = (red: boolean) =>
+    `min-h-[56px] w-full rounded-[16px] bg-[var(--surface-soft)] px-4 font-bold text-[var(--text)] outline-none ${
+      red
+        ? "ring-2 ring-[var(--error-accent)] focus:ring-2 focus:ring-[var(--error-accent)]"
+        : "focus:ring-2 focus:ring-[var(--accent)]"
+    }`;
 
   return (
-    <div aria-label="Como o post fica no Telegram" className="flex flex-col gap-1.5">
-      <div className="rounded-[18px] bg-[var(--surface-soft)] px-4 py-3.5">
-        <p className="truncate font-extrabold leading-snug text-[var(--accent)]">
-          {channel.title || "Canal sem nome"}
-        </p>
-        {media && mediaKind === "photo" && mediaUrl && (
-          <img
-            src={mediaUrl}
-            alt=""
-            className="mt-2.5 max-h-72 w-full rounded-[12px] object-cover"
-          />
-        )}
-        {media && mediaKind === "video" && mediaUrl && (
-          <video src={mediaUrl} controls className="mt-2.5 max-h-72 w-full rounded-[12px]" />
-        )}
-        {media && mediaKind === "document" && (
-          <div className="mt-2.5 flex items-center gap-3 rounded-[12px] bg-[var(--surface)] p-3">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)]">
-              <FileText size={20} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-extrabold text-[var(--text)]">{media.name}</span>
-              <span className="block text-sm font-semibold text-[var(--dim)]">
-                {formatBytes(media.size)}
-              </span>
-            </span>
-          </div>
-        )}
-        {text && (
-          <p className="mt-1.5 whitespace-pre-wrap break-words font-semibold leading-relaxed text-[var(--text)]">
-            {text}
-          </p>
-        )}
-        {caption.trim() && (
-          <div
-            className={`whitespace-pre-wrap break-words font-semibold leading-relaxed text-[var(--text)] ${
-              text || media ? "mt-3" : "mt-1.5"
+    <div className="flex flex-col gap-5">
+      <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Tipo de agendamento">
+        {types.map((type) => (
+          <button
+            key={type.id}
+            type="button"
+            role="radio"
+            aria-checked={choice.type === type.id}
+            onClick={() => onChange({ ...choice, type: type.id })}
+            className={`min-h-[52px] rounded-full font-extrabold active:scale-[0.98] ${
+              choice.type === type.id
+                ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                : "bg-[var(--surface-soft)] text-[var(--text)]"
             }`}
           >
-            <CaptionPreview text={caption} emptyText="" />
-          </div>
-        )}
-        <p className="mt-2 flex items-center justify-end gap-1.5 text-xs font-semibold text-[var(--dim)]">
-          <Eye size={14} aria-hidden />
-          <span>0</span>
-          <span>{time}</span>
-        </p>
+            {type.label}
+          </button>
+        ))}
       </div>
 
-      {rows.map((row, i) => (
-        <div key={`canal-${i}`} className="flex gap-1.5">
-          {row.map((button) => (
-            <span
-              key={button.buttonId}
-              className="flex min-h-[48px] min-w-0 flex-1 items-center justify-center truncate rounded-[12px] px-3 text-center font-extrabold"
-              style={buttonColors(button.style)}
+      <div className="flex flex-wrap gap-2" aria-label="Atalhos de horário">
+        {shortcuts.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            onClick={() => shortcut(item.date())}
+            className="min-h-[44px] rounded-full bg-[var(--surface-soft)] px-4 text-sm font-extrabold text-[var(--accent)] active:scale-95"
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {choice.type === "weekly" && (
+        <div className="grid grid-cols-7 gap-1.5" role="radiogroup" aria-label="Dia da semana">
+          {WEEKDAY_SHORT.map((label, weekday) => (
+            <button
+              key={label}
+              type="button"
+              role="radio"
+              aria-checked={choice.weekday === weekday}
+              onClick={() => onChange({ ...choice, weekday })}
+              className={`min-h-[48px] rounded-full text-sm font-extrabold active:scale-95 ${
+                choice.weekday === weekday
+                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                  : "bg-[var(--surface-soft)] text-[var(--text)]"
+              }`}
             >
-              <span className="truncate">{button.nameButton}</span>
-            </span>
-          ))}
-        </div>
-      ))}
-      {extras.map((extra, i) => (
-        <span
-          key={`extra-${i}`}
-          className="flex min-h-[48px] items-center justify-center truncate rounded-[12px] px-3 text-center font-extrabold"
-          style={buttonColors(extra.style)}
-        >
-          <span className="truncate">{extra.name}</span>
-        </span>
-      ))}
-      {reactions.length > 0 && (
-        <div className="flex gap-1.5" aria-label="Reações do post">
-          {reactions.map((emoji, i) => (
-            <span
-              key={`${emoji}-${i}`}
-              className="flex min-h-[48px] min-w-0 flex-1 items-center justify-center rounded-[12px] bg-[var(--surface-soft)] text-[22px] leading-none"
-            >
-              {emoji}
-            </span>
+              {label}
+            </button>
           ))}
         </div>
       )}
+
+      <div className={choice.type === "once" ? "grid grid-cols-2 gap-2.5" : undefined}>
+        {choice.type === "once" && (
+          <label className="block">
+            <span className="mb-2 block text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">
+              Data
+            </span>
+            <input
+              type="date"
+              value={choice.date}
+              aria-label="Data do agendamento"
+              aria-invalid={invalid || undefined}
+              onChange={(e) => onChange({ ...choice, date: e.target.value })}
+              className={inputClass(invalid)}
+            />
+          </label>
+        )}
+        <label className="block">
+          <span className="mb-2 block text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">
+            Hora
+          </span>
+          <input
+            type="time"
+            value={choice.time}
+            aria-label="Hora do agendamento"
+            aria-invalid={invalid || undefined}
+            onChange={(e) => onChange({ ...choice, time: e.target.value })}
+            className={inputClass(invalid)}
+          />
+        </label>
+      </div>
+
+      <p className="flex items-center gap-2.5 rounded-[16px] bg-[var(--surface-soft)] px-4 py-3.5 font-extrabold text-[var(--text)]">
+        <CalendarClock size={19} className="shrink-0 text-[var(--accent)]" />
+        {formatScheduleChoice(choice)}
+      </p>
     </div>
+  );
+}
+
+/* ── Botões extras em linhas de 1 a 3 ─────────────────────────────
+ * Arrastar um sobre outro junta lado a lado (esquerda/direita pelo
+ * lado do dedo, máximo 3 por linha; linha cheia não encaixa),
+ * arrastar entre linhas separa/reordena, dentro da linha reordena.
+ * Clone flutuante + indicadores; o clique pós-arrasto é suprimido
+ * (toque curto é tratado no pointerup sem arrasto). Toque curto
+ * edita nome/destino/cor mantendo a posição, com Remover; o X
+ * remove direto. */
+
+type DropTarget =
+  | { type: "join"; targetId: string; side: "left" | "right" }
+  | { type: "blocked"; targetId: string }
+  | { type: "newRow"; index: number };
+
+interface ExtraDrag {
+  id: string;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  active: boolean;
+  drop: DropTarget | null;
+}
+
+function ExtraButtonsEditor({
+  extras,
+  onChange,
+}: {
+  extras: ExtraButton[];
+  onChange: (extras: ExtraButton[]) => void;
+}) {
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [destination, setDestination] = useState("");
+  const [style, setStyle] = useState<ButtonStyle>("");
+  const [drag, setDrag] = useState<ExtraDrag | null>(null);
+  const dragRef = useRef<ExtraDrag | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const rows = groupExtras(extras);
+  const draggingExtra = drag ? extras.find((b) => b.id === drag.id) : undefined;
+  const formValid = name.trim().length > 0 && destinationState(destination) === "valid";
+
+  const openAdd = () => {
+    if (extras.length >= MAX_EXTRA_BUTTONS) {
+      toast.error(`Máximo de ${MAX_EXTRA_BUTTONS} botões extras por post.`);
+      return;
+    }
+    setEditingId(null);
+    setName("");
+    setDestination("");
+    setStyle("");
+    setFormOpen(true);
+  };
+
+  const openEdit = (extra: ExtraButton) => {
+    setEditingId(extra.id);
+    setName(extra.name);
+    setDestination(displayDestination(extra.url));
+    setStyle(extra.style);
+    setFormOpen(true);
+  };
+
+  const closeForm = () => {
+    setFormOpen(false);
+    setEditingId(null);
+  };
+
+  const submitForm = () => {
+    const url = normalizeDestination(destination);
+    if (!name.trim() || !url) return;
+    if (editingId) {
+      onChange(
+        extras.map((b) =>
+          b.id === editingId ? { ...b, name: name.trim(), url, style } : b,
+        ),
+      );
+    } else {
+      const nextRow = rows.length;
+      onChange([
+        ...extras,
+        {
+          id: `extra-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          name: name.trim(),
+          url,
+          style,
+          row: nextRow,
+        },
+      ]);
+    }
+    closeForm();
+  };
+
+  const removeExtra = (id: string) => {
+    onChange(flattenRows(groupExtras(extras.filter((b) => b.id !== id))));
+    if (editingId === id) closeForm();
+  };
+
+  const applyDrop = (dragId: string, drop: DropTarget) => {
+    const currentRows = groupExtras(extras);
+    const fromRowIndex = currentRows.findIndex((row) => row.some((b) => b.id === dragId));
+    const dragged = extras.find((b) => b.id === dragId);
+    if (!dragged || fromRowIndex < 0) return;
+    const fromRowEmptied = currentRows[fromRowIndex].length === 1;
+    const without = currentRows
+      .map((row) => row.filter((b) => b.id !== dragId))
+      .filter((row) => row.length > 0);
+
+    if (drop.type === "join") {
+      const targetRowIndex = without.findIndex((row) => row.some((b) => b.id === drop.targetId));
+      if (targetRowIndex < 0 || without[targetRowIndex].length >= MAX_PER_ROW) return;
+      const targetIndex = without[targetRowIndex].findIndex((b) => b.id === drop.targetId);
+      const insertAt = targetIndex + (drop.side === "right" ? 1 : 0);
+      without[targetRowIndex] = [
+        ...without[targetRowIndex].slice(0, insertAt),
+        dragged,
+        ...without[targetRowIndex].slice(insertAt),
+      ];
+      onChange(flattenRows(without));
+    } else if (drop.type === "newRow") {
+      let index = drop.index;
+      if (fromRowEmptied && fromRowIndex < index) index -= 1;
+      index = Math.max(0, Math.min(index, without.length));
+      without.splice(index, 0, [dragged]);
+      onChange(flattenRows(without));
+    }
+  };
+
+  const computeDrop = (clientX: number, clientY: number, dragId: string): DropTarget | null => {
+    const el = document.elementFromPoint(clientX, clientY);
+    const item = el?.closest<HTMLElement>("[data-extra-id]");
+    if (item && item.dataset.extraId && item.dataset.extraId !== dragId) {
+      const targetId = item.dataset.extraId;
+      const rect = item.getBoundingClientRect();
+      const targetRow = rows.find((row) => row.some((b) => b.id === targetId));
+      const sameRow = targetRow?.some((b) => b.id === dragId) ?? false;
+      if (targetRow && targetRow.length >= MAX_PER_ROW && !sameRow) {
+        return { type: "blocked", targetId };
+      }
+      return {
+        type: "join",
+        targetId,
+        side: clientX < rect.left + rect.width / 2 ? "left" : "right",
+      };
+    }
+    // Entre linhas (ou acima da primeira/abaixo da última): separa.
+    const container = containerRef.current;
+    if (!container) return null;
+    const containerRect = container.getBoundingClientRect();
+    if (clientX < containerRect.left - 12 || clientX > containerRect.right + 12) return null;
+    const rowEls = [...container.querySelectorAll<HTMLElement>("[data-extra-row]")];
+    for (let i = 0; i < rowEls.length; i++) {
+      const rect = rowEls[i].getBoundingClientRect();
+      if (clientY < rect.top) {
+        return clientY > rect.top - 48 ? { type: "newRow", index: i } : null;
+      }
+      if (clientY <= rect.bottom) return null; // dentro da linha, fora de botão
+    }
+    const last = rowEls[rowEls.length - 1]?.getBoundingClientRect();
+    if (last && clientY > last.bottom && clientY < last.bottom + 48) {
+      return { type: "newRow", index: rowEls.length };
+    }
+    return null;
+  };
+
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>, extra: ExtraButton) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const state: ExtraDrag = {
+      id: extra.id,
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+      width: rect.width,
+      height: rect.height,
+      active: false,
+      drop: null,
+    };
+    dragRef.current = state;
+    setDrag(state);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const current = dragRef.current;
+    if (!current) return;
+    const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
+    const active = current.active || moved > 10;
+    const next: ExtraDrag = {
+      ...current,
+      x: event.clientX,
+      y: event.clientY,
+      active,
+      drop: active ? computeDrop(event.clientX, event.clientY, current.id) : null,
+    };
+    dragRef.current = next;
+    setDrag(next);
+  };
+
+  const onPointerUp = (extra: ExtraButton) => {
+    const current = dragRef.current;
+    dragRef.current = null;
+    setDrag(null);
+    if (!current) return;
+    if (!current.active) {
+      // Toque curto edita. O clique que o navegador dispara depois
+      // de um arrasto não tem handler aqui: fica suprimido.
+      openEdit(extra);
+      return;
+    }
+    if (current.drop && current.drop.type !== "blocked") applyDrop(current.id, current.drop);
+  };
+
+  const onPointerCancel = () => {
+    dragRef.current = null;
+    setDrag(null);
+  };
+
+  const dropLine = (index: number) =>
+    drag?.active && drag.drop?.type === "newRow" && drag.drop.index === index ? (
+      // Margens negativas cancelam a altura: indicar não desloca as linhas.
+      <div aria-hidden className="-my-1.5 h-1 rounded-full bg-[var(--accent)]" />
+    ) : null;
+
+  return (
+    <section aria-label="Botões extras" className="flex flex-col gap-3">
+      <div>
+        <h4 className="font-black text-[var(--text)]">Botões extras</h4>
+        {extras.length > 0 && (
+          <p className="mt-0.5 text-sm font-semibold text-[var(--dim)]">
+            Arraste p/ juntar · toque p/ editar
+          </p>
+        )}
+      </div>
+
+      {extras.length > 0 && (
+        <div ref={containerRef} className="flex flex-col gap-2">
+          {rows.map((row, rowIndex) => (
+            <div key={`row-${rowIndex}`} className="flex flex-col gap-2">
+              {dropLine(rowIndex)}
+              <div data-extra-row={rowIndex} className="flex gap-2">
+                {row.map((extra) => {
+                  const isDragging = drag?.active && drag.id === extra.id;
+                  const joinSide =
+                    drag?.active && drag.drop?.type === "join" && drag.drop.targetId === extra.id
+                      ? drag.drop.side
+                      : null;
+                  const blocked =
+                    drag?.active && drag.drop?.type === "blocked" && drag.drop.targetId === extra.id;
+                  return (
+                    <div
+                      key={extra.id}
+                      data-extra-id={extra.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Botão extra ${extra.name}. Toque para editar, arraste para juntar ou separar.`}
+                      onPointerDown={(e) => onPointerDown(e, extra)}
+                      onPointerMove={onPointerMove}
+                      onPointerUp={() => onPointerUp(extra)}
+                      onPointerCancel={onPointerCancel}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openEdit(extra);
+                        }
+                      }}
+                      className={`relative flex min-h-[52px] min-w-0 flex-1 touch-none select-none items-center justify-center rounded-full py-2 pl-4 pr-9 text-sm font-extrabold ${
+                        isDragging ? "opacity-35" : ""
+                      } ${blocked ? "ring-2 ring-[var(--error-accent)]" : ""}`}
+                      style={buttonColors(extra.style)}
+                    >
+                      {joinSide && (
+                        <span
+                          aria-hidden
+                          className={`absolute top-1/2 h-8 w-1 -translate-y-1/2 rounded-full bg-[var(--accent)] ${
+                            joinSide === "left" ? "-left-1.5" : "-right-1.5"
+                          }`}
+                        />
+                      )}
+                      <span className="pointer-events-none truncate">{extra.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remover botão extra ${extra.name}`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeExtra(extra.id);
+                        }}
+                        className="absolute right-1.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-black/15 active:scale-90"
+                      >
+                        <X size={13} strokeWidth={2.5} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          {dropLine(rows.length)}
+        </div>
+      )}
+
+      {drag?.active && draggingExtra && (
+        <span
+          aria-hidden
+          className="pointer-events-none fixed z-[60] flex items-center justify-center rounded-full px-4 text-sm font-extrabold shadow-2xl"
+          style={{
+            ...buttonColors(draggingExtra.style),
+            width: drag.width,
+            height: drag.height,
+            left: drag.x - drag.width / 2,
+            top: drag.y - drag.height / 2,
+          }}
+        >
+          <span className="truncate">{draggingExtra.name}</span>
+        </span>
+      )}
+
+      {formOpen ? (
+        <div className="flex flex-col gap-2.5 rounded-[18px] bg-[var(--surface-soft)] p-4">
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Nome do botão"
+            maxLength={64}
+            aria-label="Nome do botão extra"
+            className="min-h-[50px] w-full rounded-[14px] bg-[var(--surface)] px-4 font-semibold text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
+          />
+          <DestinationInput
+            value={destination}
+            onChange={setDestination}
+            ariaLabel="Destino do botão extra"
+            className="min-h-[50px] rounded-[14px] bg-[var(--surface)] px-4"
+          />
+          <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Cor do botão extra">
+            {STYLE_OPTIONS.map((option) => (
+              <button
+                key={option.id || "padrao"}
+                type="button"
+                role="radio"
+                aria-checked={style === option.id}
+                onClick={() => setStyle(option.id)}
+                className={`flex min-h-[42px] items-center gap-2 rounded-full px-4 text-sm font-extrabold text-[var(--text)] ${
+                  style === option.id ? "ring-2 ring-[var(--accent)]" : "ring-1 ring-[var(--border)]"
+                }`}
+              >
+                <span
+                  aria-hidden
+                  className="size-4 shrink-0 rounded-full ring-1 ring-black/10"
+                  style={{ background: option.bg }}
+                />
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={closeForm}
+              className="min-h-[50px] rounded-full bg-[var(--surface)] font-extrabold text-[var(--text)]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={!formValid}
+              onClick={submitForm}
+              className="min-h-[50px] rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] disabled:opacity-50"
+            >
+              {editingId ? "Salvar" : "Adicionar"}
+            </button>
+          </div>
+          {editingId && (
+            <button
+              type="button"
+              onClick={() => removeExtra(editingId)}
+              className="flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--surface)] font-extrabold text-[var(--error-text)]"
+            >
+              <Trash2 size={16} />
+              Remover botão
+            </button>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={openAdd}
+          className="flex min-h-[50px] items-center justify-center gap-2 rounded-full border-2 border-dashed border-[var(--border)] font-extrabold text-[var(--dim)] active:scale-[0.99]"
+        >
+          <Plus size={18} />
+          Adicionar botão
+        </button>
+      )}
+    </section>
   );
 }
