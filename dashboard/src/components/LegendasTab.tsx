@@ -13,8 +13,8 @@ import { toast } from "./Toast";
  * à do botão "+" (bottom sheet 80%), com editor rico e
  * Cancelar/Salvar fixos embaixo. Fechar a janela sem salvar
  * preserva o rascunho (o card avisa); Cancelar descarta.
- * Depois vêm Reações/Vote e, após o divisor "OUTRAS OPÇÕES",
- * as reações nativas (ReactionsCards), como na antiga.
+ * Depois, após o divisor "OUTRAS OPÇÕES", vêm Reações/Vote e
+ * as reações nativas (ReactionsCards).
  * Customizadas e separador entram num passo seguinte.
  * Salvar texto vazio continua bloqueado, como na dashboard antiga
  * (apagar não desativa). */

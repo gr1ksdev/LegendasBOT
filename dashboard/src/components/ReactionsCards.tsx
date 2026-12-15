@@ -11,9 +11,9 @@ import type { ChannelDTO } from "../types.generated";
 import { toast } from "./Toast";
 
 /* Reações/Vote e reações nativas do Telegram, na aba Legendas
- * (mesma ordem da dashboard antiga: Vote, divisor "OUTRAS
- * OPÇÕES", nativas). Nomes, limites e endpoints vêm dos cards
- * antigos (ReactionsCard/NativeReactionsCard) — nada inventado.
+ * (divisor "OUTRAS OPÇÕES", Vote, nativas). Nomes, limites e
+ * endpoints vêm dos cards antigos
+ * (ReactionsCard/NativeReactionsCard) — nada inventado.
  * Vote é rascunho com Salvar; nativas salvam a cada toque,
  * otimistas via onChannelUpdated e revertendo se a API recusar,
  * pra overview e lista refletirem na hora. */
@@ -75,13 +75,6 @@ export function ReactionsCards({
 }) {
   return (
     <>
-      <VoteReactionsCard
-        channel={channel}
-        loading={loading}
-        onChannelUpdated={onChannelUpdated}
-        onDirtyChange={onVoteDirtyChange}
-      />
-
       <div className="flex items-center gap-3" aria-hidden>
         <span className="h-px flex-1 bg-[var(--border)]" />
         <span className="text-[10px] font-extrabold uppercase tracking-widest text-[var(--dim)]">
@@ -89,6 +82,13 @@ export function ReactionsCards({
         </span>
         <span className="h-px flex-1 bg-[var(--border)]" />
       </div>
+
+      <VoteReactionsCard
+        channel={channel}
+        loading={loading}
+        onChannelUpdated={onChannelUpdated}
+        onDirtyChange={onVoteDirtyChange}
+      />
 
       <NativeReactionsCard
         channel={channel}
@@ -244,9 +244,9 @@ function VoteReactionsCard({
                 disabled={loading || saving}
                 onClick={() => clearSlot(index)}
                 aria-label={`Remover emoji do slot ${index + 1}`}
-                className="absolute -right-1.5 -top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] shadow active:scale-90 disabled:opacity-50"
+                className="absolute -right-1.5 -top-1.5 z-20 flex aspect-square size-7 min-h-7 min-w-7 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] p-0 leading-none text-[var(--on-accent)] shadow active:scale-90 disabled:opacity-50"
               >
-                <X size={12} />
+                <X size={14} strokeWidth={2.5} className="shrink-0" />
               </button>
             )}
           </div>
