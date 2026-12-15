@@ -10,17 +10,20 @@ import (
 	"github.com/mymmrac/telego/telegoapi"
 )
 
-// metricsCaller envolve o Caller padrão do telego (FastHTTP, o mesmo
-// que NewBot usa sem opções): TODA chamada à Bot API passa aqui, então
+// metricsCaller envolve o Caller HTTP padrão do telego (net/http):
+// TODA chamada à Bot API passa aqui, então
 // classificação de erro (429/403/bloqueio/400) e latência são medidas
 // num ponto só, sem instrumentar cada handler. O método vem do último
 // segmento da URL (nome do método da Bot API, conjunto fechado).
+// net/http em vez do FastHTTP padrão: em 2026-12-15 as conexões
+// fasthttp para api.telegram.org passaram a ser resetadas
+// (connection reset by peer) e os bots com telego ficaram offline.
 type metricsCaller struct {
 	next telegoapi.Caller
 }
 
 func newMetricsCaller() metricsCaller {
-	return metricsCaller{next: telegoapi.DefaultFastHTTPCaller}
+	return metricsCaller{next: telegoapi.DefaultHTTPCaller}
 }
 
 var apiMethodPattern = regexp.MustCompile(`^[a-zA-Z]+$`)
