@@ -24,9 +24,10 @@ import {
 import type { ChannelDTO, PermissionDTO, UserLookupDTO } from "../types.generated";
 import { toast } from "./Toast";
 
-/* Aba Config do canal: reações em posts, links dinâmicos (com as
- * exceções da legacy), permissões por tipo (legenda/botões, card
- * recolhível) e transferir posse. Nomes e campos vêm da
+/* Aba Config do canal: transferir posse no topo (tema troca pelo
+ * ícone do header), reações em posts, links dinâmicos (com as
+ * exceções da legacy) e permissões por tipo (legenda/botões, card
+ * recolhível). Nomes e campos vêm da
  * PermissionsTab da dashboard antiga — nada inventado.
  * Switch salva na hora (PUT do objeto inteiro, contrato atual),
  * otimista, e reverte se a API recusar. */
@@ -218,6 +219,9 @@ export function ChannelConfig({
 
   return (
     <div className="flex flex-col gap-5">
+      {/* ── Transferir posse ── */}
+      <TransferCard channel={channel} disabled={loading} onTransferred={onTransferred} />
+
       {/* ── Reações ── */}
       <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
         <CardTitle icon={Zap} title="Reações" />
@@ -364,8 +368,6 @@ export function ChannelConfig({
         )}
       </div>
 
-      {/* ── Transferir posse ── */}
-      <TransferCard channel={channel} disabled={loading} onTransferred={onTransferred} />
     </div>
   );
 }

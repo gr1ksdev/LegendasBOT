@@ -10,7 +10,7 @@ import type { ChannelDTO, ScheduledPost } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
 import { Toaster, toast } from "./components/Toast";
-import { useTheme, type ThemePref } from "./useTheme";
+import { useTheme } from "./useTheme";
 import "./types";
 
 /* Nova dashboard do LegendasBOT — casca visual do app de nutrição
@@ -65,7 +65,7 @@ export default function App() {
   const unsavedDirty = captionsDirty || buttonsDirty;
   const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null);
   const initialChannelId = useRef(routeChannelId());
-  const { pref: themePref, setPref: setThemePref, isDark } = useTheme();
+  const { setPref: setThemePref, isDark } = useTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -360,35 +360,6 @@ export default function App() {
                       {selected.title || "Canal sem nome"}
                     </p>
                   )}
-                </div>
-                <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
-                  <p className="font-extrabold text-[var(--text)]">Tema</p>
-                  <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
-                    Claro, escuro ou seguindo o aparelho.
-                  </p>
-                  <div className="mt-4 grid grid-cols-3 gap-2" role="group" aria-label="Tema">
-                    {(
-                      [
-                        { id: "light", label: "Claro" },
-                        { id: "dark", label: "Escuro" },
-                        { id: "system", label: "Sistema" },
-                      ] as { id: ThemePref; label: string }[]
-                    ).map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        aria-pressed={themePref === option.id}
-                        onClick={() => setThemePref(option.id)}
-                        className={`min-h-[48px] rounded-full font-extrabold ${
-                          themePref === option.id
-                            ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                            : "bg-[var(--surface-soft)] text-[var(--text)]"
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
                 </div>
                 {auth === "authenticated" && selected ? (
                   <ChannelConfig
