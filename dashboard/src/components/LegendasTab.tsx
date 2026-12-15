@@ -4,6 +4,7 @@ import { updateDefaultCaption, updateNewPackCaption } from "../api/captions";
 import type { ChannelDTO } from "../types.generated";
 import { BottomSheet } from "./BottomSheet";
 import { CaptionPreview } from "./CaptionPreview";
+import { ReactionsCards } from "./ReactionsCards";
 import { RichTextEditor } from "./RichTextEditor";
 import { toast } from "./Toast";
 
@@ -12,7 +13,9 @@ import { toast } from "./Toast";
  * à do botão "+" (bottom sheet 80%), com editor rico e
  * Cancelar/Salvar fixos embaixo. Fechar a janela sem salvar
  * preserva o rascunho (o card avisa); Cancelar descarta.
- * Reações, customizadas e separador entram num passo seguinte.
+ * Depois vêm Reações/Vote e, após o divisor "OUTRAS OPÇÕES",
+ * as reações nativas (ReactionsCards), como na antiga.
+ * Customizadas e separador entram num passo seguinte.
  * Salvar texto vazio continua bloqueado, como na dashboard antiga
  * (apagar não desativa). */
 
@@ -49,6 +52,7 @@ export function LegendasTab({
   const [replyToSticker, setReplyToSticker] = useState(channel.newPackReplyToSticker);
   const [savingNewPack, setSavingNewPack] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [voteDirty, setVoteDirty] = useState(false);
 
   // Rascunho conta como alteração mesmo com a janela fechada:
   // fechar preserva, sair do canal pede confirmação.
@@ -59,7 +63,7 @@ export function LegendasTab({
     stickerButtons !== channel.newPackStickerButtons ||
     position !== positionOf(channel) ||
     (position === "below" && replyToSticker !== channel.newPackReplyToSticker);
-  const dirty = dirtyDefault || dirtyNewPack;
+  const dirty = dirtyDefault || dirtyNewPack || voteDirty;
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -242,6 +246,14 @@ export function LegendasTab({
             )}
           </div>
         </div>
+
+        {/* ── Reações/Vote + nativas ── */}
+        <ReactionsCards
+          channel={channel}
+          loading={loading}
+          onChannelUpdated={onChannelUpdated}
+          onVoteDirtyChange={setVoteDirty}
+        />
       </div>
 
       {/* ── Janela de edição: legenda padrão ── */}
