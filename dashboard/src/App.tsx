@@ -452,9 +452,14 @@ export default function App() {
           </div>
         )}
 
-        {composerOpen && (
-          <PostComposerSheet onClose={() => setComposerOpen(false)} />
-        )}
+        {/* Janela do "+": fica montada pra fechar preservar o rascunho. */}
+        <PostComposerSheet
+          open={composerOpen}
+          authenticated={auth === "authenticated"}
+          channels={channels}
+          selectedChannelId={selected?.id ?? null}
+          onClose={() => setComposerOpen(false)}
+        />
 
         {/* Toasts no canto superior direito, acima das janelas. */}
         <Toaster />

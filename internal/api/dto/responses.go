@@ -445,3 +445,10 @@ type DeadLetterClearDTO struct {
 	Queue   string `json:"queue"`
 	Cleared int64  `json:"cleared"`
 }
+
+// PublishPostDTO é o data de POST /api/channel/:channelId/post
+// (janela do "+" da dashboard): a mensagem criada no canal.
+type PublishPostDTO struct {
+	ChannelID int64 `json:"channelId"`
+	MessageID int   `json:"messageId"`
+}

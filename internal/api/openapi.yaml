@@ -24,7 +24,8 @@ info:
     binarios (photo/emoji/separator/media-proxy) e os erros `{error}` do media-proxy.
 
 
-    Limites globais em `/api/*`: rate limit de 120 req/mín por IP (429) e corpo máximo de 1 MiB (413).
+    Limites globais em `/api/*`: rate limit de 120 req/mín por IP (429) e corpo máximo de 1 MiB (413),
+    exceto o upload de `POST /api/channel/{channelId}/post` (52 MiB).
     Erros de service não mapeados sobem pelo ErrorHandler com o código do AppError ou 500 genérico.
 
 
@@ -1111,6 +1112,68 @@ paths:
       parameters:
       - $ref: '#/components/parameters/ChannelId'
       - $ref: '#/components/parameters/IfNoneMatch'
+      x-channel-access: owner-or-admin
+  /api/channel/{channelId}/post:
+    post:
+      tags:
+      - Channel
+      operationId: publishChannelPost
+      summary: Publicar post direto no canal (janela do "+" da dashboard)
+      responses:
+        '200':
+          description: Post publicado
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/PublishPost'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      description: 'Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+        Multipart: campo "payload" com o JSON de PublishPostRequest e campo "media" opcional com um
+        arquivo (foto até 10 MB, vídeo/arquivo até 50 MB); JSON puro também é aceito para post só de
+        texto. Monta legenda/botões/reações como o pipeline de channelPost e envia pelo bot.
+        Rate limit de 20 publicações/min por usuário.'
+      parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - payload
+              properties:
+                payload:
+                  type: string
+                  description: JSON de PublishPostRequest
+                media:
+                  type: string
+                  format: binary
+                  description: Foto, vídeo ou arquivo (um por post)
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishPostRequest'
       x-channel-access: owner-or-admin
   /api/channel/{channelId}/caption:
     put:
@@ -3054,6 +3117,31 @@ components:
         nameButton: *id012
         buttonUrl: *id012
         style: *id012
+    PublishPostRequest:
+      description: 'Escolhas do compositor da janela do "+": texto, legenda/botões do canal,
+        botões extras só desse post e reações/vote editáveis.'
+      type: object
+      properties:
+        text: *id012
+        useChannelCaptionButtons:
+          type: boolean
+        extraButtons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ButtonCreateRequest'
+        reactionsEnabled:
+          type: boolean
+        reactions:
+          type: array
+          items: *id012
+    PublishPost:
+      type: object
+      required:
+      - channelId
+      - messageId
+      properties:
+        channelId: *id013
+        messageId: *id013
     ButtonLayoutItem:
       type: object
       required:

@@ -29,6 +29,7 @@ func Routes(c *container.AppContainer, tokens *auth.TokenService) []routedef.Rou
 	userCaptionTemplateController := NewUserCaptionTemplateController(deps)
 	schedulerController := NewSchedulerController(deps)
 	postTemplateController := NewPostTemplateController(deps)
+	postController := NewPostController(deps)
 
 	root := routedef.ScopeRoot
 	public := routedef.ScopePublic
@@ -86,6 +87,8 @@ func Routes(c *container.AppContainer, tokens *auth.TokenService) []routedef.Rou
 		// /api/channel/:channelId
 		routedef.GET(channel, "", channelController.GetChannelByIDController),
 		routedef.GET(channel, "/photo", captionController.GetChannelPhotoController),
+		// Publicar direto no canal (janela do "+" da dashboard).
+		routedef.POST(channel, "/post", middleware.RateLimitUser(20, time.Minute), postController.PublishPostController),
 		routedef.DELETE(channel, "", channelController.DisconectChannel),
 		routedef.PUT(channel, "/caption", captionController.UpdateDefaultCaptionController),
 		routedef.PUT(channel, "/newpackcaption", captionController.UpdateNewPackCaptionController),

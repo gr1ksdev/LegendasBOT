@@ -75,6 +75,20 @@ export interface ButtonCreateRequest {
   style?: string;
 }
 
+/** Escolhas do compositor da janela do "+": texto, legenda/botões do canal, botões extras só desse post e reações/vote editáveis. */
+export interface PublishPostRequest {
+  text?: string;
+  useChannelCaptionButtons?: boolean;
+  extraButtons?: ButtonCreateRequest[];
+  reactionsEnabled?: boolean;
+  reactions?: string[];
+}
+
+export interface PublishPost {
+  channelId: number;
+  messageId: number;
+}
+
 export interface ButtonLayoutItem {
   buttonId: string;
   positionX?: number;
