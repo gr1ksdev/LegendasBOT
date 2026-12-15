@@ -49,9 +49,12 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 		return channelpost.PublishDashboardSnapshot(ctx, tb, channel, snap)
 	})
 
-	botInfo, err := tb.GetMe(ctx)
+	logger.BotCtx(ctx, "🔌 Conectando na API do Telegram (GetMe)...")
+	getMeCtx, cancelGetMe := context.WithTimeout(ctx, 15*time.Second)
+	botInfo, err := tb.GetMe(getMeCtx)
+	cancelGetMe()
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("get Telegram bot info: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("get Telegram bot info (verifique rede/token; timeout de 15s): %w", err)
 	}
 	// Pré-carrega o cache de identidade: nenhum handler/post paga
 	// GetMe na rede depois disto.
@@ -83,17 +86,22 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 		}
 		logger.BotCtx(ctx, "🔗 Bot configurado para modo webhook: %s", webhookUrl)
 
-		if err := tb.SetWebhook(ctx, &telego.SetWebhookParams{
+		setWebhookCtx, cancelSetWebhook := context.WithTimeout(ctx, 15*time.Second)
+		err := tb.SetWebhook(setWebhookCtx, &telego.SetWebhookParams{
 			URL:            webhookUrl,
 			SecretToken:    config.TelegramWebhookSecret,
 			AllowedUpdates: []string{"message", "edited_message", "callback_query", "inline_query", "chosen_inline_result", "my_chat_member", "channel_post", "edited_channel_post", "pre_checkout_query", "successful_payment"},
-		}); err != nil {
+		})
+		cancelSetWebhook()
+		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("set webhook: %w", err)
 		}
 
 		logger.BotCtx(ctx, "✅ Webhook configurado com sucesso")
 
-		webhookInfo, err := tb.GetWebhookInfo(ctx)
+		webhookInfoCtx, cancelWebhookInfo := context.WithTimeout(ctx, 15*time.Second)
+		webhookInfo, err := tb.GetWebhookInfo(webhookInfoCtx)
+		cancelWebhookInfo()
 		if err == nil {
 			logger.BotCtx(ctx, "📊 Webhook Info - URL: %s, Pending: %d",
 				webhookInfo.URL, webhookInfo.PendingUpdateCount)
@@ -104,7 +112,10 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 
 	} else {
 		logger.BotCtx(ctx, "🔄 Bot iniciado em modo polling")
-		if err := tb.DeleteWebhook(ctx, &telego.DeleteWebhookParams{}); err != nil {
+		deleteWebhookCtx, cancelDeleteWebhook := context.WithTimeout(ctx, 15*time.Second)
+		err := tb.DeleteWebhook(deleteWebhookCtx, &telego.DeleteWebhookParams{})
+		cancelDeleteWebhook()
+		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("delete webhook for polling: %w", err)
 		}
 
