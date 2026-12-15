@@ -8,6 +8,7 @@ import { BotoesTab } from "./components/BotoesTab";
 import type { ChannelDTO, ScheduledPost } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
+import { Toaster, toast } from "./components/Toast";
 import { useTheme, type ThemePref } from "./useTheme";
 import "./types";
 
@@ -56,7 +57,6 @@ export default function App() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [schedules, setSchedules] = useState<ScheduledPost[]>([]);
   const [disconnecting, setDisconnecting] = useState(false);
-  const [actionError, setActionError] = useState("");
   // Edição de legenda não salva: a aba fica montada (escondida) ao
   // trocar de aba, então nada se perde; sair do canal pede confirmação.
   const [captionsDirty, setCaptionsDirty] = useState(false);
@@ -132,7 +132,6 @@ export default function App() {
   const openChannel = useCallback(async (channel: ChannelDTO, push = true) => {
     setSelected(channel);
     setTab("inicio");
-    setActionError("");
     if (push) window.history.pushState(null, "", `/dashboard/${channel.id}`);
     setDetailLoading(true);
     try {
@@ -144,7 +143,7 @@ export default function App() {
       setChannels((prev) => prev.map((c) => (c.id === detail.channel.id ? detail.channel : c)));
       setSchedules(mySchedules);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Erro ao carregar o canal");
+      toast.error(err instanceof Error ? err.message : "Erro ao carregar o canal");
     } finally {
       setDetailLoading(false);
     }
@@ -153,7 +152,6 @@ export default function App() {
   const backToChannels = useCallback((push = true) => {
     setSelected(null);
     setTab("inicio");
-    setActionError("");
     if (push) window.history.pushState(null, "", "/me/channels");
   }, []);
 
@@ -217,13 +215,13 @@ export default function App() {
   const handleDisconnect = async () => {
     if (!selected) return;
     setDisconnecting(true);
-    setActionError("");
     try {
       await disconnectChannel(selected.id);
       setChannels((prev) => prev.filter((c) => c.id !== selected.id));
       backToChannels();
+      toast.success("Canal desconectado.");
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Erro ao desconectar o canal");
+      toast.error(err instanceof Error ? err.message : "Erro ao desconectar o canal");
     } finally {
       setDisconnecting(false);
     }
@@ -280,12 +278,6 @@ export default function App() {
             {auth === "guest" && (
               <p className="rounded-2xl bg-[var(--surface)] px-4 py-3 text-sm font-bold text-[var(--dim)] shadow-sm">
                 Abra a dashboard pelo Telegram para entrar com sua conta e ver seu nome e foto de perfil.
-              </p>
-            )}
-
-            {actionError && (
-              <p role="alert" className="rounded-2xl bg-[var(--error-bg)] px-4 py-3 text-sm font-bold text-[var(--error-text)]">
-                {actionError}
               </p>
             )}
 
@@ -470,6 +462,9 @@ export default function App() {
         {composerOpen && (
           <PostComposerSheet onClose={() => setComposerOpen(false)} />
         )}
+
+        {/* Toasts no canto superior direito, acima das janelas. */}
+        <Toaster />
       </div>
     </div>
   );

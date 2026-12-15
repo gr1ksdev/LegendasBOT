@@ -3,6 +3,7 @@ import { Check, LayoutGrid, Minus, Pencil, Plus, Trash2, X } from "lucide-react"
 import { createButton, deleteButton, updateButton, updateButtonsLayout } from "../api/buttons";
 import type { ButtonDTO, ChannelDTO } from "../types.generated";
 import { BottomSheet } from "./BottomSheet";
+import { toast } from "./Toast";
 
 /* Aba Botões: primeira visão é o preview como no Telegram (sem
  * grade, sem células vazias, agrupado por linha positionY e
@@ -28,11 +29,6 @@ const STYLE_OPTIONS: { id: ButtonStyle; label: string; bg: string }[] = [
 
 interface DraftButton extends ButtonDTO {
   isNew?: boolean;
-}
-
-interface Feedback {
-  kind: "success" | "error";
-  text: string;
 }
 
 interface ButtonForm {
@@ -129,9 +125,7 @@ export function BotoesTab({
   const [form, setForm] = useState<ButtonForm | null>(null);
   const [formError, setFormError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [gridError, setGridError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   const dirty = fingerprint(draft) !== fingerprint(saved) || deletedIds.length > 0;
 
@@ -158,15 +152,7 @@ export function BotoesTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel.buttons]);
 
-  useEffect(() => {
-    if (feedback?.kind !== "success") return;
-    const t = setTimeout(() => setFeedback(null), 4000);
-    return () => clearTimeout(t);
-  }, [feedback]);
-
   const openSheet = () => {
-    if (feedback?.kind === "success") setFeedback(null);
-    setGridError("");
     setSheetOpen(true);
   };
 
@@ -177,8 +163,6 @@ export function BotoesTab({
     setRows(neededRows(saved));
     setForm(null);
     setConfirmDelete(false);
-    setGridError("");
-    setFeedback(null);
     setSheetOpen(false);
   };
 
@@ -186,12 +170,11 @@ export function BotoesTab({
     if (next < 1 || next > Math.max(MAX_COLS, cols)) return;
     const outside = draft.filter((b) => b.positionX >= next);
     if (outside.length > 0) {
-      setGridError(
+      toast.warning(
         `Não dá para reduzir: ${outside.map((b) => `"${b.nameButton}"`).join(", ")} ficaria fora da grade. Mova ou exclua antes.`,
       );
       return;
     }
-    setGridError("");
     setCols(next);
   };
 
@@ -199,17 +182,15 @@ export function BotoesTab({
     if (next < 1 || next > Math.max(MAX_ROWS, rows)) return;
     const outside = draft.filter((b) => b.positionY >= next);
     if (outside.length > 0) {
-      setGridError(
+      toast.warning(
         `Não dá para reduzir: ${outside.map((b) => `"${b.nameButton}"`).join(", ")} ficaria fora da grade. Mova ou exclua antes.`,
       );
       return;
     }
-    setGridError("");
     setRows(next);
   };
 
   const moveButton = (id: string, x: number, y: number) => {
-    setGridError("");
     setDraft((current) => {
       const moving = current.find((b) => b.buttonId === id);
       if (!moving || (moving.positionX === x && moving.positionY === y)) return current;
@@ -277,7 +258,6 @@ export function BotoesTab({
       );
     }
     setForm(null);
-    setGridError("");
   };
 
   const deleteFromForm = () => {
@@ -298,7 +278,6 @@ export function BotoesTab({
       return;
     }
     setSaving(true);
-    setFeedback(null);
     let working = [...draft];
     let pendingDeletes = [...deletedIds];
     try {
@@ -354,15 +333,12 @@ export function BotoesTab({
       setDeletedIds([]);
       onChannelUpdated({ ...channel, buttons: finalButtons });
       setSheetOpen(false);
-      setFeedback({ kind: "success", text: "Botões salvos." });
+      toast.success("Botões salvos.");
     } catch (err) {
-      // Erro dentro da janela, sem perder as alterações do rascunho.
+      // A janela continua aberta sem perder o rascunho; o erro vai de toast.
       setDraft(working);
       setDeletedIds(pendingDeletes);
-      setFeedback({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Erro ao salvar os botões.",
-      });
+      toast.error(err instanceof Error ? err.message : "Erro ao salvar os botões.");
     } finally {
       setSaving(false);
     }
@@ -405,8 +381,6 @@ export function BotoesTab({
             </span>
           )}
         </div>
-
-        {feedback && !sheetOpen && <FeedbackBanner feedback={feedback} />}
 
         <div className="mt-6">
           {draft.length > 0 ? (
@@ -504,13 +478,6 @@ export function BotoesTab({
                 onEdit={openEdit}
                 onMove={moveButton}
               />
-
-              {gridError && (
-                <p role="alert" className="rounded-2xl bg-[var(--error-bg)] px-5 py-4 text-sm font-bold leading-relaxed text-[var(--error-text)]">
-                  {gridError}
-                </p>
-              )}
-              {feedback?.kind === "error" && <FeedbackBanner feedback={feedback} inSheet />}
 
               {draft.length > 0 && (
                 <div>
@@ -879,19 +846,3 @@ function ButtonFormView({
   );
 }
 
-function FeedbackBanner({ feedback, inSheet = false }: { feedback: Feedback; inSheet?: boolean }) {
-  const success = feedback.kind === "success";
-  return (
-    <p
-      role={success ? "status" : "alert"}
-      className={`${inSheet ? "" : "mt-6"} flex items-center gap-2.5 rounded-2xl px-5 py-4 text-sm font-bold leading-relaxed`}
-      style={{
-        background: success ? "var(--success-bg)" : "var(--error-bg)",
-        color: success ? "var(--success-text)" : "var(--error-text)",
-      }}
-    >
-      {success ? <Check size={17} className="shrink-0" /> : <X size={17} className="shrink-0" />}
-      {feedback.text}
-    </p>
-  );
-}

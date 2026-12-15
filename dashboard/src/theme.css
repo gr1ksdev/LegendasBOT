@@ -37,8 +37,16 @@
   --dock-ring: transparent;
   --error-bg: #fef2f2;
   --error-text: #b91c1c;
+  --error-accent: #dc2626;
   --success-bg: #ecfdf5;
   --success-text: #047857;
+  --success-accent: #059669;
+  --warning-bg: #fffbeb;
+  --warning-text: #b45309;
+  --warning-accent: #d97706;
+  --info-bg: #eff6ff;
+  --info-text: #1d4ed8;
+  --info-accent: #2563eb;
   --radius: 24px;
 }
 
@@ -55,8 +63,34 @@
   --dock-ring: rgba(255, 255, 255, 0.16);
   --error-bg: #402024;
   --error-text: #ffb4ab;
+  --error-accent: #e5484d;
   --success-bg: #123528;
   --success-text: #6ee7b7;
+  --success-accent: #0ea573;
+  --warning-bg: #3d2f10;
+  --warning-text: #fcd34d;
+  --warning-accent: #d97706;
+  --info-bg: #16283f;
+  --info-text: #93c5fd;
+  --info-accent: #2f6fed;
+}
+
+/* Toasts (canto superior direito): entram deslizando de cima/direita
+ * e saem desvanecendo. */
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(1rem, -0.5rem); }
+  to { opacity: 1; transform: translate(0, 0); }
+}
+.toast-item {
+  animation: toast-in 240ms ease-out;
+  transition: opacity 220ms ease-in, transform 220ms ease-in;
+}
+.toast-item.toast-leaving {
+  opacity: 0;
+  transform: translate(1rem, -0.5rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast-item { animation: none; transition: none; }
 }
 
 html, body {

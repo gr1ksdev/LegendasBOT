@@ -5,6 +5,7 @@ import type { ChannelDTO } from "../types.generated";
 import { BottomSheet } from "./BottomSheet";
 import { CaptionPreview } from "./CaptionPreview";
 import { RichTextEditor } from "./RichTextEditor";
+import { toast } from "./Toast";
 
 /* Aba Legendas: legenda padrão + New Pack do canal selecionado.
  * Os cards só mostram a prévia salva; editar abre uma janela igual
@@ -16,11 +17,6 @@ import { RichTextEditor } from "./RichTextEditor";
  * (apagar não desativa). */
 
 type Position = "above" | "below";
-
-interface Feedback {
-  kind: "success" | "error";
-  text: string;
-}
 
 function positionOf(channel: ChannelDTO): Position {
   return channel.newPackMessagePosition === "below" ? "below" : "above";
@@ -44,7 +40,6 @@ export function LegendasTab({
   const [sheetDefaultOpen, setSheetDefaultOpen] = useState(false);
   const [draftDefault, setDraftDefault] = useState(savedDefault);
   const [savingDefault, setSavingDefault] = useState(false);
-  const [feedbackDefault, setFeedbackDefault] = useState<Feedback | null>(null);
 
   const [sheetNewPackOpen, setSheetNewPackOpen] = useState(false);
   const [draftNewPack, setDraftNewPack] = useState(savedNewPack);
@@ -53,7 +48,6 @@ export function LegendasTab({
   const [position, setPosition] = useState<Position>(positionOf(channel));
   const [replyToSticker, setReplyToSticker] = useState(channel.newPackReplyToSticker);
   const [savingNewPack, setSavingNewPack] = useState(false);
-  const [feedbackNewPack, setFeedbackNewPack] = useState<Feedback | null>(null);
   const [showHelp, setShowHelp] = useState(false);
 
   // Rascunho conta como alteração mesmo com a janela fechada:
@@ -116,22 +110,9 @@ export function LegendasTab({
     channel.newPackReplyToSticker,
   ]);
 
-  // Confirmação de salvamento some sozinha; erro fica até agir.
-  useEffect(() => {
-    if (feedbackDefault?.kind !== "success") return;
-    const t = setTimeout(() => setFeedbackDefault(null), 4000);
-    return () => clearTimeout(t);
-  }, [feedbackDefault]);
-  useEffect(() => {
-    if (feedbackNewPack?.kind !== "success") return;
-    const t = setTimeout(() => setFeedbackNewPack(null), 4000);
-    return () => clearTimeout(t);
-  }, [feedbackNewPack]);
-
   const saveDefault = async () => {
     if (!draftDefault.trim() || savingDefault) return;
     setSavingDefault(true);
-    setFeedbackDefault(null);
     try {
       await updateDefaultCaption(channel.id, draftDefault);
       onChannelUpdated({
@@ -145,13 +126,10 @@ export function LegendasTab({
         },
       });
       setSheetDefaultOpen(false);
-      setFeedbackDefault({ kind: "success", text: "Legenda padrão salva." });
+      toast.success("Legenda padrão salva.");
     } catch (err) {
-      // Erro fica dentro da janela, sem perder o texto digitado.
-      setFeedbackDefault({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Erro ao salvar a legenda padrão.",
-      });
+      // A janela continua aberta com o texto digitado; o erro vai de toast.
+      toast.error(err instanceof Error ? err.message : "Erro ao salvar a legenda padrão.");
     } finally {
       setSavingDefault(false);
     }
@@ -160,7 +138,6 @@ export function LegendasTab({
   const cancelDefault = () => {
     setDraftDefault(savedDefault);
     setSheetDefaultOpen(false);
-    setFeedbackDefault(null);
   };
 
   const saveNewPack = async () => {
@@ -173,19 +150,15 @@ export function LegendasTab({
       newPackReplyToSticker: position === "below" && replyToSticker,
     };
     setSavingNewPack(true);
-    setFeedbackNewPack(null);
     try {
       await updateNewPackCaption(channel.id, payload);
       onChannelUpdated({ ...channel, ...payload });
       setReplyToSticker(payload.newPackReplyToSticker);
       setSheetNewPackOpen(false);
       setShowHelp(false);
-      setFeedbackNewPack({ kind: "success", text: "New Pack salvo." });
+      toast.success("New Pack salvo.");
     } catch (err) {
-      setFeedbackNewPack({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Erro ao salvar o New Pack.",
-      });
+      toast.error(err instanceof Error ? err.message : "Erro ao salvar o New Pack.");
     } finally {
       setSavingNewPack(false);
     }
@@ -199,7 +172,6 @@ export function LegendasTab({
     setReplyToSticker(channel.newPackReplyToSticker);
     setSheetNewPackOpen(false);
     setShowHelp(false);
-    setFeedbackNewPack(null);
   };
 
   const appendVariable = (variable: string) => {
@@ -224,21 +196,13 @@ export function LegendasTab({
             active={Boolean(savedDefault.trim())}
             dirty={dirtyDefault}
             editDisabled={loading}
-            onEdit={() => {
-              if (feedbackDefault?.kind === "success") setFeedbackDefault(null);
-              setSheetDefaultOpen(true);
-            }}
+            onEdit={() => setSheetDefaultOpen(true)}
           />
-
-          {feedbackDefault && !sheetDefaultOpen && <FeedbackBanner feedback={feedbackDefault} />}
 
           <button
             type="button"
             disabled={loading}
-            onClick={() => {
-              if (feedbackDefault?.kind === "success") setFeedbackDefault(null);
-              setSheetDefaultOpen(true);
-            }}
+            onClick={() => setSheetDefaultOpen(true)}
             aria-label="Editar legenda padrão"
             aria-haspopup="dialog"
             className="mt-6 block w-full rounded-[18px] bg-[var(--surface-soft)] px-5 py-5 text-left leading-relaxed active:scale-[0.99]"
@@ -255,21 +219,13 @@ export function LegendasTab({
             active={Boolean(savedNewPack.trim())}
             dirty={dirtyNewPack}
             editDisabled={loading}
-            onEdit={() => {
-              if (feedbackNewPack?.kind === "success") setFeedbackNewPack(null);
-              setSheetNewPackOpen(true);
-            }}
+            onEdit={() => setSheetNewPackOpen(true)}
           />
-
-          {feedbackNewPack && !sheetNewPackOpen && <FeedbackBanner feedback={feedbackNewPack} />}
 
           <button
             type="button"
             disabled={loading}
-            onClick={() => {
-              if (feedbackNewPack?.kind === "success") setFeedbackNewPack(null);
-              setSheetNewPackOpen(true);
-            }}
+            onClick={() => setSheetNewPackOpen(true)}
             aria-label="Editar New Pack"
             aria-haspopup="dialog"
             className="mt-6 block w-full rounded-[18px] bg-[var(--surface-soft)] px-5 py-5 text-left leading-relaxed active:scale-[0.99]"
@@ -321,7 +277,6 @@ export function LegendasTab({
               )}
             </div>
 
-            {feedbackDefault?.kind === "error" && <FeedbackBanner feedback={feedbackDefault} inSheet />}
           </div>
         </BottomSheet>
       )}
@@ -438,7 +393,6 @@ export function LegendasTab({
               )}
             </div>
 
-            {feedbackNewPack?.kind === "error" && <FeedbackBanner feedback={feedbackNewPack} inSheet />}
           </div>
         </BottomSheet>
       )}
@@ -497,23 +451,6 @@ function CardHeader({
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
     <p className="mb-3 text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">{children}</p>
-  );
-}
-
-function FeedbackBanner({ feedback, inSheet = false }: { feedback: Feedback; inSheet?: boolean }) {
-  const success = feedback.kind === "success";
-  return (
-    <p
-      role={success ? "status" : "alert"}
-      className={`${inSheet ? "" : "mt-6"} flex items-center gap-2.5 rounded-2xl px-5 py-4 text-sm font-bold leading-relaxed`}
-      style={{
-        background: success ? "var(--success-bg)" : "var(--error-bg)",
-        color: success ? "var(--success-text)" : "var(--error-text)",
-      }}
-    >
-      {success ? <Check size={17} className="shrink-0" /> : <X size={17} className="shrink-0" />}
-      {feedback.text}
-    </p>
   );
 }
 
