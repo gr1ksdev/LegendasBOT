@@ -5,6 +5,7 @@ import { disconnectChannel, fetchChannel, fetchMyChannels, fetchMySchedules } fr
 import { ChannelOverview, ChannelsList } from "./components/Channels";
 import { LegendasTab } from "./components/LegendasTab";
 import { BotoesTab } from "./components/BotoesTab";
+import { ChannelConfig } from "./components/ChannelConfig";
 import type { ChannelDTO, ScheduledPost } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
@@ -15,8 +16,8 @@ import "./types";
 /* Nova dashboard do LegendasBOT — casca visual do app de nutrição
  * aprovado (design system, proporções, temas e footer de abas).
  * Passo atual: lista de canais, overview, aba Legendas (legenda
- * padrão + New Pack) e aba Botões ligados na API.
- * Config e admin entram nos próximos passos;
+ * padrão + New Pack), aba Botões e aba Config do canal ligados na API.
+ * Admin entra nos próximos passos;
  * a dashboard anterior está em dashboard-legacy/. */
 
 type Tab = "inicio" | "legendas" | "botoes" | "config";
@@ -351,8 +352,15 @@ export default function App() {
               />
             )}
             {tab === "config" && (
-              <section aria-label="Configurações" className="flex flex-col gap-2.5">
-                <h2 className="text-lg font-black text-[var(--text)]">Configurações</h2>
+              <section aria-label="Configurações" className="flex flex-col gap-5">
+                <div>
+                  <h2 className="text-lg font-black text-[var(--text)]">Configurações</h2>
+                  {auth === "authenticated" && selected && (
+                    <p className="mt-1.5 truncate text-sm font-semibold text-[var(--dim)]">
+                      {selected.title || "Canal sem nome"}
+                    </p>
+                  )}
+                </div>
                 <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
                   <p className="font-extrabold text-[var(--text)]">Tema</p>
                   <p className="mt-1 text-sm font-semibold text-[var(--dim)]">
@@ -382,10 +390,24 @@ export default function App() {
                     ))}
                   </div>
                 </div>
-                <Placeholder
-                  title="Canal"
-                  text={selected ? `As configurações de ${selected.title} entram aqui, num próximo passo.` : "Selecione um canal na aba Início para ver as configurações dele."}
-                />
+                {auth === "authenticated" && selected ? (
+                  <ChannelConfig
+                    key={selected.id}
+                    channel={selected}
+                    loading={detailLoading}
+                    onChannelUpdated={handleChannelUpdated}
+                    onTransferred={() => {
+                      setChannels((prev) => prev.filter((c) => c.id !== selected.id));
+                      backToChannels();
+                    }}
+                  />
+                ) : (
+                  <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+                    <p className="text-sm font-semibold text-[var(--dim)]">
+                      Selecione um canal na aba Início para ver as configurações dele.
+                    </p>
+                  </div>
+                )}
               </section>
             )}
           </div>
