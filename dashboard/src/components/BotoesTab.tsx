@@ -625,6 +625,11 @@ function ButtonGrid({
   const [drag, setDrag] = useState<DragState | null>(null);
   const [overKey, setOverKey] = useState<string | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  // Depois de um arrasto, o navegador ainda dispara um click na
+  // célula onde o dedo soltou (que já virou célula vazia com o
+  // botão movido) — sem suprimir, esse click abre "adicionar".
+  const suppressClickUntilRef = useRef(0);
+  const clickSuppressed = () => Date.now() < suppressClickUntilRef.current;
 
   const byCell = new Map(buttons.map((b) => [`${b.positionX},${b.positionY}`, b]));
   const draggingButton = drag ? buttons.find((b) => b.buttonId === drag.id) : undefined;
@@ -672,6 +677,8 @@ function ButtonGrid({
       onEdit(button);
       return;
     }
+    suppressClickUntilRef.current = Date.now() + 400;
+    event.preventDefault();
     const key = cellAtPoint(event.clientX, event.clientY);
     if (!key) return;
     const [x, y] = key.split(",").map(Number);
@@ -679,6 +686,7 @@ function ButtonGrid({
   };
 
   const onPointerCancel = () => {
+    if (dragRef.current?.active) suppressClickUntilRef.current = Date.now() + 400;
     dragRef.current = null;
     setDrag(null);
     setOverKey(null);
@@ -702,7 +710,10 @@ function ButtonGrid({
                 type="button"
                 data-cell={key}
                 aria-label={`Adicionar botão na coluna ${x + 1}, linha ${y + 1}`}
-                onClick={() => onAdd(x, y)}
+                onClick={() => {
+                  if (clickSuppressed()) return;
+                  onAdd(x, y);
+                }}
                 className={`flex h-14 items-center justify-center rounded-2xl border-2 border-dashed text-[var(--dim)] active:scale-95 ${
                   isOver ? "border-[var(--accent)] bg-[var(--surface-soft)]" : "border-[var(--border)]"
                 }`}
@@ -803,7 +814,7 @@ function ButtonFormView({
 
       <div>
         <p className="mb-3 text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">Cor</p>
-        <div className="flex flex-wrap gap-3" role="group" aria-label="Cor do botão">
+        <div className="grid grid-cols-2 gap-3" role="group" aria-label="Cor do botão">
           {STYLE_OPTIONS.map((option) => (
             <button
               key={option.id || "default"}
@@ -811,18 +822,18 @@ function ButtonFormView({
               aria-pressed={form.style === option.id}
               aria-label={`Cor ${option.label}`}
               onClick={() => onChange({ style: option.id })}
-              className={`flex min-h-[48px] items-center gap-2 rounded-full px-4 font-extrabold ${
+              className={`relative flex min-h-[52px] items-center justify-center rounded-full px-4 text-center font-extrabold ${
                 form.style === option.id ? "ring-2 ring-[var(--accent)]" : ""
               }`}
               style={buttonColors(option.id)}
             >
               <span
                 aria-hidden
-                className="h-5 w-5 shrink-0 rounded-full border border-black/10"
+                className="absolute left-4 h-5 w-5 shrink-0 rounded-full border border-black/10"
                 style={{ background: option.bg }}
               />
-              {option.label}
-              {form.style === option.id && <Check size={15} />}
+              <span className="text-center leading-none">{option.label}</span>
+              {form.style === option.id && <Check size={15} className="absolute right-4 shrink-0" />}
             </button>
           ))}
         </div>
