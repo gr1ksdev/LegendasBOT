@@ -4,14 +4,15 @@ import {
   updateNativeReactionMode,
   updateNativeReactions,
   updateNativeReactionsEnabled,
-  updateReactionPosition,
   updateReactions,
 } from "../api/captions";
 import type { ChannelDTO } from "../types.generated";
 import { toast } from "./Toast";
 
-/* Reações/Vote e reações nativas do Telegram, na aba Legendas
- * (divisor "OUTRAS OPÇÕES", Vote, nativas). Nomes, limites e
+/* Reações/Vote (aba Botões, abaixo do preview: é botão inline e a
+ * tira dele se posiciona na grade) e reações nativas do Telegram
+ * (aba Legendas, abaixo do divisor "OUTRAS OPÇÕES": não são botão,
+ * fazem parte de como o post é montado). Nomes, limites e
  * endpoints vêm dos cards antigos
  * (ReactionsCard/NativeReactionsCard) — nada inventado.
  * Vote é rascunho com Salvar; nativas salvam a cada toque,
@@ -64,14 +65,11 @@ export function ReactionsCards({
   channel,
   loading,
   onChannelUpdated,
-  onVoteDirtyChange,
 }: {
   channel: ChannelDTO;
   /** Detalhe do canal ainda carregando: edição bloqueada até chegar. */
   loading: boolean;
   onChannelUpdated: (channel: ChannelDTO) => void;
-  /** Rascunho do Vote sem salvar, pro aviso ao sair do canal. */
-  onVoteDirtyChange: (dirty: boolean) => void;
 }) {
   return (
     <>
@@ -83,13 +81,6 @@ export function ReactionsCards({
         <span className="h-px flex-1 bg-[var(--border)]" />
       </div>
 
-      <VoteReactionsCard
-        channel={channel}
-        loading={loading}
-        onChannelUpdated={onChannelUpdated}
-        onDirtyChange={onVoteDirtyChange}
-      />
-
       <NativeReactionsCard
         channel={channel}
         loading={loading}
@@ -99,16 +90,19 @@ export function ReactionsCards({
   );
 }
 
-function VoteReactionsCard({
+export function VoteReactionsCard({
   channel,
   loading,
   onChannelUpdated,
   onDirtyChange,
+  onReactionsChange,
 }: {
   channel: ChannelDTO;
   loading: boolean;
   onChannelUpdated: (channel: ChannelDTO) => void;
   onDirtyChange: (dirty: boolean) => void;
+  /** Rascunho dos emojis, pro preview da aba Botões ao vivo. */
+  onReactionsChange?: (reactions: string) => void;
 }) {
   const saved = channel.reactions ?? "";
   const [slots, setSlots] = useState<string[]>(() => slotsFrom(saved));
@@ -133,6 +127,9 @@ function VoteReactionsCard({
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    onReactionsChange?.(draft);
+  }, [draft, onReactionsChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
   const handleSlotChange = (index: number, value: string) => {
@@ -156,26 +153,7 @@ function VoteReactionsCard({
     setSaving(true);
     try {
       await updateReactions(channel.id, draft);
-
-      // Como na antiga: se a linha das reações colide com uma
-      // linha de botões, move as reações pra depois da última.
-      let reactionPosition = channel.reactionPosition;
-      const buttons = channel.buttons ?? [];
-      if (draft.trim() !== "" && buttons.some((b) => b.positionY === reactionPosition)) {
-        reactionPosition = buttons.reduce((max, b) => Math.max(max, b.positionY), -1) + 1;
-        try {
-          await updateReactionPosition(channel.id, reactionPosition);
-        } catch (err) {
-          // As reações já salvaram; só a posição ficou pra trás.
-          onChannelUpdated({ ...channel, reactions: draft });
-          toast.error(
-            err instanceof Error ? err.message : "Reações salvas, mas a posição não ajustou.",
-          );
-          return;
-        }
-      }
-
-      onChannelUpdated({ ...channel, reactions: draft, reactionPosition });
+      onChannelUpdated({ ...channel, reactions: draft });
       toast.success("Reações atualizadas.");
     } catch (err) {
       // Rascunho fica nos slots pra tentar de novo.

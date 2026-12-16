@@ -246,8 +246,12 @@ func BuildPublishMessage(channel *dbmodels.Channel, input PublishInput) (string,
 
 	// Canal sintético para o CreateInlineKeyboardTelego: reações
 	// escolhidas aqui (não as salvas) e permissões liberadas, pois
-	// a escolha foi explícita na confirmação. A linha de reações
-	// vai depois de todas as linhas de botões.
+	// a escolha foi explícita na confirmação. Com os botões do
+	// canal ligados, a tira de reações entra na posição salva do
+	// canal (ReactionPosition) entre as linhas dele — extras vêm
+	// depois das linhas do canal, então a posição é limitada ao
+	// início dos extras. Sem botões do canal, reações embaixo de
+	// tudo, como antes.
 	synthetic := &dbmodels.Channel{ID: channelID(channel)}
 	if input.ReactionsEnabled && len(input.Reactions) > 0 {
 		reactions := make([]string, 0, len(input.Reactions))
@@ -257,7 +261,18 @@ func BuildPublishMessage(channel *dbmodels.Channel, input PublishInput) (string,
 			}
 		}
 		synthetic.Reactions = strings.Join(reactions, ",")
-		synthetic.ReactionPosition = lastRow + 1
+		if input.useChannelButtons() && channel != nil {
+			pos := channel.ReactionPosition
+			if pos < 0 {
+				pos = 0
+			}
+			if pos > extrasBase {
+				pos = extrasBase
+			}
+			synthetic.ReactionPosition = pos
+		} else {
+			synthetic.ReactionPosition = lastRow + 1
+		}
 	}
 	synthetic.DefaultCaption = &dbmodels.DefaultCaption{
 		MessagePermission: &dbmodels.MessagePermission{

@@ -13,8 +13,8 @@ import { toast } from "./Toast";
  * à do botão "+" (bottom sheet 80%), com editor rico e
  * Cancelar/Salvar fixos embaixo. Fechar a janela sem salvar
  * preserva o rascunho (o card avisa); Cancelar descarta.
- * Depois, após o divisor "OUTRAS OPÇÕES", vêm Reações/Vote e
- * as reações nativas (ReactionsCards).
+ * Depois, após o divisor "OUTRAS OPÇÕES", vêm as reações
+ * nativas (ReactionsCards). Reações/Vote mora na aba Botões.
  * Customizadas e separador entram num passo seguinte.
  * Salvar texto vazio continua bloqueado, como na dashboard antiga
  * (apagar não desativa). */
@@ -52,7 +52,6 @@ export function LegendasTab({
   const [replyToSticker, setReplyToSticker] = useState(channel.newPackReplyToSticker);
   const [savingNewPack, setSavingNewPack] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
-  const [voteDirty, setVoteDirty] = useState(false);
 
   // Rascunho conta como alteração mesmo com a janela fechada:
   // fechar preserva, sair do canal pede confirmação.
@@ -63,7 +62,7 @@ export function LegendasTab({
     stickerButtons !== channel.newPackStickerButtons ||
     position !== positionOf(channel) ||
     (position === "below" && replyToSticker !== channel.newPackReplyToSticker);
-  const dirty = dirtyDefault || dirtyNewPack || voteDirty;
+  const dirty = dirtyDefault || dirtyNewPack;
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -247,12 +246,11 @@ export function LegendasTab({
           </div>
         </div>
 
-        {/* ── Reações/Vote + nativas ── */}
+        {/* ── Reações nativas ── */}
         <ReactionsCards
           channel={channel}
           loading={loading}
           onChannelUpdated={onChannelUpdated}
-          onVoteDirtyChange={setVoteDirty}
         />
       </div>
 

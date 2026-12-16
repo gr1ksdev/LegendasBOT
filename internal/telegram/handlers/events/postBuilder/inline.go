@@ -85,17 +85,9 @@ func InlineHandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 		var kb *telego.InlineKeyboardMarkup
 		if len(state.Buttons) > 0 || state.Reactions != "" {
 			kb = &telego.InlineKeyboardMarkup{}
-			for _, row := range state.ButtonRows() {
-				line := make([]telego.InlineKeyboardButton, 0, len(row))
-				for _, btn := range row {
-					line = append(line, buildPostBuilderURLButton(btn, false))
-				}
-				kb.InlineKeyboard = append(kb.InlineKeyboard, line)
-			}
-
+			var reactionRow []telego.InlineKeyboardButton
 			if state.Reactions != "" {
 				reactions := strings.Split(state.Reactions, ",")
-				var reactionRow []telego.InlineKeyboardButton
 				for _, r := range reactions {
 					val := strings.TrimSpace(r)
 					if val != "" {
@@ -111,10 +103,23 @@ func InlineHandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 						reactionRow = append(reactionRow, btn)
 					}
 				}
-				if len(reactionRow) > 0 {
+			}
+			buttonRows := state.ButtonRows()
+			reactionInsert := state.ReactionInsertIndex(len(buttonRows))
+			for rowIndex, row := range buttonRows {
+				line := make([]telego.InlineKeyboardButton, 0, len(row))
+				for _, btn := range row {
+					line = append(line, buildPostBuilderURLButton(btn, false))
+				}
+				if len(reactionRow) > 0 && rowIndex == reactionInsert {
 					kb.InlineKeyboard = append(kb.InlineKeyboard, reactionRow)
 				}
+				kb.InlineKeyboard = append(kb.InlineKeyboard, line)
 			}
+			if len(reactionRow) > 0 && reactionInsert >= len(buttonRows) {
+				kb.InlineKeyboard = append(kb.InlineKeyboard, reactionRow)
+			}
+
 		}
 
 		var result telego.InlineQueryResult

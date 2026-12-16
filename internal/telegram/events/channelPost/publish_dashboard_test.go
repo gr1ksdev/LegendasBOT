@@ -26,22 +26,22 @@ func TestBuildPublishMessageExtrasAgrupadosPorLinha(t *testing.T) {
 		Reactions:        []string{"🔥"},
 	})
 	if keyboard == nil || len(keyboard.InlineKeyboard) != 5 {
-		t.Fatalf("esperava canal + 2 linhas de extras + solo + reações: %+v", keyboard)
+		t.Fatalf("esperava canal + reações + 2 linhas de extras + solo: %+v", keyboard)
 	}
 	// Linha dos extras row=0 lado a lado, na ordem do array (A, B),
 	// mesmo com C (row=1) vindo antes no array.
-	row := keyboard.InlineKeyboard[1]
+	if row := keyboard.InlineKeyboard[1]; len(row) != 1 || row[0].CallbackData != "vote:🔥" {
+		t.Fatalf("tira de reações logo abaixo da linha do canal: %+v", row)
+	}
+	row := keyboard.InlineKeyboard[2]
 	if len(row) != 2 || row[0].Text != "A" || row[1].Text != "B" {
 		t.Fatalf("linha row=0 inesperada: %+v", row)
 	}
-	if row := keyboard.InlineKeyboard[2]; len(row) != 1 || row[0].Text != "C" {
+	if row := keyboard.InlineKeyboard[3]; len(row) != 1 || row[0].Text != "C" {
 		t.Fatalf("linha row=1 inesperada: %+v", row)
 	}
-	if row := keyboard.InlineKeyboard[3]; len(row) != 1 || row[0].Text != "Solo" {
+	if row := keyboard.InlineKeyboard[4]; len(row) != 1 || row[0].Text != "Solo" {
 		t.Fatalf("extra sem row deveria ter linha própria depois: %+v", row)
-	}
-	if row := keyboard.InlineKeyboard[4]; len(row) != 1 || row[0].CallbackData != "vote:🔥" {
-		t.Fatalf("reações por último: %+v", row)
 	}
 }
 
@@ -193,7 +193,39 @@ func TestPublishDashboardSnapshotFiel(t *testing.T) {
 	if !ok || kb == nil || len(kb.InlineKeyboard) != 3 {
 		t.Fatalf("teclado inesperado: %+v", sender.photo.ReplyMarkup)
 	}
-	if row := kb.InlineKeyboard[1]; len(row) != 2 || row[0].Text != "A" || row[1].Text != "B" {
+	// Tira na posição do canal (abaixo da linha dele), extras depois.
+	if row := kb.InlineKeyboard[1]; len(row) != 1 || row[0].CallbackData != "vote:🔥" {
+		t.Fatalf("tira de reações do snapshot fora da posição: %+v", row)
+	}
+	if row := kb.InlineKeyboard[2]; len(row) != 2 || row[0].Text != "A" || row[1].Text != "B" {
 		t.Fatalf("extras do snapshot deveriam ficar lado a lado: %+v", row)
+	}
+}
+
+// A sessão do PostBuilder congela a posição da tira entre as
+// linhas do canal (índice comprimido); sem botões do canal, nil
+// mantém as reações embaixo de tudo.
+func TestBuildPostBuilderStateReactionRow(t *testing.T) {
+	channel := publishTestChannel() // 1 linha de botões (Y=0)
+	channel.Buttons = append(channel.Buttons, dbmodels.Button{
+		NameButton: "VIP", ButtonURL: "https://example.com/vip", PositionX: 0, PositionY: 2,
+	})
+	req := coretypes.PublishPostRequest{
+		Text:                     "Oi",
+		UseChannelCaptionButtons: true,
+		ReactionsEnabled:         true,
+		Reactions:                []string{"🔥"},
+	}
+	for pos, want := range map[int]int{0: 0, 1: 1, 2: 1, 3: 2, 9: 2} {
+		channel.ReactionPosition = pos
+		state := BuildPostBuilderState(channel, req, "", "")
+		if state.ReactionRow == nil || *state.ReactionRow != want {
+			t.Fatalf("pos %d: ReactionRow = %v, quer %d", pos, state.ReactionRow, want)
+		}
+	}
+	req.UseChannelCaptionButtons = false
+	channel.ReactionPosition = 0
+	if state := BuildPostBuilderState(channel, req, "", ""); state.ReactionRow != nil {
+		t.Fatalf("sem botões do canal ReactionRow deveria ser nil: %v", *state.ReactionRow)
 	}
 }

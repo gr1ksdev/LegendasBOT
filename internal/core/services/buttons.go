@@ -295,17 +295,17 @@ func layoutPositions(layout [][]types.ButtonLayoutItem) ([]struct {
 // --- AUXILIARES ---
 
 func (s *ButtonService) calculateNextButtonPosition(ctx context.Context, channelId int64) (*types.ButtonPosition, error) {
-	channel, err := s.channelRepo.GetChannelByIDLight(ctx, channelId)
-	if err != nil {
+	if _, err := s.channelRepo.GetChannelByIDLight(ctx, channelId); err != nil {
 		return nil, errors.ErrNotFound
 	}
-
 	buttons, err := s.channelRepo.GetChannelButtons(ctx, channelId)
 	if err != nil {
 		return nil, errors.Internal(err)
 	}
 
-	return s.getGridPosition(buttons, channel.ReactionPosition), nil
+	// A tira de reações não reserva mais linha da grade:
+	// botão novo ocupa a próxima célula livre, sem pular linha.
+	return s.getGridPosition(buttons, -1), nil
 }
 
 func (s *ButtonService) calculateNextCustomButtonPosition(ctx context.Context, captionID string) (*types.ButtonPosition, error) {

@@ -157,6 +157,15 @@ function buttonRowsOf(buttons: SchedulePostButton[]): PreviewButton[][] {
   return [...rows.entries()].sort(([a], [b]) => a - b).map(([, row]) => row);
 }
 
+/** Índice da linha do canal antes da qual a tira de reações
+ * entra no preview (posição salva do canal, resolvida no envio). */
+function channelReactionsAfterRow(channel: ChannelDTO): number {
+  const ys = [...new Set((channel.buttons ?? []).map((b) => b.positionY))].sort(
+    (a, b) => a - b,
+  );
+  return ys.filter((y) => y < Math.max(0, channel.reactionPosition ?? 0)).length;
+}
+
 /** Grade de botões do canal (positionY/X), como no preview do "+". */
 function channelButtonRows(channel: ChannelDTO): PreviewButton[][] {
   const byRow = new Map<number, NonNullable<ChannelDTO["buttons"]>>();
@@ -433,6 +442,11 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
                   ...buttonRowsOf(post.buttons),
                 ]}
                 reactions={post.reactions}
+                reactionsAfterRow={
+                  post.useChannelButtons
+                    ? channelReactionsAfterRow(channel)
+                    : undefined
+                }
                 timeLabel={
                   previewing.nextRunAt
                     ? toTimeInputValue(new Date(previewing.nextRunAt))

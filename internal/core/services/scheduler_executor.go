@@ -378,18 +378,9 @@ func (s *SchedulerService) buildAndSend(ctx context.Context, chatID int64, state
 	var kb telego.ReplyMarkup
 	if len(state.Buttons) > 0 || state.Reactions != "" {
 		ikb := &telego.InlineKeyboardMarkup{}
-		for _, row := range state.ButtonRows() {
-			line := make([]telego.InlineKeyboardButton, 0, len(row))
-			for _, btn := range row {
-				line = append(line, telego.InlineKeyboardButton{
-					Text: btn.Text, URL: btn.URL, Style: btn.Style,
-				})
-			}
-			ikb.InlineKeyboard = append(ikb.InlineKeyboard, line)
-		}
+		var reactionRow []telego.InlineKeyboardButton
 		if state.Reactions != "" {
 			reactions := strings.Split(state.Reactions, ",")
-			var reactionRow []telego.InlineKeyboardButton
 			for _, r := range reactions {
 				val := strings.TrimSpace(r)
 				if val != "" {
@@ -399,9 +390,23 @@ func (s *SchedulerService) buildAndSend(ctx context.Context, chatID int64, state
 					})
 				}
 			}
-			if len(reactionRow) > 0 {
+		}
+		buttonRows := state.ButtonRows()
+		reactionInsert := state.ReactionInsertIndex(len(buttonRows))
+		for rowIndex, row := range buttonRows {
+			line := make([]telego.InlineKeyboardButton, 0, len(row))
+			for _, btn := range row {
+				line = append(line, telego.InlineKeyboardButton{
+					Text: btn.Text, URL: btn.URL, Style: btn.Style,
+				})
+			}
+			if len(reactionRow) > 0 && rowIndex == reactionInsert {
 				ikb.InlineKeyboard = append(ikb.InlineKeyboard, reactionRow)
 			}
+			ikb.InlineKeyboard = append(ikb.InlineKeyboard, line)
+		}
+		if len(reactionRow) > 0 && reactionInsert >= len(buttonRows) {
+			ikb.InlineKeyboard = append(ikb.InlineKeyboard, reactionRow)
 		}
 		kb = ikb
 	}

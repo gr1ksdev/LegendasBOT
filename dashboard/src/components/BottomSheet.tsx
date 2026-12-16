@@ -158,7 +158,7 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, reset
         }}
       />
       <div
-        className="relative flex w-full flex-col rounded-t-[2rem] bg-[var(--surface)] shadow-2xl"
+        className="bs-sheet relative flex w-full flex-col rounded-t-[2rem] bg-[var(--surface)] shadow-2xl"
         style={{
           height: compact ? "auto" : `${heightPct}%`,
           maxHeight: compact ? "92%" : undefined,

@@ -1451,7 +1451,7 @@ paths:
       tags:
       - Captions
       operationId: updateReactionPosition
-      summary: Posição das reações
+      summary: Posição da tira de Reações/Vote na grade de botões (linha antes da qual ela entra; 0 = topo)
       responses:
         '200': *id006
         '400': *id002

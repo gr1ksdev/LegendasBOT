@@ -26,14 +26,19 @@ type PostBuilderButton struct {
 }
 
 type PostBuilderState struct {
-	MediaType         string              `json:"media_type"`
-	MediaFileID       string              `json:"media_file_id"`
-	MenuMessageID     int                 `json:"menu_message_id"`
-	PromptMessageID   int                 `json:"prompt_message_id"`
-	Title             string              `json:"title"`
-	Body              string              `json:"body"`
-	Footer            string              `json:"footer"`
-	Reactions         string              `json:"reactions"`
+	MediaType       string `json:"media_type"`
+	MediaFileID     string `json:"media_file_id"`
+	MenuMessageID   int    `json:"menu_message_id"`
+	PromptMessageID int    `json:"prompt_message_id"`
+	Title           string `json:"title"`
+	Body            string `json:"body"`
+	Footer          string `json:"footer"`
+	Reactions       string `json:"reactions"`
+	// ReactionRow é o índice da linha de botões ANTES da qual a
+	// tira de reações entra (0 = topo), nas linhas comprimidas de
+	// ButtonRows. Nil (sessão antiga ou post sem botões do canal)
+	// = reações embaixo de tudo, como sempre.
+	ReactionRow       *int                `json:"reaction_row,omitempty"`
 	Buttons           []PostBuilderButton `json:"buttons"`
 	Step              string              `json:"step"`
 	TemplateSessionID string              `json:"template_session_id,omitempty"`
@@ -92,4 +97,20 @@ func (s PostBuilderState) ButtonRows() [][]PostBuilderButton {
 		}
 	}
 	return rows
+}
+
+// ReactionInsertIndex devolve em que posição das linhas de
+// ButtonRows a tira de reações entra: ReactionRow limitado a
+// [0, rowCount]; nil entra depois da última linha.
+func (s PostBuilderState) ReactionInsertIndex(rowCount int) int {
+	if s.ReactionRow == nil {
+		return rowCount
+	}
+	if *s.ReactionRow < 0 {
+		return 0
+	}
+	if *s.ReactionRow > rowCount {
+		return rowCount
+	}
+	return *s.ReactionRow
 }

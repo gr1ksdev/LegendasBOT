@@ -296,8 +296,10 @@ export function PostComposerSheet({
     return () => URL.revokeObjectURL(url);
   }, [media]);
 
-  // Linhas do preview: grade do canal (positionY/X) e depois extras.
-  const previewRows: PreviewButton[][] = useMemo(() => {
+  // Linhas do preview: grade do canal (positionY/X) e depois
+  // extras; a tira de reações entra na posição salva do canal
+  // entre as linhas dele (extras depois), igual ao envio.
+  const { previewRows, previewReactionsAfterRow } = useMemo(() => {
     const channelButtons: ButtonDTO[] = useChannel ? (channel?.buttons ?? []) : [];
     const byRow = new Map<number, ButtonDTO[]>();
     for (const button of channelButtons) {
@@ -315,7 +317,14 @@ export function PostComposerSheet({
     const extraRows = groupExtras(extras).map((row) =>
       row.map((b) => ({ name: b.name, url: b.url, style: b.style || undefined })),
     );
-    return [...channelRows, ...extraRows];
+    const channelYs = [...byRow.keys()].sort((a, b) => a - b);
+    const reactionsAfterRow = useChannel
+      ? channelYs.filter((y) => y < Math.max(0, channel?.reactionPosition ?? 0)).length
+      : undefined;
+    return {
+      previewRows: [...channelRows, ...extraRows] as PreviewButton[][],
+      previewReactionsAfterRow: reactionsAfterRow,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel, useChannel, extras]);
 
@@ -671,6 +680,7 @@ export function PostComposerSheet({
         }
         buttonRows={previewRows}
         reactions={reactionsEnabled ? reactions : []}
+        reactionsAfterRow={previewReactionsAfterRow}
       />
       <PostBuilderCode
         code={pbVisible ? (pbCode?.code ?? null) : null}
@@ -1265,6 +1275,10 @@ interface ExtraDrag {
   y: number;
   width: number;
   height: number;
+  sheetX: number;
+  sheetY: number;
+  grabX: number;
+  grabY: number;
   active: boolean;
   drop: DropTarget | null;
 }
@@ -1413,6 +1427,11 @@ function ExtraButtonsEditor({
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>, extra: ExtraButton) => {
     const rect = event.currentTarget.getBoundingClientRect();
+    // Clone fixed dentro da sheet com transform é relativo a ela:
+    // compensar a origem da sheet e preservar o ponto de pegada,
+    // senão o clone fica deslocado do dedo (mesma correção da
+    // grade de botões padrão).
+    const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
     const state: ExtraDrag = {
       id: extra.id,
       startX: event.clientX,
@@ -1421,6 +1440,10 @@ function ExtraButtonsEditor({
       y: event.clientY,
       width: rect.width,
       height: rect.height,
+      sheetX: sheet ? sheet.left : 0,
+      sheetY: sheet ? sheet.top : 0,
+      grabX: event.clientX - rect.left,
+      grabY: event.clientY - rect.top,
       active: false,
       drop: null,
     };
@@ -1434,10 +1457,13 @@ function ExtraButtonsEditor({
     if (!current) return;
     const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
     const active = current.active || moved > 10;
+    const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
     const next: ExtraDrag = {
       ...current,
       x: event.clientX,
       y: event.clientY,
+      sheetX: sheet ? sheet.left : current.sheetX,
+      sheetY: sheet ? sheet.top : current.sheetY,
       active,
       drop: active ? computeDrop(event.clientX, event.clientY, current.id) : null,
     };
@@ -1569,8 +1595,8 @@ function ExtraButtonsEditor({
           style={{
             width: drag.width,
             height: drag.height,
-            left: drag.x - drag.width / 2,
-            top: drag.y - drag.height / 2,
+            left: drag.x - drag.sheetX - drag.grabX,
+            top: drag.y - drag.sheetY - drag.grabY,
           }}
         >
           <span className="absolute left-2 text-[15px] leading-none tracking-[-2px] text-[var(--dim)]">

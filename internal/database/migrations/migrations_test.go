@@ -37,7 +37,7 @@ func TestRunFreshDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco novo: %v", err)
 	}
-	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention", "0005_drop_users_features", "0006_sanitize_json_columns", "0007_json_columns", "0008_enum_and_foreign_keys", "0009_json_defaults", "0010_user_profile"}
+	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention", "0005_drop_users_features", "0006_sanitize_json_columns", "0007_json_columns", "0008_enum_and_foreign_keys", "0009_json_defaults", "0010_user_profile", "0011_reaction_position_strip"}
 	if fmt.Sprint(applied) != fmt.Sprint(want) {
 		t.Fatalf("aplicadas = %v, quer %v", applied, want)
 	}
@@ -84,8 +84,8 @@ func TestRunIdempotent(t *testing.T) {
 	if err := db.Model(&models.SchemaMigration{}).Count(&count).Error; err != nil {
 		t.Fatalf("contar schema_migrations: %v", err)
 	}
-	if count != 10 {
-		t.Fatalf("schema_migrations = %d registros, quer 10", count)
+	if count != 11 {
+		t.Fatalf("schema_migrations = %d registros, quer 11", count)
 	}
 }
 
@@ -118,12 +118,47 @@ func TestRunPreExistingDatabase(t *testing.T) {
 		t.Fatalf("post legado: %v", err)
 	}
 
+	// 0011: canal com posição colidida (default 0, botões na
+	// linha 0) tinha vote embaixo de tudo; canal com posição em
+	// linha livre (1, botões em 0 e 2) já tinha a tira no meio.
+	for _, ch := range []models.Channel{
+		{ID: -201, OwnerID: 42, Reactions: "🔥", ReactionPosition: 0},
+		{ID: -202, OwnerID: 42, Reactions: "🔥", ReactionPosition: 1},
+		{ID: -203, OwnerID: 42, Reactions: "🔥", ReactionPosition: -3},
+	} {
+		ch := ch
+		if err := db.Create(&ch).Error; err != nil {
+			t.Fatalf("canal legado %d: %v", ch.ID, err)
+		}
+	}
+	for _, b := range []models.Button{
+		{ButtonID: "b1", NameButton: "A", ButtonURL: "https://a", PositionY: 0, OwnerChannelID: -201},
+		{ButtonID: "b2", NameButton: "B", ButtonURL: "https://b", PositionY: 1, OwnerChannelID: -201},
+		{ButtonID: "b3", NameButton: "C", ButtonURL: "https://c", PositionY: 0, OwnerChannelID: -202},
+		{ButtonID: "b4", NameButton: "D", ButtonURL: "https://d", PositionY: 2, OwnerChannelID: -202},
+	} {
+		b := b
+		if err := db.Create(&b).Error; err != nil {
+			t.Fatalf("botão legado %s: %v", b.ButtonID, err)
+		}
+	}
+
 	applied, err := Run(db)
 	if err != nil {
 		t.Fatalf("Run em banco pré-existente: %v", err)
 	}
-	if len(applied) != 10 {
-		t.Fatalf("aplicadas = %v, quer baseline+0002..0010", applied)
+	if len(applied) != 11 {
+		t.Fatalf("aplicadas = %v, quer baseline+0002..0011", applied)
+	}
+
+	for id, wantPos := range map[int64]int{-201: 2, -202: 1, -203: 0} {
+		var ch models.Channel
+		if err := db.First(&ch, id).Error; err != nil {
+			t.Fatalf("canal %d: %v", id, err)
+		}
+		if ch.ReactionPosition != wantPos {
+			t.Errorf("canal %d reaction_position = %d, quer %d (0011)", id, ch.ReactionPosition, wantPos)
+		}
 	}
 
 	var user models.User

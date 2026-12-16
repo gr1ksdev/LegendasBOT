@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { Fragment, type CSSProperties } from "react";
 import {
   ArrowLeft,
   Bell,
@@ -37,6 +37,9 @@ interface Props {
   media?: PreviewMedia | null;
   buttonRows?: PreviewButton[][];
   reactions?: string[];
+  /** Índice da linha de botões antes da qual a tira de reações
+   * entra (0 = topo). Sem ele, reações embaixo de tudo. */
+  reactionsAfterRow?: number;
   timeLabel?: string;
   dateLabel?: string;
 }
@@ -61,6 +64,7 @@ export function TelegramPreview({
   media = null,
   buttonRows = [],
   reactions = [],
+  reactionsAfterRow,
   timeLabel,
   dateLabel = "Hoje",
 }: Props) {
@@ -144,32 +148,45 @@ export function TelegramPreview({
         {(buttonRows.length > 0 || reactions.length > 0) && (
           <div className="tgs-kb">
             {buttonRows.map((row, rowIndex) => (
-              <div key={`row-${rowIndex}`} className="tgs-row">
-                {row.map((button, i) => (
-                  <span
-                    key={`${button.name}-${i}`}
-                    className="tgs-btn"
-                    style={buttonStyle(button.style)}
-                  >
-                    <span className="tgs-btn-label">{button.name}</span>
-                    {button.url && (
-                      <span className="tgs-arrow" aria-hidden="true">
-                        ↗
+              <Fragment key={`frag-${rowIndex}`}>
+                {reactions.length > 0 && reactionsAfterRow === rowIndex && (
+                  <div key="reactions" className="tgs-row" aria-label="Reações do post">
+                    {reactions.map((emoji, i) => (
+                      <span key={`${emoji}-${i}`} className="tgs-btn tgs-react">
+                        {emoji}
                       </span>
-                    )}
-                  </span>
-                ))}
-              </div>
+                    ))}
+                  </div>
+                )}
+                <div key={`row-${rowIndex}`} className="tgs-row">
+                  {row.map((button, i) => (
+                    <span
+                      key={`${button.name}-${i}`}
+                      className="tgs-btn"
+                      style={buttonStyle(button.style)}
+                    >
+                      <span className="tgs-btn-label">{button.name}</span>
+                      {button.url && (
+                        <span className="tgs-arrow" aria-hidden="true">
+                          ↗
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </Fragment>
             ))}
-            {reactions.length > 0 && (
-              <div className="tgs-row" aria-label="Reações do post">
-                {reactions.map((emoji, i) => (
-                  <span key={`${emoji}-${i}`} className="tgs-btn tgs-react">
-                    {emoji}
-                  </span>
-                ))}
-              </div>
-            )}
+            {reactions.length > 0 &&
+              (reactionsAfterRow === undefined ||
+                reactionsAfterRow >= buttonRows.length) && (
+                <div className="tgs-row" aria-label="Reações do post">
+                  {reactions.map((emoji, i) => (
+                    <span key={`${emoji}-${i}`} className="tgs-btn tgs-react">
+                      {emoji}
+                    </span>
+                  ))}
+                </div>
+              )}
           </div>
         )}
       </div>

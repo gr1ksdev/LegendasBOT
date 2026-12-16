@@ -40,7 +40,8 @@ async function putChannelSetting(
 export const updateReactions = (channelId: number, reactions: string): Promise<void> =>
     putChannelSetting(channelId, 'reactions', { reactions }, 'Erro ao salvar as reações');
 
-/** Move a linha das Reações/Vote pra não colidir com botões
+/** Salva a linha da tira de Reações/Vote na grade de botões: a
+ * tira entra antes dessa linha (0 = topo)
  * (PUT /api/channel/:channelId/reactions/position). */
 export const updateReactionPosition = (
     channelId: number,

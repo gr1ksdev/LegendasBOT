@@ -116,13 +116,13 @@ func (s *CaptionService) UpdateReactions(ctx context.Context, channelID int64, r
 	return rowsAffected, nil
 }
 
+// UpdateReactionPosition salva a linha da tira de Reações/Vote na
+// grade de botões: a tira entra ANTES dessa linha (0 = topo; igual
+// ao número de linhas = embaixo de tudo). Colidir com linha de
+// botões é o uso normal (tira logo acima dela), não erro.
 func (s *CaptionService) UpdateReactionPosition(ctx context.Context, channelID int64, posData types.ReactionPositionUpdateRequest) (int64, error) {
-	occupied, err := s.buttonRepo.IsRowOccupiedByButtons(ctx, channelID, posData.ReactionPosition)
-	if err != nil {
-		return 0, errors.Internal(err)
-	}
-	if occupied {
-		return 0, errors.BadRequest("esta linha já possui botões e não pode ser usada para reações")
+	if posData.ReactionPosition < 0 || posData.ReactionPosition > 12 {
+		return 0, errors.BadRequest("posição das reações inválida")
 	}
 
 	rowsAffected, err := s.channelRepo.UpdateReactionPosition(ctx, channelID, posData.ReactionPosition)

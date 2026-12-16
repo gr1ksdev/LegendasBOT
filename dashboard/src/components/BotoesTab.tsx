@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, LayoutGrid, Minus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { createButton, deleteButton, updateButton, updateButtonsLayout } from "../api/buttons";
+import { updateReactionPosition } from "../api/captions";
 import type { ButtonDTO, ChannelDTO } from "../types.generated";
 import {
   destinationState,
@@ -9,15 +10,18 @@ import {
 } from "../lib/buttonDestination";
 import { BottomSheet } from "./BottomSheet";
 import { DestinationInput } from "./DestinationInput";
+import { VoteReactionsCard } from "./ReactionsCards";
+import { TelegramPreview, type PreviewButton } from "./TelegramPreview";
 import { toast } from "./Toast";
 
-/* Aba Botões: primeira visão é o preview como no Telegram (sem
- * grade, sem células vazias, agrupado por linha positionY e
- * ordenado por positionX). Editar abre a janela 80% com grade
- * compacta 5x5 inicial, colunas/linhas ajustáveis, arrastar com o
- * dedo, tocar célula vazia adiciona e tocar botão edita
- * (nome, URL e cor). Fechar sem salvar preserva o rascunho;
- * Cancelar descarta. */
+/* Aba Botões: primeira visão é a mini-tela do Telegram (bolha
+ * vazia de uma linha, botões nas linhas da grade e a tira de
+ * Reações/Vote na posição dela), com o card Reações/Vote abaixo.
+ * Editar abre a janela 80% com grade compacta 5x5 inicial,
+ * colunas/linhas ajustáveis, arrastar com o dedo (botões e a tira
+ * do Vote entre as linhas), tocar célula vazia adiciona e tocar
+ * botão edita (nome, URL e cor) — sem prévia dentro da janela.
+ * Fechar sem salvar preserva o rascunho; Cancelar descarta. */
 
 const DEFAULT_COLS = 5;
 const DEFAULT_ROWS = 5;
@@ -95,6 +99,19 @@ export function BotoesTab({
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const saved: DraftButton[] = channel.buttons ?? [];
+  // Posição salva da tira do Vote, limitada à grade inicial:
+  // reactionPosition é a linha antes da qual a tira entra.
+  const savedVotePos = Math.max(
+    0,
+    Math.min(
+      neededRows(saved),
+      typeof channel.reactionPosition === "number"
+        ? channel.reactionPosition
+        : saved.length
+          ? Math.max(...saved.map((b) => b.positionY)) + 1
+          : 0,
+    ),
+  );
   const [draft, setDraft] = useState<DraftButton[]>(saved);
   const [deletedIds, setDeletedIds] = useState<string[]>([]);
   const [cols, setCols] = useState(() => neededCols(saved));
@@ -104,12 +121,24 @@ export function BotoesTab({
   const [formError, setFormError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [voteDirty, setVoteDirty] = useState(false);
+  const [votePreview, setVotePreview] = useState(() => channel.reactions ?? "");
+  const [votePos, setVotePos] = useState(savedVotePos);
+  const voteEmojis = votePreview
+    .split(",")
+    .map((e) => e.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  const hasVote = voteEmojis.length > 0;
 
-  const dirty = fingerprint(draft) !== fingerprint(saved) || deletedIds.length > 0;
+  const dirty =
+    fingerprint(draft) !== fingerprint(saved) ||
+    deletedIds.length > 0 ||
+    votePos !== savedVotePos;
 
   useEffect(() => {
-    onDirtyChange(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChange(dirty || voteDirty);
+  }, [dirty, voteDirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
   // Detalhe do canal chegando depois sincroniza o rascunho só se
@@ -130,6 +159,16 @@ export function BotoesTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel.buttons]);
 
+  // Idem para a posição da tira: detalhe chegando depois só
+  // sincroniza se o usuário ainda não arrastou a tira.
+  const prevVotePosRef = useRef(savedVotePos);
+  useEffect(() => {
+    const prev = prevVotePosRef.current;
+    prevVotePosRef.current = savedVotePos;
+    if (prev === savedVotePos) return;
+    setVotePos((current) => (current === prev ? savedVotePos : current));
+  }, [savedVotePos]);
+
   const openSheet = () => {
     setSheetOpen(true);
   };
@@ -139,6 +178,7 @@ export function BotoesTab({
     setDeletedIds([]);
     setCols(neededCols(saved));
     setRows(neededRows(saved));
+    setVotePos(savedVotePos);
     setForm(null);
     setConfirmDelete(false);
     setSheetOpen(false);
@@ -166,6 +206,7 @@ export function BotoesTab({
       return;
     }
     setRows(next);
+    setVotePos((pos) => Math.min(pos, next));
   };
 
   const moveButton = (id: string, x: number, y: number) => {
@@ -256,6 +297,10 @@ export function BotoesTab({
     let working = [...draft];
     let pendingDeletes = [...deletedIds];
     try {
+      // Posição da tira do Vote salva junto com os botões.
+      if (votePos !== savedVotePos) {
+        await updateReactionPosition(channel.id, votePos);
+      }
       // Excluir primeiro libera o limite de botões do canal.
       for (const id of pendingDeletes) {
         await deleteButton(channel.id, id);
@@ -306,9 +351,15 @@ export function BotoesTab({
       const finalButtons = sorted(working).map(({ isNew: _isNew, ...b }) => b);
       setDraft(finalButtons);
       setDeletedIds([]);
-      onChannelUpdated({ ...channel, buttons: finalButtons });
+      onChannelUpdated({ ...channel, buttons: finalButtons, reactionPosition: votePos });
       setSheetOpen(false);
-      toast.success("Botões salvos.");
+      toast.success(
+        votePos !== savedVotePos &&
+          fingerprint(draft) === fingerprint(saved) &&
+          deletedIds.length === 0
+          ? "Posição das reações salva."
+          : "Botões salvos.",
+      );
     } catch (err) {
       // A janela continua aberta sem perder o rascunho; o erro vai de toast.
       setDraft(working);
@@ -319,6 +370,24 @@ export function BotoesTab({
     }
   };
 
+  // Linhas do preview mini-tela: grade agrupada por positionY;
+  // a tira entra antes da primeira linha com Y >= votePos.
+  const previewByY = new Map<number, DraftButton[]>();
+  for (const button of sorted(draft)) {
+    const row = previewByY.get(button.positionY) ?? [];
+    row.push(button);
+    previewByY.set(button.positionY, row);
+  }
+  const previewYs = [...previewByY.keys()].sort((a, b) => a - b);
+  const previewRows: PreviewButton[][] = previewYs.map((y) =>
+    (previewByY.get(y) ?? []).map((b) => ({
+      name: b.nameButton,
+      url: b.buttonUrl,
+      style: b.style,
+    })),
+  );
+  const reactionsAfterRow = previewYs.filter((y) => y < votePos).length;
+
   return (
     <section aria-label="Botões" className="flex flex-col">
       <div className="mb-7">
@@ -328,7 +397,11 @@ export function BotoesTab({
         </p>
       </div>
 
-      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-6 shadow-sm">
+      <div
+        className={`rounded-[var(--radius)] bg-[var(--surface)] p-6 shadow-sm ${
+          draft.length > 0 || hasVote ? "btn-preview-card" : ""
+        }`}
+      >
         <div className="flex items-center gap-4">
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
             <LayoutGrid size={22} />
@@ -357,15 +430,34 @@ export function BotoesTab({
           )}
         </div>
 
-        <div className="mt-6">
-          {draft.length > 0 ? (
-            <ButtonsPreview buttons={draft} />
+        <div className={draft.length > 0 || hasVote ? "mt-3" : "mt-6"}>
+          {draft.length > 0 || hasVote ? (
+            <div className="tgs-embed tgs-embed-btns">
+              <TelegramPreview
+                channel={channel}
+                text=""
+                caption=""
+                buttonRows={previewRows}
+                reactions={voteEmojis}
+                reactionsAfterRow={reactionsAfterRow}
+              />
+            </div>
           ) : (
             <p className="rounded-[18px] bg-[var(--surface-soft)] px-5 py-5 text-sm font-semibold leading-relaxed text-[var(--dim)]">
               Nenhum botão ainda. Toque em Editar para adicionar.
             </p>
           )}
         </div>
+      </div>
+
+      <div style={{ marginTop: 40 }}>
+        <VoteReactionsCard
+          channel={channel}
+          loading={loading}
+          onChannelUpdated={onChannelUpdated}
+          onDirtyChange={setVoteDirty}
+          onReactionsChange={setVotePreview}
+        />
       </div>
 
       {sheetOpen && (
@@ -453,48 +545,21 @@ export function BotoesTab({
                 onAdd={openAdd}
                 onEdit={openEdit}
                 onMove={moveButton}
+                voteEmojis={voteEmojis}
+                votePos={votePos}
+                onVoteMove={setVotePos}
               />
 
-              {draft.length > 0 && (
-                <div>
-                  <p className="mb-3 text-xs font-extrabold uppercase tracking-wide text-[var(--dim)]">Prévia</p>
-                  <ButtonsPreview buttons={draft} compact />
-                </div>
+              {hasVote && (
+                <p className="vote-hint">
+                  Arraste a tira de Reações / Vote para mudar a linha dela entre os botões.
+                </p>
               )}
             </div>
           )}
         </BottomSheet>
       )}
     </section>
-  );
-}
-
-/** Preview como no Telegram: só botões existentes, por linha. */
-function ButtonsPreview({ buttons, compact = false }: { buttons: DraftButton[]; compact?: boolean }) {
-  const rows = new Map<number, DraftButton[]>();
-  for (const button of sorted(buttons)) {
-    const row = rows.get(button.positionY) ?? [];
-    row.push(button);
-    rows.set(button.positionY, row);
-  }
-  return (
-    <div className={`flex flex-col ${compact ? "gap-2" : "gap-3"}`}>
-      {[...rows.entries()].map(([y, row]) => (
-        <div key={y} className={`flex ${compact ? "gap-2" : "gap-3"}`}>
-          {row.map((button) => (
-            <span
-              key={button.buttonId}
-              className={`flex min-w-0 flex-1 items-center justify-center truncate rounded-full px-3 font-extrabold ${
-                compact ? "min-h-[44px] text-sm" : "min-h-[56px]"
-              }`}
-              style={buttonColors(styleOf(button))}
-            >
-              <span className="truncate">{button.nameButton}</span>
-            </span>
-          ))}
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -547,7 +612,26 @@ interface DragState {
   y: number;
   width: number;
   height: number;
+  sheetX: number;
+  sheetY: number;
+  grabX: number;
+  grabY: number;
   active: boolean;
+}
+
+interface VoteDragState {
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  sheetX: number;
+  sheetY: number;
+  grabX: number;
+  grabY: number;
+  active: boolean;
+  fromPos: number;
 }
 
 function ButtonGrid({
@@ -557,6 +641,9 @@ function ButtonGrid({
   onAdd,
   onEdit,
   onMove,
+  voteEmojis,
+  votePos,
+  onVoteMove,
 }: {
   buttons: DraftButton[];
   cols: number;
@@ -564,6 +651,9 @@ function ButtonGrid({
   onAdd: (x: number, y: number) => void;
   onEdit: (button: DraftButton) => void;
   onMove: (id: string, x: number, y: number) => void;
+  voteEmojis: string[];
+  votePos: number;
+  onVoteMove: (pos: number) => void;
 }) {
   const [drag, setDrag] = useState<DragState | null>(null);
   const [overKey, setOverKey] = useState<string | null>(null);
@@ -583,8 +673,15 @@ function ButtonGrid({
     return cell?.dataset.cell ?? null;
   };
 
+  // O clone é position:fixed dentro da sheet com transform, então
+  // o fixed é relativo à sheet (não à tela): sem compensar a
+  // origem dela, o clone nasce deslocado pra baixo pela altura do
+  // topo da janela. sheetX/sheetY são recalculados a cada move
+  // (vale em qualquer altura da janela e com rolagem) e grabX/
+  // grabY preservam o ponto exato onde o dedo pegou o botão.
   const onPointerDown = (event: React.PointerEvent<HTMLButtonElement>, button: DraftButton) => {
     const rect = event.currentTarget.getBoundingClientRect();
+    const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
     const state: DragState = {
       id: button.buttonId,
       startX: event.clientX,
@@ -593,6 +690,10 @@ function ButtonGrid({
       y: event.clientY,
       width: rect.width,
       height: rect.height,
+      sheetX: sheet ? sheet.left : 0,
+      sheetY: sheet ? sheet.top : 0,
+      grabX: event.clientX - rect.left,
+      grabY: event.clientY - rect.top,
       active: false,
     };
     dragRef.current = state;
@@ -604,7 +705,15 @@ function ButtonGrid({
     const current = dragRef.current;
     if (!current) return;
     const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
-    const next = { ...current, x: event.clientX, y: event.clientY, active: current.active || moved > 10 };
+    const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
+    const next = {
+      ...current,
+      x: event.clientX,
+      y: event.clientY,
+      sheetX: sheet ? sheet.left : current.sheetX,
+      sheetY: sheet ? sheet.top : current.sheetY,
+      active: current.active || moved > 10,
+    };
     dragRef.current = next;
     setDrag(next);
     if (next.active) setOverKey(cellAtPoint(event.clientX, event.clientY));
@@ -635,57 +744,227 @@ function ButtonGrid({
     setOverKey(null);
   };
 
+  /* Tira Reações/Vote: linha inteira entre as linhas da grade.
+   * Arrastar move todos os emojis juntos; a tira apagada marca a
+   * linha de destino e o clone fica sob o dedo no ponto exato da
+   * pegada (mesma correção da janela dos botões). Soltar não abre
+   * edição; cancelar o gesto volta pra linha inicial. */
+  const [voteDrag, setVoteDrag] = useState<VoteDragState | null>(null);
+  const voteDragRef = useRef<VoteDragState | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const stripPosRef = useRef(0);
+  const hasVote = voteEmojis.length > 0;
+  const stripPos = Math.max(0, Math.min(rows, votePos));
+
+  const voteTarget = (clientY: number): number => {
+    const grid = gridRef.current;
+    if (!grid) return stripPosRef.current;
+    let target = 0;
+    grid.querySelectorAll<HTMLElement>('[data-cell^="0,"]').forEach((cell) => {
+      const rect = cell.getBoundingClientRect();
+      const row = Number(cell.dataset.cell?.split(",")[1]);
+      if (clientY > rect.top + rect.height / 2) target = Math.max(target, row + 1);
+    });
+    return Math.max(0, Math.min(rows, target));
+  };
+
+  const voteMove = (event: PointerEvent) => {
+    const current = voteDragRef.current;
+    if (!current) return;
+    const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
+    const sheet = gridRef.current?.closest(".bs-sheet")?.getBoundingClientRect();
+    const next = {
+      ...current,
+      x: event.clientX,
+      y: event.clientY,
+      sheetX: sheet ? sheet.left : current.sheetX,
+      sheetY: sheet ? sheet.top : current.sheetY,
+      active: current.active || moved > 10,
+    };
+    voteDragRef.current = next;
+    setVoteDrag(next);
+    if (next.active) {
+      const target = voteTarget(event.clientY);
+      if (target !== stripPosRef.current) {
+        stripPosRef.current = target;
+        onVoteMove(target);
+      }
+    }
+  };
+
+  const voteUp = (event: PointerEvent) => {
+    const current = voteDragRef.current;
+    voteDragRef.current = null;
+    setVoteDrag(null);
+    if (!current || !current.active) return;
+    event.preventDefault();
+    const target = voteTarget(event.clientY);
+    if (target !== stripPosRef.current) {
+      stripPosRef.current = target;
+      onVoteMove(target);
+    }
+  };
+
+  const voteCancel = () => {
+    const current = voteDragRef.current;
+    voteDragRef.current = null;
+    setVoteDrag(null);
+    if (current?.active && current.fromPos !== stripPosRef.current) {
+      stripPosRef.current = current.fromPos;
+      onVoteMove(current.fromPos);
+    }
+  };
+
+  const onVotePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== undefined && event.button > 0) return;
+    stripPosRef.current = stripPos;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
+    const state: VoteDragState = {
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+      width: rect.width,
+      height: rect.height,
+      sheetX: sheet ? sheet.left : 0,
+      sheetY: sheet ? sheet.top : 0,
+      grabX: event.clientX - rect.left,
+      grabY: event.clientY - rect.top,
+      active: false,
+      fromPos: stripPos,
+    };
+    /* A tira muda de lugar no layout durante o arrasto e o
+     * navegador solta a captura do toque ao mover o nó; por isso
+     * move/up/cancel escutam a janela até soltar, senão o arrasto
+     * pra baixo morre no meio do caminho. */
+    const winMove = (ev: PointerEvent) => voteMove(ev);
+    const winUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", winMove);
+      window.removeEventListener("pointerup", winUp);
+      window.removeEventListener("pointercancel", winCancel);
+      voteUp(ev);
+    };
+    const winCancel = () => {
+      window.removeEventListener("pointermove", winMove);
+      window.removeEventListener("pointerup", winUp);
+      window.removeEventListener("pointercancel", winCancel);
+      voteCancel();
+    };
+    window.addEventListener("pointermove", winMove);
+    window.addEventListener("pointerup", winUp);
+    window.addEventListener("pointercancel", winCancel);
+    voteDragRef.current = state;
+    setVoteDrag(state);
+  };
+
+  const onVoteKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      onVoteMove(Math.max(0, stripPos - 1));
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      onVoteMove(Math.min(rows, stripPos + 1));
+    }
+  };
+
+  const voteInner = () => (
+    <>
+      <span className="vote-grip" aria-hidden>
+        <svg width={10} height={18} viewBox="0 0 10 18" fill="currentColor">
+          {[
+            [2.5, 3],
+            [7.5, 3],
+            [2.5, 9],
+            [7.5, 9],
+            [2.5, 15],
+            [7.5, 15],
+          ].map(([cx, cy], i) => (
+            <circle key={i} cx={cx} cy={cy} r={1.6} />
+          ))}
+        </svg>
+      </span>
+      {voteEmojis.map((emoji, i) => (
+        <span key={`seg-${i}`} className="vote-seg" aria-hidden>
+          {emoji}
+        </span>
+      ))}
+    </>
+  );
+
+  const voteStrip = (
+    <div
+      key="vote-strip"
+      role="button"
+      tabIndex={0}
+      aria-label={`Reações / Vote, linha ${stripPos + 1} de ${rows + 1}. Arraste para cima ou para baixo, ou use as setas, para mudar a linha.`}
+      title="Reações / Vote — arraste para posicionar"
+      className={`vote-strip${voteDrag?.active ? " vote-strip-drag" : ""}`}
+      onPointerDown={onVotePointerDown}
+      onKeyDown={onVoteKeyDown}
+    >
+      {voteInner()}
+    </div>
+  );
+
+  const children: React.ReactNode[] = [];
+  for (let y = 0; y < rows; y++) {
+    if (hasVote && stripPos === y) children.push(voteStrip);
+    for (let x = 0; x < cols; x++) {
+      const key = `${x},${y}`;
+      const button = byCell.get(key);
+      const isOver = drag?.active && overKey === key;
+      if (!button) {
+        children.push(
+          <button
+            key={key}
+            type="button"
+            data-cell={key}
+            aria-label={`Adicionar botão na coluna ${x + 1}, linha ${y + 1}`}
+            onClick={() => {
+              if (clickSuppressed()) return;
+              onAdd(x, y);
+            }}
+            className={`flex h-14 items-center justify-center rounded-2xl border-2 border-dashed text-[var(--dim)] active:scale-95 ${
+              isOver ? "border-[var(--accent)] bg-[var(--surface-soft)]" : "border-[var(--border)]"
+            }`}
+          >
+            <Plus size={18} />
+          </button>,
+        );
+        continue;
+      }
+      const isDragging = drag?.active && drag.id === button.buttonId;
+      children.push(
+        <button
+          key={key}
+          type="button"
+          data-cell={key}
+          aria-label={`Botão ${button.nameButton}. Toque para editar, arraste para mover.`}
+          onPointerDown={(e) => onPointerDown(e, button)}
+          onPointerMove={onPointerMove}
+          onPointerUp={(e) => onPointerUp(e, button)}
+          onPointerCancel={onPointerCancel}
+          className={`flex h-14 touch-none select-none items-center justify-center rounded-2xl px-1 text-xs font-extrabold ${
+            isDragging ? "opacity-35" : ""
+          } ${isOver && !isDragging ? "ring-2 ring-[var(--accent)]" : ""}`}
+          style={buttonColors(styleOf(button))}
+        >
+          <span className="pointer-events-none truncate">{button.nameButton}</span>
+        </button>,
+      );
+    }
+  }
+  if (hasVote && stripPos >= rows) children.push(voteStrip);
+
   return (
     <div
-      className="grid gap-2"
+      ref={gridRef}
+      className="vote-grid grid gap-2"
       style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
       aria-label={`Grade de botões ${cols} por ${rows}`}
     >
-      {Array.from({ length: rows }, (_, y) =>
-        Array.from({ length: cols }, (_, x) => {
-          const key = `${x},${y}`;
-          const button = byCell.get(key);
-          const isOver = drag?.active && overKey === key;
-          if (!button) {
-            return (
-              <button
-                key={key}
-                type="button"
-                data-cell={key}
-                aria-label={`Adicionar botão na coluna ${x + 1}, linha ${y + 1}`}
-                onClick={() => {
-                  if (clickSuppressed()) return;
-                  onAdd(x, y);
-                }}
-                className={`flex h-14 items-center justify-center rounded-2xl border-2 border-dashed text-[var(--dim)] active:scale-95 ${
-                  isOver ? "border-[var(--accent)] bg-[var(--surface-soft)]" : "border-[var(--border)]"
-                }`}
-              >
-                <Plus size={18} />
-              </button>
-            );
-          }
-          const isDragging = drag?.active && drag.id === button.buttonId;
-          return (
-            <button
-              key={key}
-              type="button"
-              data-cell={key}
-              aria-label={`Botão ${button.nameButton}. Toque para editar, arraste para mover.`}
-              onPointerDown={(e) => onPointerDown(e, button)}
-              onPointerMove={onPointerMove}
-              onPointerUp={(e) => onPointerUp(e, button)}
-              onPointerCancel={onPointerCancel}
-              className={`flex h-14 touch-none select-none items-center justify-center rounded-2xl px-1 text-xs font-extrabold ${
-                isDragging ? "opacity-35" : ""
-              } ${isOver && !isDragging ? "ring-2 ring-[var(--accent)]" : ""}`}
-              style={buttonColors(styleOf(button))}
-            >
-              <span className="pointer-events-none truncate">{button.nameButton}</span>
-            </button>
-          );
-        }),
-      )}
+      {children}
 
       {drag?.active && draggingButton && (
         <span
@@ -695,11 +974,26 @@ function ButtonGrid({
             ...buttonColors(styleOf(draggingButton)),
             width: drag.width,
             height: drag.height,
-            left: drag.x - drag.width / 2,
-            top: drag.y - drag.height / 2,
+            left: drag.x - drag.sheetX - drag.grabX,
+            top: drag.y - drag.sheetY - drag.grabY,
           }}
         >
           <span className="truncate">{draggingButton.nameButton}</span>
+        </span>
+      )}
+
+      {voteDrag?.active && (
+        <span
+          aria-hidden
+          className="vote-strip vote-clone"
+          style={{
+            width: voteDrag.width,
+            height: voteDrag.height,
+            left: voteDrag.x - voteDrag.sheetX - voteDrag.grabX,
+            top: voteDrag.y - voteDrag.sheetY - voteDrag.grabY,
+          }}
+        >
+          {voteInner()}
         </span>
       )}
     </div>

@@ -94,6 +94,7 @@ func BuildPostBuilderState(channel *dbmodels.Channel, req coretypes.PublishPostR
 
 	var buttons []cache.PostBuilderButton
 	nextRow := 0
+	channelRowYs := []int{}
 	if req.EffectiveUseChannelButtons() && channel != nil {
 		channelButtons := append([]dbmodels.Button(nil), channel.Buttons...)
 		sort.SliceStable(channelButtons, func(i, j int) bool {
@@ -109,6 +110,7 @@ func BuildPostBuilderState(channel *dbmodels.Channel, req coretypes.PublishPostR
 			if !ok {
 				row = nextRow
 				rowByY[b.PositionY] = row
+				channelRowYs = append(channelRowYs, b.PositionY)
 				nextRow++
 			}
 			r := row
@@ -146,6 +148,20 @@ func BuildPostBuilderState(channel *dbmodels.Channel, req coretypes.PublishPostR
 			}
 		}
 		state.Reactions = strings.Join(reactions, ",")
+		// Com botões do canal, a tira entra na posição salva do
+		// canal entre as linhas dele (índice comprimido: quantas
+		// linhas do canal ficam acima da tira; extras depois).
+		// Sem botões do canal, ReactionRow nil = embaixo de tudo.
+		if req.EffectiveUseChannelButtons() && channel != nil && len(reactions) > 0 {
+			pos := channel.ReactionPosition
+			insert := 0
+			for _, y := range channelRowYs {
+				if y < pos {
+					insert++
+				}
+			}
+			state.ReactionRow = &insert
+		}
 	}
 	return state
 }
@@ -196,6 +212,9 @@ func ChannelMaterialForPostBuilder(channel *dbmodels.Channel, req coretypes.Publ
 		})
 		for _, b := range buttons {
 			fmt.Fprintf(&sb, "button:%d,%d,%s,%s,%s\n", b.PositionY, b.PositionX, b.NameButton, b.ButtonURL, b.Style)
+		}
+		if req.ReactionsEnabled && len(req.Reactions) > 0 {
+			fmt.Fprintf(&sb, "reactionPosition:%d\n", channel.ReactionPosition)
 		}
 	}
 	return sb.String()

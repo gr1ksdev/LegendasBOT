@@ -26,7 +26,7 @@ func publishTestChannel() *dbmodels.Channel {
 			{NameButton: "Site", ButtonURL: "https://example.com", Style: "primary", PositionX: 0, PositionY: 0},
 		},
 		Reactions:        "😍,🎉",
-		ReactionPosition: 0,
+		ReactionPosition: 1, // tira logo abaixo da linha do canal, antes dos extras
 	}
 }
 
@@ -71,13 +71,14 @@ func TestBuildPublishMessageComLegendaBotoesExtrasEReacoes(t *testing.T) {
 		row[1].Text != "Grupo" || row[1].Style != "success" {
 		t.Fatalf("linha dos botões do canal inesperada: %+v", row)
 	}
-	// Linha 2: extra sozinho, com a cor dele.
-	row = keyboard.InlineKeyboard[1]
+	// Linha 3: extra sozinho, com a cor dele (depois da tira).
+	row = keyboard.InlineKeyboard[2]
 	if len(row) != 1 || row[0].Text != "Baixar agora" || row[0].Style != "danger" {
 		t.Fatalf("linha do botão extra inesperada: %+v", row)
 	}
-	// Linha 3: reações escolhidas (não as salvas do canal), vote:.
-	row = keyboard.InlineKeyboard[2]
+	// Linha 2: reações escolhidas (não as salvas do canal) na
+	// posição da tira do canal (abaixo da linha dele), vote:.
+	row = keyboard.InlineKeyboard[1]
 	if len(row) != 4 {
 		t.Fatalf("esperava 4 reações, veio %+v", row)
 	}
