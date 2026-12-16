@@ -25,8 +25,8 @@ import { toast } from "./Toast";
 
 const DEFAULT_COLS = 5;
 const DEFAULT_ROWS = 5;
-const MAX_COLS = 8;
-const MAX_ROWS = 12;
+export const MAX_COLS = 8;
+export const MAX_ROWS = 12;
 
 type ButtonStyle = "" | "primary" | "success" | "danger";
 
@@ -37,11 +37,11 @@ const STYLE_OPTIONS: { id: ButtonStyle; label: string; bg: string }[] = [
   { id: "danger", label: "Vermelho", bg: "#e83e3e" },
 ];
 
-interface DraftButton extends ButtonDTO {
+export interface DraftButton extends ButtonDTO {
   isNew?: boolean;
 }
 
-interface ButtonForm {
+export interface ButtonForm {
   id: string | null; // null = adicionando
   x: number;
   y: number;
@@ -50,7 +50,7 @@ interface ButtonForm {
   style: ButtonStyle;
 }
 
-function styleOf(button: ButtonDTO): ButtonStyle {
+export function styleOf(button: ButtonDTO): ButtonStyle {
   return button.style === "primary" || button.style === "success" || button.style === "danger"
     ? button.style
     : "";
@@ -79,11 +79,11 @@ function fingerprint(buttons: DraftButton[]): string {
   );
 }
 
-function neededCols(buttons: DraftButton[]): number {
+export function neededCols(buttons: DraftButton[]): number {
   return Math.max(DEFAULT_COLS, ...buttons.map((b) => b.positionX + 1));
 }
 
-function neededRows(buttons: DraftButton[]): number {
+export function neededRows(buttons: DraftButton[]): number {
   return Math.max(DEFAULT_ROWS, ...buttons.map((b) => b.positionY + 1));
 }
 
@@ -563,7 +563,7 @@ export function BotoesTab({
   );
 }
 
-function DimensionControl({
+export function DimensionControl({
   label,
   value,
   canDecrease,
@@ -634,7 +634,7 @@ interface VoteDragState {
   fromPos: number;
 }
 
-function ButtonGrid({
+export function ButtonGrid({
   buttons,
   cols,
   rows,
@@ -1000,7 +1000,7 @@ function ButtonGrid({
   );
 }
 
-function ButtonFormView({
+export function ButtonFormView({
   form,
   error,
   confirmDelete,

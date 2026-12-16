@@ -102,17 +102,21 @@ func (s *UserCaptionTemplateService) UpdateLayout(ctx context.Context, userID in
 		return errors.ErrForbidden
 	}
 
+	// Posições exatas x/y (buracos na grade preservados), igual
+	// aos botões do canal e da legenda customizada.
+	positions, err := layoutPositions(layout)
+	if err != nil {
+		return err
+	}
 	return s.repo.WithTransaction(ctx, func(tx *gorm.DB) error {
-		for y, row := range layout {
-			for x, btn := range row {
-				if err := tx.Model(&models.UserCaptionTemplateButton{}).
-					Where("button_id = ? AND owner_template_id = ?", btn.ID, id).
-					Updates(map[string]interface{}{
-						"position_x": x,
-						"position_y": y,
-					}).Error; err != nil {
-					return err
-				}
+		for _, btn := range positions {
+			if err := tx.Model(&models.UserCaptionTemplateButton{}).
+				Where("button_id = ? AND owner_template_id = ?", btn.ID, id).
+				Updates(map[string]interface{}{
+					"position_x": btn.X,
+					"position_y": btn.Y,
+				}).Error; err != nil {
+				return err
 			}
 		}
 		return nil

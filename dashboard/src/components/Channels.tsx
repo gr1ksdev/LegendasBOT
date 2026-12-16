@@ -4,7 +4,7 @@ import {
   Captions,
   ChevronLeft,
   ChevronRight,
-  Hash,
+  Copy,
   LayoutGrid,
   LogOut,
   Package,
@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { ChannelDTO } from "../types.generated";
 import { nextChannelSchedule, type ScheduleDTO } from "../api/schedules";
+import { fetchTemplates } from "../api/templates";
 import { formatDateTimeShort } from "../lib/scheduleFormat";
 
 /* Lista de canais + overview do canal, no padrão visual do app de
@@ -167,6 +168,7 @@ export function ChannelOverview({
   onBack,
   onShortcut,
   onOpenSchedules,
+  onOpenTemplates,
   onDisconnect,
   disconnecting,
 }: {
@@ -176,16 +178,32 @@ export function ChannelOverview({
   onBack: () => void;
   onShortcut: (tab: "legendas" | "botoes" | "config") => void;
   onOpenSchedules: () => void;
+  onOpenTemplates: () => void;
   onDisconnect: () => void;
   disconnecting: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [tplCount, setTplCount] = useState<number | null>(null);
   const username = channelUsername(channel);
   const buttons = channel.buttons?.length ?? 0;
-  const customCaptions = channel.customCaptions?.length ?? 0;
   // Próximo agendamento derivado da lista real do canal
-  // (menor nextRunAt pendente); o card abre a tela Agendamentos.
+  // (menor nextRunAt pendente); o atalho abre a tela Agendamentos.
   const nextSchedule = nextChannelSchedule(schedules, channel.id);
+  const hasSchedules = schedules.some((item) => item.channelId === channel.id);
+
+  useEffect(() => {
+    let alive = true;
+    fetchTemplates()
+      .then((list) => {
+        if (alive) setTplCount(list.length);
+      })
+      .catch(() => {
+        // Contagem é complementar: mantém "…" se a API falhar.
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const summaries = [
     {
@@ -212,17 +230,48 @@ export function ChannelOverview({
           ? "Nativas ativas"
           : "Desativadas",
     },
-    {
-      icon: Hash,
-      label: "Legendas customizadas",
-      value: `${customCaptions}`,
-    },
   ];
 
+  // Atalhos no fim do overview, nessa ordem: abas do canal,
+  // Próximo agendamento e Meus templates (mock aprovado).
   const shortcuts = [
-    { tab: "legendas" as const, icon: Captions, label: "Legendas", desc: "Legenda padrão e New Pack" },
-    { tab: "botoes" as const, icon: LayoutGrid, label: "Botões", desc: "Adicionar e personalizar botões" },
-    { tab: "config" as const, icon: Settings, label: "Configurações", desc: "Permissões e ajustes do canal" },
+    {
+      icon: Captions,
+      label: "Legendas",
+      desc: "Legenda padrão e New Pack",
+      onClick: () => onShortcut("legendas"),
+    },
+    {
+      icon: LayoutGrid,
+      label: "Botões",
+      desc: "Adicionar e personalizar botões",
+      onClick: () => onShortcut("botoes"),
+    },
+    {
+      icon: Settings,
+      label: "Configurações",
+      desc: "Permissões e ajustes do canal",
+      onClick: () => onShortcut("config"),
+    },
+    {
+      icon: CalendarClock,
+      label: nextSchedule ? "Próximo agendamento" : "Agendamentos",
+      desc: nextSchedule
+        ? formatDateTimeShort(new Date(nextSchedule.nextRunAt))
+        : hasSchedules
+          ? "Todos pausados"
+          : "Nenhum agendamento",
+      onClick: onOpenSchedules,
+    },
+    {
+      icon: Copy,
+      label: "Meus templates",
+      desc:
+        tplCount === null
+          ? "…"
+          : `${tplCount} ${tplCount === 1 ? "template" : "templates"} · use com !codigo`,
+      onClick: onOpenTemplates,
+    },
   ];
 
   return (
@@ -262,35 +311,14 @@ export function ChannelOverview({
             <p className="text-sm font-semibold text-[var(--dim)]">{item.label}</p>
           </div>
         ))}
-        <button
-          type="button"
-          onClick={onOpenSchedules}
-          aria-label="Abrir agendamentos do canal"
-          className="relative rounded-[var(--radius)] bg-[var(--surface)] p-4 text-left shadow-sm active:scale-[0.99]"
-        >
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
-            <CalendarClock size={21} />
-          </span>
-          <ChevronRight
-            size={20}
-            aria-hidden
-            className="absolute right-3.5 top-4 text-[var(--dim)]"
-          />
-          <p className="mt-2.5 font-extrabold leading-snug text-[var(--text)]">
-            {nextSchedule
-              ? formatDateTimeShort(new Date(nextSchedule.nextRunAt))
-              : "Nenhum agendamento"}
-          </p>
-          <p className="text-sm font-semibold text-[var(--dim)]">Próximo agendamento</p>
-        </button>
       </div>
 
       <div className="flex flex-col gap-2.5">
         {shortcuts.map((item) => (
           <button
-            key={item.tab}
+            key={item.label}
             type="button"
-            onClick={() => onShortcut(item.tab)}
+            onClick={item.onClick}
             className="flex w-full items-center gap-3.5 rounded-[var(--radius)] bg-[var(--surface)] p-4 text-left shadow-sm active:scale-[0.99]"
           >
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">

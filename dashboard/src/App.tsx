@@ -11,6 +11,7 @@ import { ChannelConfig } from "./components/ChannelConfig";
 import type { ChannelDTO } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
+import { TemplatesEntryCard, TemplatesPage } from "./components/Templates";
 import { Toaster, toast } from "./components/Toast";
 import { useTheme } from "./useTheme";
 import "./types";
@@ -18,7 +19,8 @@ import "./types";
 /* Nova dashboard do LegendasBOT — casca visual do app de nutrição
  * aprovado (design system, proporções, temas e footer de abas).
  * Passo atual: lista de canais, overview, aba Legendas (legenda
- * padrão + New Pack), aba Botões e aba Config do canal ligados na API.
+ * padrão + New Pack), aba Botões, aba Config do canal e Meus
+ * Templates (/templates) ligados na API.
  * Admin entra nos próximos passos;
  * a dashboard anterior está em dashboard-legacy/. */
 
@@ -61,6 +63,8 @@ export default function App() {
   const [schedules, setSchedules] = useState<ScheduleDTO[]>([]);
   // Tela Agendamentos do canal (sem aba: footer fica em Início).
   const [showSchedules, setShowSchedules] = useState(false);
+  // Página Meus Templates (/templates, sem aba: footer em Início).
+  const [showTemplates, setShowTemplates] = useState(() => parseRoute().templates);
   const [disconnecting, setDisconnecting] = useState(false);
   // Edição de legenda não salva: a aba fica montada (escondida) ao
   // trocar de aba, então nada se perde; sair do canal pede confirmação.
@@ -147,6 +151,7 @@ export default function App() {
     setSelected(channel);
     selectedRef.current = channel;
     setTab("inicio");
+    setShowTemplates(false);
     setShowSchedules(schedulesView);
     if (push) {
       window.history.pushState(
@@ -176,6 +181,7 @@ export default function App() {
     setSelected(null);
     selectedRef.current = null;
     setTab("inicio");
+    setShowTemplates(false);
     setShowSchedules(false);
     if (push) window.history.pushState(null, "", "/me/channels");
   }, []);
@@ -186,6 +192,22 @@ export default function App() {
     window.history.pushState(null, "", `/dashboard/${selectedRef.current.id}/agendamentos`);
     void refreshSchedules();
   }, [refreshSchedules]);
+
+  const openTemplates = useCallback(() => {
+    setTab("inicio");
+    setShowTemplates(true);
+    window.history.pushState(null, "", "/templates");
+  }, []);
+
+  const closeTemplates = useCallback(() => {
+    setShowTemplates(false);
+    setTab("inicio");
+    window.history.pushState(
+      null,
+      "",
+      selectedRef.current ? `/dashboard/${selectedRef.current.id}` : "/me/channels",
+    );
+  }, []);
 
   const closeSchedules = useCallback((push = true) => {
     setShowSchedules(false);
@@ -238,6 +260,12 @@ export default function App() {
   useEffect(() => {
     const onPop = () => {
       const route = parseRoute();
+      if (route.templates) {
+        setTab("inicio");
+        setShowTemplates(true);
+        return;
+      }
+      setShowTemplates(false);
       if (!route.channelId) {
         backToChannels(false);
         return;
@@ -303,7 +331,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setTab("config")}
+                onClick={() => {
+                  setShowTemplates(false);
+                  setTab("config");
+                }}
                 aria-label="Configurações"
                 className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-sm"
               >
@@ -327,17 +358,24 @@ export default function App() {
               </p>
             )}
 
-            {tab === "inicio" && auth === "authenticated" && !selected && (
-              <ChannelsList
-                channels={channels}
-                loading={channelsLoading}
-                error={channelsError}
-                onRetry={() => void loadChannels()}
-                onSelect={(channel) => void openChannel(channel)}
-              />
+            {tab === "inicio" && auth === "authenticated" && showTemplates && (
+              <TemplatesPage onBack={closeTemplates} />
             )}
 
-            {tab === "inicio" && auth === "authenticated" && selected && showSchedules && (
+            {tab === "inicio" && auth === "authenticated" && !selected && !showTemplates && (
+              <>
+                <TemplatesEntryCard onOpen={openTemplates} />
+                <ChannelsList
+                  channels={channels}
+                  loading={channelsLoading}
+                  error={channelsError}
+                  onRetry={() => void loadChannels()}
+                  onSelect={(channel) => void openChannel(channel)}
+                />
+              </>
+            )}
+
+            {tab === "inicio" && auth === "authenticated" && selected && showSchedules && !showTemplates && (
               <Agendamentos
                 channel={selected}
                 schedules={schedules}
@@ -347,7 +385,7 @@ export default function App() {
               />
             )}
 
-            {tab === "inicio" && auth === "authenticated" && selected && !showSchedules && (
+            {tab === "inicio" && auth === "authenticated" && selected && !showSchedules && !showTemplates && (
               <ChannelOverview
                 channel={selected}
                 schedules={schedules}
@@ -355,6 +393,7 @@ export default function App() {
                 onBack={() => guardDiscard(() => backToChannels())}
                 onShortcut={setTab}
                 onOpenSchedules={openSchedules}
+                onOpenTemplates={openTemplates}
                 onDisconnect={() => guardDiscard(() => void handleDisconnect())}
                 disconnecting={disconnecting}
               />
@@ -454,7 +493,12 @@ export default function App() {
                   item={item}
                   active={tab === item.id}
                   onSelect={() => {
+                    if (item.id === "inicio" && showTemplates) {
+                      closeTemplates();
+                      return;
+                    }
                     if (item.id === "inicio" && showSchedules) closeSchedules();
+                    if (item.id !== "inicio") setShowTemplates(false);
                     setTab(item.id);
                   }}
                 />
@@ -568,11 +612,13 @@ function Placeholder({ title, text }: { title: string; text: string }) {
   );
 }
 
-/** Rota /dashboard/:channelId e /dashboard/:channelId/agendamentos. */
-function parseRoute(): { channelId: number | null; schedules: boolean } {
+/** Rotas /dashboard/:channelId, /dashboard/:channelId/agendamentos
+ * e /templates (Meus Templates). */
+function parseRoute(): { channelId: number | null; schedules: boolean; templates: boolean } {
   const match = window.location.pathname.match(/\/dashboard\/(-?\d+)(\/agendamentos)?/);
   return {
     channelId: match ? Number(match[1]) : null,
     schedules: Boolean(match?.[2]),
+    templates: /(^|\/)templates\/?$/.test(window.location.pathname),
   };
 }
