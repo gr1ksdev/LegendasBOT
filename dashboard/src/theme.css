@@ -176,8 +176,8 @@ html, body {
  * design system são redefinidas dentro da bolha pra CaptionPreview
  * herdar as cores do Telegram em vez das do app. */
 .tg-screen {
-  --tg-wall-from: #e6f0d8;
-  --tg-wall-to: #bfd9b8;
+  --tg-wall-from: #e6edc6;
+  --tg-wall-to: #8fc9a8;
   --tg-doodle: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27180%27%20height%3D%27180%27%20viewBox%3D%270%200%20180%20180%27%20fill%3D%27none%27%20stroke%3D%27%234d6b45%27%20stroke-opacity%3D%270.20%27%20stroke-width%3D%271.7%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Ccircle%20cx%3D%2730%27%20cy%3D%2734%27%20r%3D%2710%27%2F%3E%3Cpath%20d%3D%27M130%2016l3.6%208.2%208.9%201-6.5%206.1%201.7%208.8-7.7-4.4-7.7%204.4%201.7-8.8-6.5-6.1%208.9-1z%27%2F%3E%3Cpath%20d%3D%27M60%20124c-11-7.5-17-13.5-17-20.5a8.5%208.5%200%200%201%2017-3%208.5%208.5%200%200%201%2017%203c0%207-6%2013-17%2020.5z%27%2F%3E%3Cpath%20d%3D%27M104%2092q6-8%2012%200t12%200%2012%200%27%2F%3E%3Cpath%20d%3D%27M22%20152l34-13-12%2026-7-11zM37%20154l19-15%27%2F%3E%3Ccircle%20cx%3D%27158%27%20cy%3D%27142%27%20r%3D%277%27%2F%3E%3Cpath%20d%3D%27M148%2062c4-6%2012-6%2016%200M152%2070h8%27%2F%3E%3Ccircle%20cx%3D%2786%27%20cy%3D%27158%27%20r%3D%272.4%27%2F%3E%3Ccircle%20cx%3D%27170%27%20cy%3D%27104%27%20r%3D%272.4%27%2F%3E%3Cpath%20d%3D%27M84%2052l2.2%205%205.3.6-3.9%203.6%201%205.2-4.6-2.6-4.6%202.6%201-5.2-3.9-3.6%205.3-.6z%27%2F%3E%3C%2Fsvg%3E");
   --tg-header-bg: rgba(255, 255, 255, 0.92);
   --tg-header-text: #000000;
@@ -189,20 +189,20 @@ html, body {
   --tg-btn-bg: rgba(96, 110, 96, 0.30);
   --tg-btn-text: #16211a;
   --tg-reaction-bg: rgba(52, 168, 92, 0.30);
-  --tg-badge-bg: rgba(255, 255, 255, 0.72);
-  --tg-badge-text: #5d7a52;
+  --tg-badge-bg: rgba(96, 140, 96, 0.45);
+  --tg-badge-text: #ffffff;
   --tg-broadcast-bg: rgba(255, 255, 255, 0.82);
-  --tg-broadcast-text: #5b6b5b;
+  --tg-broadcast-text: #707579;
   background-color: var(--tg-wall-to);
   background-image: var(--tg-doodle),
-    linear-gradient(165deg, var(--tg-wall-from) 0%, var(--tg-wall-to) 100%);
+    linear-gradient(165deg, var(--tg-wall-from) 0%, #c9e2b2 38%, #abd5a6 68%, var(--tg-wall-to) 100%);
   background-size: 180px 180px, cover;
 }
 :root[data-resolved-theme="dark"] .tg-screen {
   --tg-wall-from: #0e1621;
   --tg-wall-to: #17212b;
   --tg-doodle: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27180%27%20height%3D%27180%27%20viewBox%3D%270%200%20180%20180%27%20fill%3D%27none%27%20stroke%3D%27%23ffffff%27%20stroke-opacity%3D%270.07%27%20stroke-width%3D%271.7%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Ccircle%20cx%3D%2730%27%20cy%3D%2734%27%20r%3D%2710%27%2F%3E%3Cpath%20d%3D%27M130%2016l3.6%208.2%208.9%201-6.5%206.1%201.7%208.8-7.7-4.4-7.7%204.4%201.7-8.8-6.5-6.1%208.9-1z%27%2F%3E%3Cpath%20d%3D%27M60%20124c-11-7.5-17-13.5-17-20.5a8.5%208.5%200%200%201%2017-3%208.5%208.5%200%200%201%2017%203c0%207-6%2013-17%2020.5z%27%2F%3E%3Cpath%20d%3D%27M104%2092q6-8%2012%200t12%200%2012%200%27%2F%3E%3Cpath%20d%3D%27M22%20152l34-13-12%2026-7-11zM37%20154l19-15%27%2F%3E%3Ccircle%20cx%3D%27158%27%20cy%3D%27142%27%20r%3D%277%27%2F%3E%3Cpath%20d%3D%27M148%2062c4-6%2012-6%2016%200M152%2070h8%27%2F%3E%3Ccircle%20cx%3D%2786%27%20cy%3D%27158%27%20r%3D%272.4%27%2F%3E%3Ccircle%20cx%3D%27170%27%20cy%3D%27104%27%20r%3D%272.4%27%2F%3E%3Cpath%20d%3D%27M84%2052l2.2%205%205.3.6-3.9%203.6%201%205.2-4.6-2.6-4.6%202.6%201-5.2-3.9-3.6%205.3-.6z%27%2F%3E%3C%2Fsvg%3E");
-  --tg-header-bg: rgba(23, 33, 43, 0.92);
+  --tg-header-bg: rgba(23, 33, 43, 0.86);
   --tg-header-text: #ffffff;
   --tg-header-dim: #7f91a4;
   --tg-bubble-bg: #182533;
@@ -214,7 +214,7 @@ html, body {
   --tg-reaction-bg: rgba(52, 168, 92, 0.32);
   --tg-badge-bg: rgba(24, 37, 51, 0.72);
   --tg-badge-text: #a8c5e0;
-  --tg-broadcast-bg: rgba(23, 33, 43, 0.85);
+  --tg-broadcast-bg: rgba(23, 33, 43, 0.9);
   --tg-broadcast-text: #7f91a4;
 }
 .tg-header {

@@ -103,6 +103,32 @@ function previewMediaOf(
   }
 }
 
+/** Nome específico do post agendado: trecho do texto (sem símbolos
+ * de formatação), legenda do canal quando o post a usa, ou o tipo
+ * da mídia — nunca só "Post agendado" genérico havendo conteúdo. */
+function scheduleTitle(
+  schedule: ScheduleDTO,
+  channel: ChannelDTO,
+): string {
+  const post = parseSchedulePost(schedule);
+  const clean = (value: string) =>
+    value
+      .replace(/<tg-emoji[^>]*>(.*?)<\/tg-emoji>/gi, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[*_~`|]/g, "")
+      .replace(/<\/?u>/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const fromText = clean(post.text || schedule.previewText || "");
+  if (fromText) return fromText;
+  if (post.useChannelCaption) {
+    const fromCaption = clean(channel.defaultCaption?.caption ?? "");
+    if (fromCaption) return fromCaption;
+  }
+  if (post.mediaType || post.mediaName) return mediaInfo(post.mediaType).label;
+  return "Post agendado";
+}
+
 /** Agrupa botões por linha (row); sem row, cada um na sua linha. */
 function buttonRowsOf(buttons: SchedulePostButton[]): PreviewButton[][] {
   const rows = new Map<number, PreviewButton[]>();
@@ -283,8 +309,7 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
                   <span className="flex items-start gap-2">
                     {/* Sem `block`: ele anulava o display do line-clamp. */}
                     <span className="min-w-0 flex-1 line-clamp-2 font-extrabold leading-snug text-[var(--text)]">
-                      {schedule.previewText?.trim() ||
-                        (media ? media.label : "Post agendado")}
+                      {scheduleTitle(schedule, channel)}
                     </span>
                     <span
                       className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-extrabold ${
@@ -297,14 +322,14 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
                     </span>
                   </span>
                   <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-full bg-[var(--info-bg)] px-2.5 py-1 text-xs font-extrabold text-[var(--info-text)]">
+                    <span className="rounded-full bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-extrabold text-[var(--accent)]">
                       {scheduleTypeLabel(schedule.scheduleType)}
                     </span>
                     <span className="text-sm font-extrabold text-[var(--dim)]">
                       {formatNextRun(schedule)}
                     </span>
                   </span>
-                  {media && schedule.previewText?.trim() && (
+                  {media && scheduleTitle(schedule, channel) !== media.label && (
                     <span className="mt-1.5 flex items-center gap-1.5 text-sm font-bold text-[var(--dim)]">
                       <span aria-hidden>{media.icon}</span>
                       <span className="min-w-0 truncate">
@@ -367,17 +392,46 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
             <BottomSheet
               compact
               ariaLabel="Preview do agendamento"
-              title="Agendamento"
-              subtitle={`${scheduleTypeLabel(previewing.scheduleType)} · ${formatNextRun(previewing)}`}
+              title="Post agendado"
+              subtitle={`${scheduleTypeLabel(previewing.scheduleType)} · ${formatNextRun(previewing)} · ${
+                previewing.status === "paused" ? "Pausado" : "Pendente"
+              }`}
               onClose={() => setPreviewing(null)}
               footer={
-                <button
-                  type="button"
-                  onClick={() => setPreviewing(null)}
-                  className="flex min-h-[56px] w-full items-center justify-center rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.99]"
-                >
-                  Fechar
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={busyId === previewing.id}
+                    onClick={async () => {
+                      const next =
+                        previewing.status === "paused" ? "pending" : "paused";
+                      await toggleStatus(previewing);
+                      setPreviewing({ ...previewing, status: next });
+                    }}
+                    className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-full bg-[var(--surface-soft)] font-extrabold text-[var(--text)] active:scale-[0.98] disabled:opacity-50"
+                  >
+                    {busyId === previewing.id ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : previewing.status === "paused" ? (
+                      <Play size={18} />
+                    ) : (
+                      <Pause size={18} />
+                    )}
+                    {previewing.status === "paused" ? "Retomar" : "Pausar"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === previewing.id}
+                    onClick={() => {
+                      setEditing(previewing);
+                      setPreviewing(null);
+                    }}
+                    className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)] active:scale-[0.98] disabled:opacity-50"
+                  >
+                    <Pencil size={18} />
+                    Editar
+                  </button>
+                </div>
               }
             >
               <TelegramPreview
@@ -397,7 +451,29 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
                     ? toTimeInputValue(new Date(previewing.nextRunAt))
                     : undefined
                 }
+                dateLabel={(() => {
+                  if (!previewing.nextRunAt) return "Hoje";
+                  const when = new Date(previewing.nextRunAt);
+                  const today = new Date();
+                  const tomorrow = new Date(today);
+                  tomorrow.setDate(today.getDate() + 1);
+                  const sameDay = (a: Date, b: Date) =>
+                    a.getFullYear() === b.getFullYear() &&
+                    a.getMonth() === b.getMonth() &&
+                    a.getDate() === b.getDate();
+                  if (sameDay(when, today)) return "Hoje";
+                  if (sameDay(when, tomorrow)) return "Amanhã";
+                  return when.toLocaleDateString("pt-BR", {
+                    day: "2-digit",
+                    month: "2-digit",
+                  });
+                })()}
               />
+              {previewing.status === "paused" && (
+                <p className="mt-3 text-center text-sm font-bold text-[var(--dim)]">
+                  Pausado — este post não será enviado até você retomar.
+                </p>
+              )}
             </BottomSheet>
           );
         })()}

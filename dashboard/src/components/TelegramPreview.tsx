@@ -1,4 +1,13 @@
-import { ArrowLeft, ArrowUpRight, Eye, FileText, MoreVertical, Send } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Bell,
+  Eye,
+  FileText,
+  MoreVertical,
+  Paperclip,
+  Smile,
+} from "lucide-react";
 import type { ChannelDTO } from "../types.generated";
 import { CaptionPreview } from "./CaptionPreview";
 import { ChannelAvatar, channelUsername } from "./Channels";
@@ -38,6 +47,8 @@ interface Props {
   reactions?: string[];
   /** Horário do rodapé da bolha; padrão: agora. */
   timeLabel?: string;
+  /** Pílula de data acima da bolha; padrão: Hoje. */
+  dateLabel?: string;
 }
 
 function buttonClass(style: string | undefined): string {
@@ -61,6 +72,7 @@ export function TelegramPreview({
   buttonRows = [],
   reactions = [],
   timeLabel,
+  dateLabel = "Hoje",
 }: Props) {
   const username = channelUsername(channel);
   const time =
@@ -71,29 +83,36 @@ export function TelegramPreview({
   return (
     <div
       aria-label="Como o post fica no Telegram"
-      className="tg-screen relative overflow-hidden rounded-[24px] ring-1 ring-black/10"
+      className="tg-screen relative overflow-hidden rounded-[26px] ring-1 ring-black/10"
     >
-      {/* Cabeçalho flutuante da conversa */}
-      <div className="tg-header absolute inset-x-2.5 top-2.5 z-10 flex items-center gap-2 rounded-full py-1.5 pl-2.5 pr-1.5 shadow-lg">
-        <ArrowLeft size={19} aria-hidden className="shrink-0" />
-        <ChannelAvatar channel={channel} size={34} />
-        <span className="min-w-0 flex-1 leading-tight">
-          <span className="block truncate text-[15px] font-extrabold">
-            {channel.title || "Canal sem nome"}
-          </span>
-          {username && (
-            <span className="tg-header-dim block truncate text-xs font-semibold">
-              {username}
-            </span>
-          )}
+      {/* Cabeçalho da conversa igual ao mock: círculo translúcido
+          com ←, pílula central avatar+nome+@, círculo com ⋮. */}
+      <div className="absolute inset-x-2.5 top-2.5 z-10 flex items-center gap-2">
+        <span className="tg-header flex size-[42px] shrink-0 items-center justify-center rounded-full shadow-lg backdrop-blur">
+          <ArrowLeft size={20} aria-hidden />
         </span>
-        <MoreVertical size={19} aria-hidden className="shrink-0" />
+        <span className="tg-header flex h-[50px] min-w-0 flex-1 items-center gap-2.5 rounded-full py-1.5 pl-2 pr-3 shadow-lg backdrop-blur">
+          <ChannelAvatar channel={channel} size={38} />
+          <span className="min-w-0 flex-1 leading-tight">
+            <span className="block truncate text-[17px] font-semibold">
+              {channel.title || "Canal sem nome"}
+            </span>
+            {username && (
+              <span className="tg-header-dim block truncate text-[13.5px] font-medium">
+                {username}
+              </span>
+            )}
+          </span>
+        </span>
+        <span className="tg-header flex size-[42px] shrink-0 items-center justify-center rounded-full shadow-lg backdrop-blur">
+          <MoreVertical size={20} aria-hidden />
+        </span>
       </div>
 
-      <div className="flex flex-col items-start px-2.5 pb-1.5 pt-[54px]">
+      <div className="flex flex-col items-start px-2.5 pb-1.5 pt-[62px]">
         {/* Selo do dia */}
         <span className="tg-badge mx-auto rounded-full px-2.5 py-0.5 text-xs font-extrabold shadow-sm">
-          Hoje
+          {dateLabel}
         </span>
 
         <div className="mt-2 flex w-full max-w-[94%] flex-col gap-[3px]">
@@ -186,28 +205,23 @@ export function TelegramPreview({
         </div>
       </div>
 
-      {/* Barra Transmitir dentro da mini-tela: pill translúcida
-          "😊 Transmitir 🔔 📎" + círculo azul de envio. */}
-      <div className="flex items-center gap-2 px-2.5 pb-2 pt-1">
-        <div className="tg-broadcast flex h-[38px] min-w-0 flex-1 items-center gap-2 rounded-full pl-3 pr-3 shadow-md">
-          <span aria-hidden className="shrink-0 text-lg leading-none">
-            😊
-          </span>
-          <span className="min-w-0 flex-1 truncate text-center text-[15px] font-semibold">
+      {/* Barra Transmitir igual ao mock: pílula translúcida com
+          emoji, texto cinza, sino e clipe, círculo azul com anel
+          branco na extrema direita. */}
+      <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1.5">
+        <div className="tg-broadcast flex h-[50px] min-w-0 flex-1 items-center gap-2.5 rounded-full pl-3.5 pr-3.5 shadow-md backdrop-blur">
+          <Smile size={24} aria-hidden className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-[15.5px] font-medium">
             Transmitir
           </span>
-          <span aria-hidden className="shrink-0 text-base leading-none">
-            🔔
-          </span>
-          <span aria-hidden className="shrink-0 text-base leading-none">
-            📎
-          </span>
+          <Bell size={21} aria-hidden className="shrink-0" />
+          <Paperclip size={21} aria-hidden className="shrink-0" />
         </div>
         <span
           aria-hidden
-          className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#2481cc] text-white shadow-md"
+          className="flex size-[40px] shrink-0 items-center justify-center rounded-full bg-[#3390ec] shadow-md"
         >
-          <Send size={17} className="-ml-0.5" />
+          <span className="size-[18px] rounded-full border-[2.5px] border-white" />
         </span>
       </div>
     </div>
