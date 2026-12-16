@@ -92,7 +92,7 @@ export function ChannelsList({
       )}
 
       {!loading && error && (
-        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
           <p role="alert" className="font-extrabold text-[var(--error-text)]">
             Não foi possível carregar seus canais.
           </p>
@@ -108,7 +108,7 @@ export function ChannelsList({
       )}
 
       {!loading && !error && channels.length === 0 && (
-        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
           <p className="font-extrabold text-[var(--text)]">Nenhum canal conectado ainda</p>
           <p className="mt-1 text-sm font-semibold leading-relaxed text-[var(--dim)]">
             Adicione o bot como <strong className="text-[var(--text)]">administrador</strong> no seu
@@ -235,7 +235,7 @@ export function ChannelOverview({
         <ChevronLeft size={20} /> Meus canais
       </button>
 
-      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
         <div className="flex items-center gap-4">
           <ChannelAvatar channel={channel} size={72} />
           <div className="min-w-0 flex-1">

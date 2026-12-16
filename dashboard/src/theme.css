@@ -240,10 +240,11 @@ html, body {
 /* Preview dos botões padrão: mini-tela do Telegram só na primeira
  * visão da aba Botões (na janela de edição não tem prévia), na
  * largura normal da div/card, com as margens de antes (o .tgs
- * sangra só os 24px do padding do card, sem encostar nas bordas
+ * sangra só os 18px do padding do card, sem encostar nas bordas
  * da tela). padding-top compensa a margem negativa do .tgs.
  * Bolha vazia de uma linha: sem legenda, só olho + horário. */
 .tgs-embed{padding-top:12px}
+.tgs-embed .tgs{margin-left:-18px;margin-right:-18px}
 .tgs-embed-btns .tgs-text{padding:8px 12px}
 .tgs-embed-btns .tgs-meta{margin-top:0}
 .btn-preview-card{padding-bottom:12px}

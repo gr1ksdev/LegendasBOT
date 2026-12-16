@@ -218,12 +218,12 @@ export function ChannelConfig({
   const dynamicDisabled = loading || Boolean(saving.dynamicLinks);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-3.5">
       {/* ── Transferir posse ── */}
       <TransferCard channel={channel} disabled={loading} onTransferred={onTransferred} />
 
       {/* ── Reações ── */}
-      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
         <CardTitle icon={Zap} title="Reações" />
         <div className="mt-4">
           <ToggleRow
@@ -236,7 +236,7 @@ export function ChannelConfig({
       </div>
 
       {/* ── Links dinâmicos ── */}
-      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
         <CardTitle icon={Link2} title="Links dinâmicos" />
         <p className="mt-2 text-sm font-semibold leading-relaxed text-[var(--dim)]">
           Transforma links em botões automaticamente
@@ -280,7 +280,7 @@ export function ChannelConfig({
       </div>
 
       {/* ── Permissões por tipo ── */}
-      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
         <button
           type="button"
           aria-expanded={permsOpen}
@@ -430,7 +430,7 @@ function ToggleRow({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <div className="flex w-full items-center gap-4 rounded-[18px] bg-[var(--surface-soft)] px-5 py-4">
+    <div className="flex w-full items-center gap-4 rounded-[18px] bg-[var(--surface-soft)] px-4 py-4">
       <span className="min-w-0 flex-1 truncate font-extrabold leading-snug text-[var(--text)]">
         {label}
       </span>
@@ -487,7 +487,7 @@ function TransferCard({
   }
 
   return (
-    <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+    <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
       <CardTitle icon={Users} title="Transferir posse" />
       <p className="mt-2 text-sm font-semibold leading-relaxed text-[var(--dim)]">
         Passe a administração para outro usuário
@@ -505,7 +505,7 @@ function TransferCard({
           aria-label="ID ou Username do novo dono"
           autoCapitalize="none"
           autoCorrect="off"
-          className="min-h-[52px] w-full rounded-[18px] bg-[var(--surface-soft)] px-5 font-semibold text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-50"
+          className="min-h-[52px] w-full rounded-[18px] bg-[var(--surface-soft)] px-4 font-semibold text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-50"
         />
         <button
           type="button"

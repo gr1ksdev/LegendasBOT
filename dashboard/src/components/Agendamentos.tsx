@@ -265,7 +265,7 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
       </div>
 
       {list.length === 0 ? (
-        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
             <CalendarClock size={22} />
           </span>

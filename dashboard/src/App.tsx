@@ -279,7 +279,7 @@ export default function App() {
     <div className="bg-[var(--backdrop)] sm:flex sm:min-h-dvh sm:items-center sm:justify-center sm:py-6">
       <div className="relative mx-auto flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-[var(--bg)] sm:h-[min(900px,calc(100dvh-3rem))] sm:rounded-[2.6rem] sm:shadow-2xl sm:ring-1 sm:ring-black/15">
         <main className="flex-1 overflow-y-auto pb-32 pt-safe">
-          <div className="flex flex-col gap-5 px-5 pt-3">
+          <div className="flex flex-col gap-3.5 px-3.5 pt-3">
             <header className="flex items-center gap-3">
               <div
                 aria-label="Sua foto de perfil"
@@ -363,7 +363,7 @@ export default function App() {
             {tab === "inicio" && auth !== "authenticated" && (
               <section aria-label="Início" className="flex flex-col gap-2.5">
                 <h2 className="text-lg font-black text-[var(--text)]">Meus canais</h2>
-                <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+                <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
                   <p className="text-sm font-semibold text-[var(--dim)]">
                     {auth === "loading"
                       ? "Entrando com sua conta do Telegram…"
@@ -408,7 +408,7 @@ export default function App() {
               />
             )}
             {tab === "config" && (
-              <section aria-label="Configurações" className="flex flex-col gap-5">
+              <section aria-label="Configurações" className="flex flex-col gap-3.5">
                 <div>
                   <h2 className="text-lg font-black text-[var(--text)]">Configurações</h2>
                   {auth === "authenticated" && selected && (
@@ -429,7 +429,7 @@ export default function App() {
                     }}
                   />
                 ) : (
-                  <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+                  <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
                     <p className="text-sm font-semibold text-[var(--dim)]">
                       Selecione um canal na aba Início para ver as configurações dele.
                     </p>
@@ -443,7 +443,7 @@ export default function App() {
         {/* Footer do app de nutrição: pílula preta com as abas e o
             botão "+" azul separado, no canto direito. */}
         <div className="absolute inset-x-0 bottom-0 z-40 pb-safe">
-          <div className="mb-4 flex items-center gap-3 px-4">
+          <div className="mb-4 flex items-center gap-3 px-3.5">
             <nav
               className="flex flex-1 items-center justify-between rounded-full bg-[var(--dock)] p-2 shadow-xl ring-1 ring-[var(--dock-ring)]"
               aria-label="Navegação principal"
@@ -561,7 +561,7 @@ function Placeholder({ title, text }: { title: string; text: string }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2.5">
       <h2 className="text-lg font-black text-[var(--text)]">{title}</h2>
-      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-5 shadow-sm">
+      <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">
         <p className="text-sm font-semibold text-[var(--dim)]">{text}</p>
       </div>
     </section>

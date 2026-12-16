@@ -164,7 +164,7 @@ export function VoteReactionsCard({
   };
 
   return (
-    <div className="rounded-[var(--radius)] bg-[var(--surface)] p-6 shadow-sm">
+    <div className="rounded-[var(--radius)] bg-[var(--surface)] p-[18px] shadow-sm">
       <div className="flex items-center gap-4">
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
           <SmilePlus size={22} />
@@ -316,7 +316,7 @@ function NativeReactionsCard({
   };
 
   return (
-    <div className="rounded-[var(--radius)] bg-[var(--surface)] p-6 shadow-sm">
+    <div className="rounded-[var(--radius)] bg-[var(--surface)] p-[18px] shadow-sm">
       <div className="flex items-center gap-4">
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
           <Heart size={22} />
@@ -433,14 +433,14 @@ function NativeReactionsCard({
                 })}
               </div>
               {selected.length > 0 && (
-                <p className="mt-4 rounded-[18px] bg-[var(--surface-soft)] px-5 py-4 text-sm font-semibold leading-relaxed text-[var(--dim)]">
+                <p className="mt-4 rounded-[18px] bg-[var(--surface-soft)] px-4 py-4 text-sm font-semibold leading-relaxed text-[var(--dim)]">
                   O bot reagirá com:{" "}
                   <span className="text-base text-[var(--text)]">{selected.join(" ")}</span>
                 </p>
               )}
             </div>
           ) : (
-            <p className="flex items-start gap-3 rounded-[18px] bg-[var(--surface-soft)] px-5 py-4 text-sm font-semibold leading-relaxed text-[var(--dim)]">
+            <p className="flex items-start gap-3 rounded-[18px] bg-[var(--surface-soft)] px-4 py-4 text-sm font-semibold leading-relaxed text-[var(--dim)]">
               <Shuffle size={16} className="mt-0.5 shrink-0 text-[var(--accent)]" />
               O bot escolherá um emoji aleatório da lista oficial do Telegram a cada postagem.
             </p>

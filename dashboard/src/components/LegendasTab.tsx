@@ -183,16 +183,16 @@ export function LegendasTab({
 
   return (
     <section aria-label="Legendas" className="flex flex-col">
-      <div className="mb-7">
+      <div className="mb-[18px]">
         <h2 className="text-lg font-black text-[var(--text)]">Legendas</h2>
         <p className="mt-1.5 text-sm font-semibold leading-relaxed text-[var(--dim)]">
           {channel.title || "Canal sem nome"}
         </p>
       </div>
 
-      <div className="flex flex-col gap-7">
+      <div className="flex flex-col gap-[18px]">
         {/* ── Legenda padrão ── */}
-        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-6 shadow-sm">
+        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-[18px] shadow-sm">
           <CardHeader
             icon={FileText}
             title="Legenda padrão"
@@ -208,14 +208,14 @@ export function LegendasTab({
             onClick={() => setSheetDefaultOpen(true)}
             aria-label="Editar legenda padrão"
             aria-haspopup="dialog"
-            className="mt-6 block w-full rounded-[18px] bg-[var(--surface-soft)] px-5 py-5 text-left leading-relaxed active:scale-[0.99]"
+            className="mt-6 block w-full rounded-[18px] bg-[var(--surface-soft)] px-4 py-4 text-left leading-relaxed active:scale-[0.99]"
           >
             <CaptionPreview text={savedDefault} />
           </button>
         </div>
 
         {/* ── New Pack ── */}
-        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-6 shadow-sm">
+        <div className="rounded-[var(--radius)] bg-[var(--surface)] p-[18px] shadow-sm">
           <CardHeader
             icon={Package}
             title="New Pack"
@@ -231,7 +231,7 @@ export function LegendasTab({
             onClick={() => setSheetNewPackOpen(true)}
             aria-label="Editar New Pack"
             aria-haspopup="dialog"
-            className="mt-6 block w-full rounded-[18px] bg-[var(--surface-soft)] px-5 py-5 text-left leading-relaxed active:scale-[0.99]"
+            className="mt-6 block w-full rounded-[18px] bg-[var(--surface-soft)] px-4 py-4 text-left leading-relaxed active:scale-[0.99]"
           >
             <CaptionPreview text={savedNewPack} emptyText="Toque para adicionar o New Pack…" />
           </button>

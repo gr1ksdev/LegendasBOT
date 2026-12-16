@@ -390,7 +390,7 @@ export function BotoesTab({
 
   return (
     <section aria-label="Botões" className="flex flex-col">
-      <div className="mb-7">
+      <div className="mb-[18px]">
         <h2 className="text-lg font-black text-[var(--text)]">Botões</h2>
         <p className="mt-1.5 text-sm font-semibold leading-relaxed text-[var(--dim)]">
           {channel.title || "Canal sem nome"}
@@ -398,7 +398,7 @@ export function BotoesTab({
       </div>
 
       <div
-        className={`rounded-[var(--radius)] bg-[var(--surface)] p-6 shadow-sm ${
+        className={`rounded-[var(--radius)] bg-[var(--surface)] p-[18px] shadow-sm ${
           draft.length > 0 || hasVote ? "btn-preview-card" : ""
         }`}
       >
@@ -443,7 +443,7 @@ export function BotoesTab({
               />
             </div>
           ) : (
-            <p className="rounded-[18px] bg-[var(--surface-soft)] px-5 py-5 text-sm font-semibold leading-relaxed text-[var(--dim)]">
+            <p className="rounded-[18px] bg-[var(--surface-soft)] px-4 py-4 text-sm font-semibold leading-relaxed text-[var(--dim)]">
               Nenhum botão ainda. Toque em Editar para adicionar.
             </p>
           )}
