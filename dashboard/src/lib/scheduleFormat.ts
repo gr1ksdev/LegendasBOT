@@ -161,9 +161,9 @@ export function formatNextRun(schedule: ScheduleDTO, now = new Date()): string {
     case "queue": {
       const position =
         typeof schedule.queuePosition === "number" && schedule.queuePosition > 0
-          ? `${schedule.queuePosition}º da fila`
-          : "Na fila";
-      return nextValid ? `${position} · ${formatDateTimeReadable(nextValid, now)}` : position;
+          ? `posição ${schedule.queuePosition} da fila`
+          : "na fila";
+      return nextValid ? `${formatDateTimeReadable(nextValid, now)} · ${position}` : position;
     }
     default:
       return nextValid ? formatDateTimeReadable(nextValid, now) : "Sem próximo envio";

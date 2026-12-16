@@ -640,7 +640,7 @@ export function PostComposerSheet({
           ) : (
             <CalendarClock size={18} className="shrink-0" />
           )}
-          {busy ? "Agendando…" : "Confirmar agendamento"}
+          {busy ? (media ? "Preparando mídia…" : "Agendando…") : "Confirmar agendamento"}
         </button>
       </div>
     ) : (
@@ -675,6 +675,7 @@ export function PostComposerSheet({
       <PostBuilderCode
         code={pbVisible ? (pbCode?.code ?? null) : null}
         loading={pbLoading}
+        preparing={Boolean(media)}
         onGenerate={() => void showCode()}
         onCopy={(code) => void copyCode(code)}
       />
@@ -722,6 +723,7 @@ export function PostComposerSheet({
             <PostBuilderCode
               code={successInfo.code}
               loading={pbLoading}
+              preparing={Boolean(successInfo.snapshot.media)}
               onGenerate={() => void retrySuccessCode()}
               onCopy={(code) => void copyCode(code)}
             />
@@ -1035,11 +1037,14 @@ function Switch({
 function PostBuilderCode({
   code,
   loading,
+  preparing = false,
   onGenerate,
   onCopy,
 }: {
   code: string | null;
   loading: boolean;
+  /** Com mídia, o tempo de gerar é o staging dela no Telegram. */
+  preparing?: boolean;
   onGenerate: () => void;
   onCopy: (code: string) => void;
 }) {
@@ -1052,7 +1057,7 @@ function PostBuilderCode({
         className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[var(--surface-soft)] px-4 font-extrabold text-[var(--accent)] active:scale-[0.99] disabled:opacity-60"
       >
         {loading ? <Loader2 size={17} className="animate-spin" /> : <Code2 size={17} />}
-        {loading ? "Gerando código…" : "Gerar código PostBuilder"}
+        {loading ? (preparing ? "Preparando mídia…" : "Gerando código…") : "Gerar código PostBuilder"}
       </button>
     );
   }
