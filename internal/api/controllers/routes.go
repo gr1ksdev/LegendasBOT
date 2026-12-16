@@ -79,6 +79,7 @@ func Routes(c *container.AppContainer, tokens *auth.TokenService) []routedef.Rou
 		routedef.GET(protected, "/schedule", schedulerController.GetMySchedules),
 		routedef.POST(protected, "/schedule", schedulerController.CreateSchedule),
 		routedef.GET(protected, "/schedule/:id", schedulerController.GetScheduleByID),
+		routedef.GET(protected, "/schedule/:id/media", schedulerController.GetScheduleMedia),
 		routedef.PUT(protected, "/schedule/:id/status", schedulerController.UpdateStatus),
 		routedef.DELETE(protected, "/schedule/:id", schedulerController.DeleteSchedule),
 		routedef.PATCH(protected, "/schedule/:id", schedulerController.EditSchedule),

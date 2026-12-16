@@ -98,14 +98,24 @@ export function TelegramPreview({
 
         <div className="mt-2 flex w-full max-w-[94%] flex-col gap-[3px]">
           {hasBubble && (
-            <div className="tg-bubble overflow-hidden rounded-[16px] rounded-bl-[6px] shadow-sm">
+            <div
+              className={`tg-bubble min-w-0 overflow-hidden rounded-[16px] rounded-bl-[6px] shadow-sm ${
+                media?.url && media.kind !== "document" ? "w-full" : ""
+              }`}
+            >
               {media?.kind === "photo" && media.url && (
-                <img src={media.url} alt="" className="max-h-60 w-full object-cover" />
+                <img src={media.url} alt="" className="block max-h-80 w-full object-cover" />
               )}
               {media?.kind === "video" && media.url && (
-                <video src={media.url} controls className="max-h-60 w-full" />
+                <video
+                  src={media.url}
+                  controls
+                  preload="metadata"
+                  playsInline
+                  className="block max-h-80 w-full bg-black"
+                />
               )}
-              <div className="px-3 pb-1.5 pt-2">
+              <div className="min-w-0 px-3 pb-1.5 pt-2">
                 {media?.kind === "document" && (
                   <div className="mb-1.5 flex items-center gap-2.5">
                     <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-[#2481cc] text-white">

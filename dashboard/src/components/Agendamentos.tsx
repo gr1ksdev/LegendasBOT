@@ -14,6 +14,7 @@ import {
   deleteSchedule,
   parseSchedulePost,
   patchSchedule,
+  scheduleMediaUrl,
   updateScheduleStatus,
   type ScheduleDTO,
   type SchedulePatch,
@@ -58,6 +59,47 @@ function mediaInfo(mediaType?: string): { icon: string; label: string } {
       return { icon: "🏷️", label: "Sticker" };
     default:
       return { icon: "📄", label: "Arquivo" };
+  }
+}
+
+/** Nome gerado (uuid/hex longo) nunca aparece cru na tela. */
+function cleanMediaName(name: string | undefined, fallback: string): string {
+  const trimmed = (name ?? "").trim();
+  if (!trimmed) return fallback;
+  const base = trimmed.replace(/\.[a-z0-9]+$/i, "");
+  if (/^[0-9a-f]{8}-[0-9a-f-]{12,}$/i.test(base) || /^[0-9a-f]{24,}$/i.test(base)) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+function isVisualMedia(mediaType?: string): boolean {
+  return ["photo", "video", "animation", "gif", "sticker"].includes(mediaType ?? "");
+}
+
+/** Mídia do preview: imagem/vídeo de verdade via proxy do file_id;
+ * bloco de arquivo só para documento/áudio. */
+function previewMediaOf(
+  schedule: ScheduleDTO,
+  mediaType: string | undefined,
+  mediaName: string | undefined,
+): PreviewMedia | null {
+  if (!mediaType && !mediaName) return null;
+  const url = scheduleMediaUrl(schedule.id);
+  switch (mediaType) {
+    case "photo":
+    case "sticker":
+      return { kind: "photo", url };
+    case "video":
+    case "animation":
+    case "gif":
+      return { kind: "video", url };
+    default:
+      return {
+        kind: "document",
+        name: cleanMediaName(mediaName, mediaInfo(mediaType).label),
+        sizeLabel: mediaInfo(mediaType).label,
+      };
   }
 }
 
@@ -212,16 +254,40 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
                   paused ? "opacity-60" : ""
                 }`}
               >
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
-                  <CalendarClock size={21} aria-hidden />
-                </span>
+                {isVisualMedia(schedule.mediaType) ? (
+                  schedule.mediaType === "video" ||
+                  schedule.mediaType === "animation" ||
+                  schedule.mediaType === "gif" ? (
+                    <video
+                      src={scheduleMediaUrl(schedule.id)}
+                      preload="metadata"
+                      muted
+                      playsInline
+                      aria-hidden
+                      className="h-11 w-11 shrink-0 rounded-[14px] bg-black object-cover"
+                    />
+                  ) : (
+                    <img
+                      src={scheduleMediaUrl(schedule.id)}
+                      alt=""
+                      loading="lazy"
+                      className="h-11 w-11 shrink-0 rounded-[14px] object-cover"
+                    />
+                  )
+                ) : (
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
+                    <CalendarClock size={21} aria-hidden />
+                  </span>
+                )}
                 <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-full bg-[var(--info-bg)] px-2.5 py-1 text-xs font-extrabold text-[var(--info-text)]">
-                      {scheduleTypeLabel(schedule.scheduleType)}
+                  <span className="flex items-start gap-2">
+                    {/* Sem `block`: ele anulava o display do line-clamp. */}
+                    <span className="min-w-0 flex-1 line-clamp-2 font-extrabold leading-snug text-[var(--text)]">
+                      {schedule.previewText?.trim() ||
+                        (media ? media.label : "Post agendado")}
                     </span>
                     <span
-                      className={`rounded-full px-2.5 py-1 text-xs font-extrabold ${
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-extrabold ${
                         paused
                           ? "bg-[var(--warning-bg)] text-[var(--warning-text)]"
                           : "bg-[var(--success-bg)] text-[var(--success-text)]"
@@ -230,21 +296,24 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
                       {paused ? "Pausado" : "Pendente"}
                     </span>
                   </span>
-                  {/* Sem `block`: ele anulava o display do line-clamp. */}
-                  <span className="mt-2 line-clamp-2 font-extrabold leading-snug text-[var(--text)]">
-                    {schedule.previewText?.trim() || "Post agendado"}
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-full bg-[var(--info-bg)] px-2.5 py-1 text-xs font-extrabold text-[var(--info-text)]">
+                      {scheduleTypeLabel(schedule.scheduleType)}
+                    </span>
+                    <span className="text-sm font-extrabold text-[var(--dim)]">
+                      {formatNextRun(schedule)}
+                    </span>
                   </span>
-                  {media && (
+                  {media && schedule.previewText?.trim() && (
                     <span className="mt-1.5 flex items-center gap-1.5 text-sm font-bold text-[var(--dim)]">
                       <span aria-hidden>{media.icon}</span>
                       <span className="min-w-0 truncate">
-                        {schedule.mediaName || media.label}
+                        {isVisualMedia(schedule.mediaType)
+                          ? media.label
+                          : cleanMediaName(schedule.mediaName, media.label)}
                       </span>
                     </span>
                   )}
-                  <span className="mt-1.5 block text-sm font-extrabold text-[var(--dim)]">
-                    {formatNextRun(schedule)}
-                  </span>
                 </span>
               </button>
 
@@ -293,18 +362,7 @@ export function Agendamentos({ channel, schedules, onBack, onChanged, onNewPost 
       {previewing &&
         (() => {
           const post = parseSchedulePost(previewing);
-          const media: PreviewMedia | null =
-            post.mediaName || post.mediaType
-              ? {
-                  // Sem URL (só file_id no servidor): o bloco de
-                  // arquivo da bolha mostra nome e tipo da mídia.
-                  kind: "document",
-                  name: `${mediaInfo(post.mediaType).icon} ${
-                    post.mediaName || mediaInfo(post.mediaType).label
-                  }`,
-                  sizeLabel: mediaInfo(post.mediaType).label,
-                }
-              : null;
+          const media = previewMediaOf(previewing, post.mediaType, post.mediaName);
           return (
             <BottomSheet
               compact

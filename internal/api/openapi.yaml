@@ -977,6 +977,38 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/EditScheduleRequest'
+  /api/schedule/{id}/media:
+    get:
+      tags:
+      - Schedule
+      operationId: getScheduleMedia
+      summary: Mídia do agendamento (proxy do file_id, só o dono)
+      description: Resolve o file_id guardado no snapshot via getFile e faz stream do arquivo (foto/vídeo/documento) sem expor o token. Suporta Range e cache privado com ETag.
+      responses:
+        '200':
+          description: Arquivo da mídia
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Trecho do arquivo (Range)
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: Não modificado (If-None-Match)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/ScheduleId'
   /api/schedule/{id}/status:
     put:
       tags:

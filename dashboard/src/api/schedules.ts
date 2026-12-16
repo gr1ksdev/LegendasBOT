@@ -97,6 +97,11 @@ export async function patchSchedule(id: string, patch: SchedulePatch): Promise<S
   return res?.data ?? null;
 }
 
+/** URL da mídia do agendamento (proxy autenticado do file_id). */
+export function scheduleMediaUrl(id: string): string {
+  return `/api/schedule/${encodeURIComponent(id)}/media`;
+}
+
 /** Exclui (DELETE /api/schedule/:id). */
 export async function deleteSchedule(id: string): Promise<void> {
   const res = (await apiFetch(`/api/schedule/${encodeURIComponent(id)}`, {
