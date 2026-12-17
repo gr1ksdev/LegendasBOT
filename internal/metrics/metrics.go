@@ -164,6 +164,15 @@ func (r *Registry) DeleteGauge(name string, labels Labels) {
 	delete(r.gauges, seriesKey{name: name, labels: canonical(labels)})
 }
 
+// Value lê o valor atual de um counter (0 se a série não existe).
+// Usado pelo vigia de alertas para o delta de falhas de broadcast
+// na janela, sem depender de scrape do Prometheus.
+func (r *Registry) Value(name string, labels Labels) float64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.counters[seriesKey{name: name, labels: canonical(labels)}]
+}
+
 // Atalhos no registry Default.
 func Inc(name, help string, labels Labels) { Default.Inc(name, help, labels) }
 func Add(name, help string, delta float64, labels Labels) {
@@ -178,7 +187,8 @@ func Observe(name, help string, seconds float64, labels Labels) {
 func ObserveJob(name, help string, seconds float64, labels Labels) {
 	Default.ObserveJob(name, help, seconds, labels)
 }
-func DeleteGauge(name string, labels Labels) { Default.DeleteGauge(name, labels) }
+func DeleteGauge(name string, labels Labels)   { Default.DeleteGauge(name, labels) }
+func Value(name string, labels Labels) float64 { return Default.Value(name, labels) }
 
 var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 

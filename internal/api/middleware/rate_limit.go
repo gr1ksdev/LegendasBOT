@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
+	"github.com/redis/go-redis/v9"
 )
 
 type memoryLimiterEntry struct {
@@ -69,35 +69,34 @@ func rateLimitExceeded(c *gin.Context) {
 	c.AbortWithStatusJSON(http.StatusTooManyRequests, types.NewErrorResponse("Muitas requisições. Tente novamente mais tarde."))
 }
 
-// checkRateLimit conta uma requisição na chave dada (Redis, com
-// fallback em memória quando strictMemoryFallback). Retorna false se
-// o limite estourou. Sem Redis e sem strict, é fail-open (comportamento
-// histórico do limite global; rotas sensíveis usam strict).
+// rateLimitScript incrementa e garante TTL atomicamente: a versão
+// INCR + Expire separado deixava chave sem TTL para sempre quando o
+// Expire falhava (usuário/IP bloqueado eternamente) e contava sem
+// janela entre os dois comandos.
+var rateLimitScript = redis.NewScript(`
+local count = redis.call('INCR', KEYS[1])
+if redis.call('PTTL', KEYS[1]) < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return count
+`)
+
+// checkRateLimit conta uma requisição na chave dada. Sem Redis (ou
+// com erro), cai para o limiter em memória da instância — nunca
+// fail-open: Redis fora não pode desligar o limite das rotas
+// sensíveis nem o global. O parâmetro strictMemoryFallback fica por
+// compatibilidade de assinatura; o fallback é sempre aplicado.
 func checkRateLimit(c *gin.Context, key string, limit int, window time.Duration, strictMemoryFallback bool) bool {
 	client := cache.GetRedisClient()
 	if client == nil {
-		if strictMemoryFallback {
-			logger.WarnCtx(c.Request.Context(), "RATELIMIT", "⚠️ Redis indisponível — usando rate limiter em memória para %s", c.FullPath())
-			return checkMemoryRateLimit(key, limit, window)
-		}
-		return true
+		return checkMemoryRateLimit(key, limit, window)
 	}
-
-	count, err := client.Incr(c.Request.Context(), key).Result()
+	count, err := rateLimitScript.Run(c.Request.Context(), client,
+		[]string{key}, window.Milliseconds()).Int64()
 	if err != nil {
-		if strictMemoryFallback {
-			logger.WarnCtx(c.Request.Context(), "RATELIMIT", "⚠️ Erro no Redis — usando rate limiter em memória para %s: %v", c.FullPath(), err)
-			return checkMemoryRateLimit(key, limit, window)
-		}
-		return true
+		logger.WarnCtx(c.Request.Context(), "RATELIMIT", "⚠️ Erro no Redis — usando rate limiter em memória para %s: %v", c.FullPath(), err)
+		return checkMemoryRateLimit(key, limit, window)
 	}
-
-	if count == 1 {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-		_ = client.Expire(ctx, key, window).Err()
-		cancel()
-	}
-
 	return count <= int64(limit)
 }
 

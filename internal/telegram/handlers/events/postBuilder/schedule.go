@@ -142,7 +142,7 @@ func handleScheduleTypeAction(ctx *telegohandler.Context, chatID, userID int64, 
 	case "interval":
 		prompt = "⏱️ <b>Intervalo Fixo</b>\n\nEnvie o intervalo em minutos e, opcionalmente, a janela de horário:\n\n<b>Linha 1:</b> intervalo em minutos\n<b>Linha 2:</b> horário início-fim (opcional)\n\nExemplos:\n<code>30</code>\n→ A cada 30 minutos, 24h/dia\n\n<code>60\n08:00-22:00</code>\n→ A cada 1 hora, das 08:00 às 22:00"
 	case "queue":
-		prompt = "📋 <b>Fila de Envio</b>\n\nEnvie a posição na fila (número inteiro):\n<code>1</code> = próximo\n<code>2</code> = depois do próximo"
+		prompt = "📋 <b>Fila de Envio</b>\n\nOs posts da fila saem um por dia, na ordem das posições, neste horário.\n\nEnvie a posição na fila (número inteiro):\n<code>1</code> = próximo\n<code>2</code> = depois do próximo"
 	default:
 		return
 	}
@@ -435,7 +435,10 @@ func handleScheduleTextInput(ctx *telegohandler.Context, chatID, userID int64, t
 			return
 		}
 
-		groupID := fmt.Sprintf("queue_%d_%d", userID, time.Now().Unix())
+		// Grupo estável por dono+canal: posições diferentes entram
+		// na mesma fila (antes grupo novo por segundo = cada post
+		// disparava na hora, fora de ordem).
+		groupID := fmt.Sprintf("queue_%d_%d", userID, channelID)
 		schedule, err := c.SchedulerService.CreateScheduledPost(ctx, userID, channelID, postData, services.ScheduleOptions{
 			ScheduleType:  "queue",
 			QueueGroupID:  groupID,

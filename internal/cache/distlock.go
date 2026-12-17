@@ -145,14 +145,45 @@ func TryClaimOnce(ctx context.Context, key string, ttl time.Duration) (bool, err
 
 // TryClaimOnceWithClient é TryClaimOnce com cliente injetado.
 func TryClaimOnceWithClient(ctx context.Context, client *redis.Client, key string, ttl time.Duration) (bool, error) {
+	claimed, _, err := TryClaimOnceWithToken(ctx, client, key, ttl)
+	return claimed, err
+}
+
+// TryClaimOnceWithToken é o claim com o token devolvido, para o
+// dono poder liberar a janela se o trabalho falhar (ReleaseClaim):
+// sem isso, uma falha transitória queimava o claim até o TTL e
+// ninguém tentava de novo na janela (backup diário).
+func TryClaimOnceWithToken(ctx context.Context, client *redis.Client, key string, ttl time.Duration) (bool, string, error) {
 	if client == nil {
-		return false, ErrRedisUnavailable
+		return false, "", ErrRedisUnavailable
 	}
 	token, err := newDistLockToken()
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
-	return client.SetNX(ctx, key, token, ttl).Result()
+	claimed, err := client.SetNX(ctx, key, token, ttl).Result()
+	if err != nil || !claimed {
+		return claimed, "", err
+	}
+	return true, token, nil
+}
+
+// ReleaseClaim libera um claim adquirido com TryClaimOnceWithToken,
+// só se ainda formos o dono (compare-and-delete, mesmo script do
+// DistLock). Token vazio = nada a liberar.
+func ReleaseClaim(ctx context.Context, key, token string) error {
+	return ReleaseClaimWithClient(ctx, GetRedisClient(), key, token)
+}
+
+// ReleaseClaimWithClient é ReleaseClaim com cliente injetado.
+func ReleaseClaimWithClient(ctx context.Context, client *redis.Client, key, token string) error {
+	if client == nil {
+		return ErrRedisUnavailable
+	}
+	if token == "" {
+		return nil
+	}
+	return distLockReleaseScript.Run(ctx, client, []string{key}, token).Err()
 }
 
 func (l *DistLock) renewLoop() {

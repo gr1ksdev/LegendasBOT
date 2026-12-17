@@ -22,28 +22,36 @@ func NewRetentionRepository(db *gorm.DB) *RetentionRepository {
 // DeleteFinishedAutoDelete apaga auto_delete_posts deleted/failed
 // antigos (por updated_at).
 func (r *RetentionRepository) DeleteFinishedAutoDelete(ctx context.Context, cutoff time.Time) (int64, error) {
-	res := r.db.WithContext(ctx).
-		Where("status IN ? AND updated_at < ?", []string{"deleted", "failed"}, cutoff).
-		Delete(&models.AutoDeletePost{})
-	return res.RowsAffected, res.Error
+	return deleteInBatches(ctx, r.db, &models.AutoDeletePost{},
+		"status IN ? AND updated_at < ?", []string{"deleted", "failed"}, cutoff)
 }
 
 // DeleteFinishedScheduled apaga scheduled_posts sent/cancelled/failed
 // antigos. Recorrente ativo volta para pending após enviar, então
 // sent antigo é histórico de verdade.
 func (r *RetentionRepository) DeleteFinishedScheduled(ctx context.Context, cutoff time.Time) (int64, error) {
-	res := r.db.WithContext(ctx).
-		Where("status IN ? AND updated_at < ?", []string{"sent", "cancelled", "failed"}, cutoff).
-		Delete(&models.ScheduledPost{})
-	return res.RowsAffected, res.Error
+	return deleteInBatches(ctx, r.db, &models.ScheduledPost{},
+		"status IN ? AND updated_at < ?", []string{"sent", "cancelled", "failed"}, cutoff)
 }
 
 // DeleteOldVotes apaga votos antigos (1 linha por voto, sem uso após
 // a mensagem sair de circulação).
 func (r *RetentionRepository) DeleteOldVotes(ctx context.Context, cutoff time.Time) (int64, error) {
-	res := r.db.WithContext(ctx).
-		Where("created_at < ?", cutoff).
-		Delete(&models.Vote{})
+	return deleteInBatches(ctx, r.db, &models.Vote{}, "created_at < ?", cutoff)
+}
+
+// DeleteOldBroadcastBatches apaga lotes de broadcast antigos já
+// fechados (evento de exclusão registrado ou sem exclusão
+// automática): tabela nova sem retenção crescia para sempre.
+func (r *RetentionRepository) DeleteOldBroadcastBatches(ctx context.Context, cutoff time.Time) (int64, error) {
+	// id é text (uuid): lote por IDs via deleteInBatches serve igual.
+	return deleteInBatches(ctx, r.db, &models.BroadcastBatch{}, "created_at < ?", cutoff)
+}
+
+// DeleteOldAlertStates apaga estados de alerta vencidos (cooldown
+// máximo é de horas; chave de resumo é por dia).
+func (r *RetentionRepository) DeleteOldAlertStates(ctx context.Context, cutoff time.Time) (int64, error) {
+	res := r.db.WithContext(ctx).Where("last_sent_at < ?", cutoff).Delete(&models.AdminAlertState{})
 	return res.RowsAffected, res.Error
 }
 

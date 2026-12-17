@@ -100,6 +100,14 @@ func handleMyChatMemberTelego(ctx context.Context, b *telego.Bot, chatMember *te
 		return false
 	}
 
+	// Voltou a ser admin (removido/perdeu admin antes): registra
+	// bot_restored para o vigia não re-alertar a remoção antiga.
+	var ownerID int64
+	if channel, err := c.ChannelService.GetChannelByID(ctx, chatId); err == nil && channel != nil {
+		ownerID = channel.OwnerID
+	}
+	recordBotMembershipEvent(ctx, c, chatMember, "bot_restored", ownerID)
+
 	logger.BotCtx(ctx, "Bot promovido a admin com sucesso no canal %d. Prosseguindo para convite.", chatId)
 	return true
 }
@@ -157,12 +165,16 @@ func sendPermissionErrorMessageTelego(ctx context.Context, b *telego.Bot, userID
 	_, _ = b.SendMessage(ctx, params)
 }
 
-// recordBotMembershipEvent grava bot_removed/bot_lost_admin em
+// recordBotMembershipEvent grava bot_removed/bot_lost_admin/bot_restored em
 // channel_events (source=channel_post). Antes isso era só log: o
 // vigia de alertas e a tela de logs não enxergavam a remoção.
 func recordBotMembershipEvent(ctx context.Context, c Deps, chatMember *telego.ChatMemberUpdated, eventType string, ownerID int64) {
 	if c.ChannelEventService == nil || chatMember == nil {
 		return
+	}
+	status := services.ChannelEventStatusError
+	if eventType == "bot_restored" {
+		status = services.ChannelEventStatusSuccess
 	}
 	c.ChannelEventService.Record(ctx, services.ChannelEventRecordInput{
 		ChannelID:    chatMember.Chat.ID,
@@ -171,7 +183,7 @@ func recordBotMembershipEvent(ctx context.Context, c Deps, chatMember *telego.Ch
 		ActorID:      chatMember.From.ID,
 		Source:       services.ChannelEventSourceChannelPost,
 		EventType:    eventType,
-		Status:       services.ChannelEventStatusError,
+		Status:       status,
 		Metadata: map[string]any{
 			"old_status": chatMember.OldChatMember.MemberStatus(),
 			"new_status": chatMember.NewChatMember.MemberStatus(),

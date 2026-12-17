@@ -45,37 +45,29 @@ func nextDailyWeeklyRun(scheduleTime string, days []int, from time.Time) time.Ti
 	return time.Date(now.Year(), now.Month(), now.Day()+1, hour, min, 0, 0, brazilTZ).UTC()
 }
 
-func (s *SchedulerService) calculateNextDaily(post *models.ScheduledPost) *time.Time {
-	brazilTZ := utils.BrazilTZ()
-	now := time.Now().In(brazilTZ)
-	hour, min := parseHHMM(post.ScheduleTime)
-	next := time.Date(now.Year(), now.Month(), now.Day()+1, hour, min, 0, 0, brazilTZ).UTC()
+// nextOccurrenceBase é a referência da próxima ocorrência: o maior
+// entre o envio e o horário que estava agendado. Envio atrasado mais
+// de um dia não pula o slot de hoje (antes calculateNextDaily era
+// sempre "amanhã"); envio adiantado não repete o slot de hoje.
+func nextOccurrenceBase(post *models.ScheduledPost, sentAt time.Time) time.Time {
+	if post.NextRunAt.After(sentAt) {
+		return post.NextRunAt
+	}
+	return sentAt
+}
+
+func (s *SchedulerService) calculateNextDaily(post *models.ScheduledPost, sentAt time.Time) *time.Time {
+	next := nextDailyWeeklyRun(post.ScheduleTime, nil, nextOccurrenceBase(post, sentAt))
 	return &next
 }
 
-func (s *SchedulerService) calculateNextWeekly(post *models.ScheduledPost) *time.Time {
-	brazilTZ := utils.BrazilTZ()
-	now := time.Now().In(brazilTZ)
-	hour, min := parseHHMM(post.ScheduleTime)
-
+func (s *SchedulerService) calculateNextWeekly(post *models.ScheduledPost, sentAt time.Time) *time.Time {
 	var days []int
 	if post.ScheduleDays != "" {
 		_ = json.Unmarshal([]byte(post.ScheduleDays), &days)
 	}
-	if len(days) == 0 {
-		days = []int{0, 1, 2, 3, 4, 5, 6}
-	}
-
-	for i := 1; i <= 7; i++ {
-		nextDay := now.AddDate(0, 0, i)
-		for _, d := range days {
-			if int(nextDay.Weekday()) == d {
-				result := time.Date(nextDay.Year(), nextDay.Month(), nextDay.Day(), hour, min, 0, 0, brazilTZ).UTC()
-				return &result
-			}
-		}
-	}
-	return nil
+	next := nextDailyWeeklyRun(post.ScheduleTime, days, nextOccurrenceBase(post, sentAt))
+	return &next
 }
 
 func (s *SchedulerService) calculateNextInterval(post *models.ScheduledPost, sentAt time.Time) *time.Time {
@@ -83,7 +75,7 @@ func (s *SchedulerService) calculateNextInterval(post *models.ScheduledPost, sen
 	if intervalMin < 5 {
 		intervalMin = 5
 	}
-	next := sentAt.Add(time.Duration(intervalMin) * time.Minute)
+	next := nextOccurrenceBase(post, sentAt).Add(time.Duration(intervalMin) * time.Minute)
 
 	if post.WindowStart != "" && post.WindowEnd != "" {
 		next = adjustToWindow(next, post.WindowStart, post.WindowEnd)
@@ -93,63 +85,71 @@ func (s *SchedulerService) calculateNextInterval(post *models.ScheduledPost, sen
 	return &result
 }
 
-func (s *SchedulerService) advanceQueue(ctx context.Context, sentPost *models.ScheduledPost) {
-	if sentPost.QueueGroupID == "" {
+// promoteQueueHead mantém o nome histórico, mas não há mais
+// promoção de cabeça: cada item da fila envia no horário agendado
+// dele e pausado é pulado sem travar os seguintes (Gabriel,
+// 2026-12-17). O que resta é o LoopQueue: quando nenhum item vivo
+// resta (pending/paused/processing) e algum pede loop, os enviados
+// voltam a pending, cada um na próxima ocorrência do horário dele.
+// allowLoop só no avanço pós-envio: cancelar/excluir não ressuscita
+// os já enviados de uma fila em loop.
+func (s *SchedulerService) promoteQueueHead(ctx context.Context, changed *models.ScheduledPost, allowLoop bool) {
+	if changed == nil || !allowLoop {
 		return
 	}
-
-	posts, err := s.repo.GetQueueGroup(ctx, sentPost.QueueGroupID)
+	queueGroupID := changed.QueueGroupID
+	if queueGroupID == "" {
+		queueGroupID = stableQueueGroupID(changed.OwnerID, changed.ChannelID)
+	}
+	posts, err := s.repo.GetQueueGroupFor(ctx, queueGroupID, changed.OwnerID, changed.ChannelID)
 	if err != nil {
-		logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao buscar fila %s: %v", sentPost.QueueGroupID, err)
+		logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao buscar fila %s: %v", queueGroupID, err)
 		return
 	}
-
-	var nextPost *models.ScheduledPost
+	loop := false
 	for i := range posts {
-		if posts[i].QueuePosition > sentPost.QueuePosition && posts[i].Status == "pending" {
-			nextPost = &posts[i]
-			break
+		switch posts[i].Status {
+		case "pending", "paused", "processing":
+			return // ainda há item vivo (pausado inclusive)
+		}
+		if posts[i].LoopQueue {
+			loop = true
 		}
 	}
-
-	if nextPost != nil {
-		brazilTZ := utils.BrazilTZ()
-		now := time.Now().In(brazilTZ)
-		hour, min := parseHHMM(sentPost.ScheduleTime)
-		nextRun := time.Date(now.Year(), now.Month(), now.Day()+1, hour, min, 0, 0, brazilTZ).UTC()
-		_ = s.repo.UpdateNextRunAt(ctx, nextPost.ID, nextRun)
-		if s.queue != nil {
-			_ = s.queue.Add(ctx, nextPost.ID, nextRun)
-		}
-		s.Wake()
-		logger.InfoCtx(ctx, "SCHEDULER", "Fila %s: próximo post %s agendado para %s", sentPost.QueueGroupID, nextPost.ID, nextRun.Format("02/01 15:04"))
-	} else if sentPost.LoopQueue {
-		s.resetQueue(ctx, sentPost.QueueGroupID, posts, sentPost.ScheduleTime)
-	} else {
-		logger.InfoCtx(ctx, "SCHEDULER", "Fila %s concluída", sentPost.QueueGroupID)
+	if !loop || len(posts) == 0 {
+		logger.InfoCtx(ctx, "SCHEDULER", "Fila %s concluída", queueGroupID)
+		return
 	}
+	s.resetQueue(ctx, queueGroupID, posts)
 }
 
-func (s *SchedulerService) resetQueue(ctx context.Context, queueGroupID string, posts []models.ScheduledPost, scheduleTime string) {
-	brazilTZ := utils.BrazilTZ()
-	now := time.Now().In(brazilTZ)
-	hour, min := parseHHMM(scheduleTime)
-	nextRun := time.Date(now.Year(), now.Month(), now.Day()+1, hour, min, 0, 0, brazilTZ).UTC()
-
+// resetQueue reinicia uma fila com LoopQueue: enviados voltam a
+// pending (transição guardada a partir de sent), cada um na próxima
+// ocorrência do ScheduleTime dele (ou do horário do ScheduledAt).
+func (s *SchedulerService) resetQueue(ctx context.Context, queueGroupID string, posts []models.ScheduledPost) {
+	now := time.Now()
 	for i := range posts {
-		if posts[i].Status == "sent" {
-			_ = s.repo.UpdateStatus(ctx, posts[i].ID, "pending")
+		if posts[i].Status != "sent" {
+			continue
+		}
+		if ok, err := s.repo.TransitionStatus(ctx, posts[i].ID, []string{"sent"}, "pending"); err != nil || !ok {
+			logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao reiniciar item %s da fila %s (ok=%v): %v", posts[i].ID, queueGroupID, ok, err)
+			continue
+		}
+		slot := posts[i].ScheduleTime
+		if slot == "" && posts[i].ScheduledAt != nil {
+			slot = posts[i].ScheduledAt.In(utils.BrazilTZ()).Format("15:04")
+		}
+		if slot == "" {
+			slot = posts[i].NextRunAt.In(utils.BrazilTZ()).Format("15:04")
+		}
+		nextRun := nextDailyWeeklyRun(slot, nil, now)
+		if updated, err := s.repo.UpdateNextRunAtIfPending(ctx, posts[i].ID, nextRun); err == nil && updated && s.queue != nil {
+			_ = s.queue.Add(ctx, posts[i].ID, nextRun)
 		}
 	}
-
-	if len(posts) > 0 {
-		_ = s.repo.UpdateNextRunAt(ctx, posts[0].ID, nextRun)
-		if s.queue != nil {
-			_ = s.queue.Add(ctx, posts[0].ID, nextRun)
-		}
-		s.Wake()
-	}
-	logger.InfoCtx(ctx, "SCHEDULER", "Fila %s reiniciada, próximo: %s", queueGroupID, nextRun.Format("02/01 15:04"))
+	s.Wake()
+	logger.InfoCtx(ctx, "SCHEDULER", "Fila %s reiniciada (loop)", queueGroupID)
 }
 
 func parseHHMM(s string) (int, int) {

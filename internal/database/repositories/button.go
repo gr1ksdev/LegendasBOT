@@ -19,6 +19,11 @@ func (r *ButtonRepository) CreateButton(ctx context.Context, button *models.Butt
 	return r.db.WithContext(ctx).Create(button).Error
 }
 
+// WithTransaction expõe transação p/ teto+criação atômicos no service.
+func (r *ButtonRepository) WithTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	return r.db.WithContext(ctx).Transaction(fn)
+}
+
 func (r *ButtonRepository) UpdateButton(ctx context.Context, channelID int64, buttonID, name, url, style string) (int64, error) {
 	result := r.db.WithContext(ctx).Model(&models.Button{}).
 		Where("button_id = ? AND owner_channel_id = ?", buttonID, channelID).
@@ -43,17 +48,22 @@ func (r *ButtonRepository) UpdateButtonsLayout(ctx context.Context, channelID in
 	Y  int
 }, reactionPosition int) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, b := range buttons {
-			if err := tx.Model(&models.Button{}).
-				Where("button_id = ? AND owner_channel_id = ?", b.ID, channelID).
-				Updates(map[string]interface{}{
-					"position_x": b.X,
-					"position_y": b.Y,
-				}).Error; err != nil {
-				return err
-			}
+		if err := AdvisoryLock(tx, layoutLockKey("channel", channelID)); err != nil {
+			return err
 		}
-		return nil
+		var existing []models.Button
+		if err := tx.Where("owner_channel_id = ?", channelID).Find(&existing).Error; err != nil {
+			return err
+		}
+		cells := make(map[string][2]int, len(existing))
+		for _, b := range existing {
+			cells[b.ButtonID] = [2]int{b.PositionX, b.PositionY}
+		}
+		positions := make([]LayoutPosition, len(buttons))
+		for i, b := range buttons {
+			positions[i] = LayoutPosition{ID: b.ID, X: b.X, Y: b.Y}
+		}
+		return ApplyLayout(tx, &models.Button{}, "owner_channel_id", channelID, positions, cells)
 	})
 }
 

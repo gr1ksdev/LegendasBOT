@@ -19,11 +19,11 @@ func TestAuthorizeScheduleMediaPosse(t *testing.T) {
 	if err != nil || ref.FileID != "fid" || ref.Type != "photo" {
 		t.Fatalf("dono deveria acessar: %+v status=%d err=%v", ref, status, err)
 	}
-	if _, status, err := authorizeScheduleMedia(schedule, 7); err == nil || status != http.StatusForbidden {
-		t.Fatalf("outro usuário deveria ser 403: status=%d err=%v", status, err)
+	if _, status, err := authorizeScheduleMedia(schedule, 7); err == nil || status != http.StatusNotFound {
+		t.Fatalf("outro usuário deveria ser 404 (sem oráculo): status=%d err=%v", status, err)
 	}
-	if _, status, err := authorizeScheduleMedia(schedule, 0); err == nil || status != http.StatusForbidden {
-		t.Fatalf("sem usuário deveria ser 403: status=%d err=%v", status, err)
+	if _, status, err := authorizeScheduleMedia(schedule, 0); err == nil || status != http.StatusNotFound {
+		t.Fatalf("sem usuário deveria ser 404 (sem oráculo): status=%d err=%v", status, err)
 	}
 	legacy := &models.ScheduledPost{
 		OwnerID:  42,

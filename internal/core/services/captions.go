@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/core/types"
@@ -36,7 +37,7 @@ func (s *CaptionService) isEmoji(s_str string) bool {
 }
 
 func (s *CaptionService) UpdateDefaultCaption(ctx context.Context, channelID int64, captionData types.CaptionDefaultUpdateRequest) (int64, error) {
-	if len(captionData.Caption) > 4096 {
+	if utf8.RuneCountInString(captionData.Caption) > maxCaptionRunes {
 		return 0, errors.BadRequest("Caption muito longa (máximo 4096 caracteres)")
 	}
 
@@ -52,7 +53,7 @@ func (s *CaptionService) UpdateDefaultCaption(ctx context.Context, channelID int
 }
 
 func (s *CaptionService) SaveEntitiesCaption(ctx context.Context, channelID int64, text string, entitiesJSON string) error {
-	if len(text) > 4096 {
+	if utf8.RuneCountInString(text) > maxCaptionRunes {
 		return errors.BadRequest("Caption muito longa (máximo 4096 caracteres)")
 	}
 	_, err := s.channelRepo.UpdateDefaultCaptionEntities(ctx, channelID, text, entitiesJSON)
@@ -69,7 +70,7 @@ func (s *CaptionService) UpdateNewPackCaption(ctx context.Context, channelID int
 	if strings.TrimSpace(caption) == "" {
 		return 0, errors.BadRequest("Caption obrigatória")
 	}
-	if len(caption) > 4096 {
+	if utf8.RuneCountInString(caption) > maxCaptionRunes {
 		return 0, errors.BadRequest("Caption muito longa (máximo 4096 caracteres)")
 	}
 
@@ -93,20 +94,14 @@ func (s *CaptionService) UpdateNewPackCaption(ctx context.Context, channelID int
 }
 
 func (s *CaptionService) UpdateReactions(ctx context.Context, channelID int64, reactionsData types.ReactionsUpdateRequest) (int64, error) {
-	if reactionsData.Reactions != "" {
-		parts := strings.Split(reactionsData.Reactions, ",")
-		for _, p := range parts {
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
-			}
-			if !s.isEmoji(p) {
-				return 0, errors.BadRequest("apenas emojis são permitidos como reações")
-			}
-		}
+	// Teto da tira + callback de 64B validados na escrita; sem
+	// isso a edição do post inteiro era recusada pelo Telegram.
+	canonical, err := validateReactionsList(reactionsData.Reactions)
+	if err != nil {
+		return 0, err
 	}
 
-	rowsAffected, err := s.channelRepo.UpdateReactions(ctx, channelID, reactionsData.Reactions)
+	rowsAffected, err := s.channelRepo.UpdateReactions(ctx, channelID, canonical)
 	if err != nil {
 		return 0, errors.Internal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
+	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
 
@@ -61,13 +62,13 @@ func parseScheduleMediaRef(postData string) (scheduleMediaRef, bool) {
 }
 
 // authorizeScheduleMedia valida posse e devolve a referência da
-// mídia; status HTTP acompanha o erro (403/404).
+// mídia; alheio e inexistente são o mesmo 404 (sem oráculo).
 func authorizeScheduleMedia(schedule *models.ScheduledPost, userID int64) (scheduleMediaRef, int, error) {
 	if schedule == nil {
 		return scheduleMediaRef{}, http.StatusNotFound, fmt.Errorf("agendamento não encontrado")
 	}
 	if userID == 0 || schedule.OwnerID != userID {
-		return scheduleMediaRef{}, http.StatusForbidden, fmt.Errorf("não autorizado")
+		return scheduleMediaRef{}, http.StatusNotFound, fmt.Errorf("agendamento não encontrado")
 	}
 	ref, ok := parseScheduleMediaRef(schedule.PostData)
 	if !ok {
@@ -76,15 +77,36 @@ func authorizeScheduleMedia(schedule *models.ScheduledPost, userID int64) (sched
 	return ref, 0, nil
 }
 
+// scheduleMediaContentType decide o tipo servido por allowlist: o
+// Content-Type do upstream/extensão do nome (controlados pelo
+// usuário) NÃO são repassados inline — HTML/SVG same-origin viraria
+// XSS no preview. Fora da allowlist vira octet-stream + download.
 func scheduleMediaContentType(ref scheduleMediaRef, filePath, upstream string) string {
-	if upstream != "" && upstream != "application/octet-stream" {
-		return upstream
+	ext := strings.ToLower(filepath.Ext(filePath))
+	if ext == "" {
+		ext = strings.ToLower(filepath.Ext(ref.Name))
 	}
-	if ct := mime.TypeByExtension(filepath.Ext(filePath)); ct != "" {
-		return ct
-	}
-	if ct := mime.TypeByExtension(filepath.Ext(ref.Name)); ct != "" {
-		return ct
+	switch ext {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".ogg", ".oga", ".opus":
+		return "audio/ogg"
+	case ".pdf":
+		return "application/pdf"
 	}
 	switch ref.Type {
 	case "photo":
@@ -124,14 +146,17 @@ func proxyScheduleMedia(ctx *gin.Context, client *http.Client, downloadURL strin
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("download de mídia do Telegram: %s", logger.RedactErr(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		return fmt.Errorf("telegram file download: status %d", resp.StatusCode)
 	}
 
-	ctx.Header("Content-Type", scheduleMediaContentType(ref, filePath, resp.Header.Get("Content-Type")))
+	contentType := scheduleMediaContentType(ref, filePath, resp.Header.Get("Content-Type"))
+	ctx.Header("Content-Type", contentType)
+	ctx.Header("X-Content-Type-Options", "nosniff")
+	ctx.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	ctx.Header("Cache-Control", "private, max-age=86400")
 	ctx.Header("Accept-Ranges", "bytes")
 	if contentRange := resp.Header.Get("Content-Range"); contentRange != "" {
@@ -140,8 +165,14 @@ func proxyScheduleMedia(ctx *gin.Context, client *http.Client, downloadURL strin
 	if resp.ContentLength >= 0 {
 		ctx.Header("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
+	disposition := "inline"
+	if contentType == "application/octet-stream" {
+		disposition = "attachment"
+	}
 	if name := filepath.Base(ref.Name); name != "" && name != "." && name != "/" {
-		ctx.Header("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
+		ctx.Header("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
+	} else if disposition == "attachment" {
+		ctx.Header("Content-Disposition", "attachment")
 	}
 	ctx.Status(resp.StatusCode)
 	_, err = io.Copy(ctx.Writer, resp.Body)

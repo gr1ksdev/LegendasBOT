@@ -57,3 +57,23 @@ func TestBodyLimitExcecaoPostBuilderESchedule(t *testing.T) {
 		t.Error("subcaminho desconhecido não deveria ganhar o teto de upload")
 	}
 }
+
+func TestBodyLimitExcecaoBroadcastAdmin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(BodyLimit(MaxAPIRequestBodyBytes))
+	r.POST("/api/admin/notice", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.POST("/api/admin/config", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	for path, want := range map[string]int{
+		"/api/admin/notice": http.StatusOK, // upload do broadcast > 1 MiB
+		"/api/admin/config": http.StatusRequestEntityTooLarge,
+	} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(strings.Repeat("a", 2<<20)))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%s: code=%d, quer %d", path, rec.Code, want)
+		}
+	}
+}

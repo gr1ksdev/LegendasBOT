@@ -2,6 +2,8 @@ package admincontroller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -40,9 +42,10 @@ type NoticeRequest struct {
 	ImageUrl  string  `json:"imageUrl"`
 	MediaType string  `json:"mediaType"`
 	// DeleteAfterMinutes: exclusão automática após o envio
-	// (0 = não excluir). Acima de 2880 (48h, limite do Telegram
-	// para apagar mensagem em chat privado) só com alcance
-	// somente-canais.
+	// (0 = não excluir). Com usuários no alcance, teto de 2820
+	// (47h): o Telegram só apaga no privado até 48h, e a margem de
+	// 1h cobre atraso de fila/worker/retry (auditoria A6). Acima
+	// disso só alcance somente-canais validados.
 	DeleteAfterMinutes int `json:"deleteAfterMinutes"`
 	Buttons            []struct {
 		Text  string `json:"text"`
@@ -144,7 +147,25 @@ const (
 	// Teto da exclusão automática (30 dias): acima disso o
 	// auto-delete vira arquivo morto no banco/fila.
 	maxNoticeDeleteAfterMinutes = 43200
+	// Margem das 48h do Telegram para apagar no privado: com
+	// usuários no alcance, deleteAfter até 2820 (47h).
+	maxNoticeDeleteAfterWithUsers = 2820
 )
+
+// noticeSupportPrefix é o cabeçalho dos alvos privados
+// (single/user_ids); entra na conta do teto e no texto do job.
+const noticeSupportPrefix = "# 📨 <b>MENSAGEM DO SUPORTE</b>\n\n"
+
+// noticeFinalText monta o texto como ele sai no job mais longo
+// para o alvo pedido: parser aplicado (com escape de HTML) e,
+// nos alvos privados, o prefixo de suporte.
+func noticeFinalText(notice NoticeRequest) string {
+	baseText := utils.MarkdownToTelegramHTML(notice.Message)
+	if notice.Target == "single" || notice.Target == "user_ids" {
+		return noticeSupportPrefix + baseText
+	}
+	return baseText
+}
 
 // validateNotice valida o pedido ANTES de enfileirar qualquer job
 // (B8: antes respondia 200 e o inválido virava no-op silencioso).
@@ -164,11 +185,18 @@ func validateNoticeWithUpload(notice NoticeRequest, hasUpload bool) string {
 	if hasMedia {
 		limit = maxNoticeCaptionLen
 	}
-	if len([]rune(notice.Message)) > limit {
-		return fmt.Sprintf("Mensagem excede o limite de %d caracteres", limit)
+	// Conta o texto FINAL montado (A10): prefixo de suporte nos
+	// alvos privados + expansão/escape do parser, em caracteres
+	// visíveis. Contar a mensagem crua deixava passar broadcast
+	// que o Telegram recusava por destinatário até dead-letter.
+	if utils.VisibleRunes(noticeFinalText(notice)) > limit {
+		return fmt.Sprintf("Mensagem excede o limite de %d caracteres (contando o prefixo de suporte e a formatação)", limit)
 	}
 	if len(notice.ImageUrl) > 2048 {
 		return "imageUrl muito longa"
+	}
+	if msg := validateNoticeImageRef(notice.ImageUrl); msg != "" {
+		return msg
 	}
 	switch notice.MediaType {
 	case "", "photo", "video", "animation", "document":
@@ -182,10 +210,11 @@ func validateNoticeWithUpload(notice NoticeRequest, hasUpload bool) string {
 		return fmt.Sprintf("deleteAfterMinutes acima do máximo de %d minutos (30 dias)", maxNoticeDeleteAfterMinutes)
 	}
 	// Telegram só apaga mensagem em chat privado até 48h depois;
-	// alcance com usuários acima disso excluiria só nos canais e
-	// falharia no privado — recusa antes de enfileirar.
-	if notice.DeleteAfterMinutes > 2880 && notice.Target != "channels" && notice.Target != "channel_ids" {
-		return "deleteAfterMinutes acima de 2880 (48h) só é permitido com alcance somente canais"
+	// exatamente 2880 + atraso do worker = recusa. Com usuários no
+	// alcance o teto é 2820 (47h, margem de 1h); acima disso só
+	// canais (channel_ids ainda é validado contra o cadastro).
+	if notice.DeleteAfterMinutes > maxNoticeDeleteAfterWithUsers && notice.Target != "channels" && notice.Target != "channel_ids" {
+		return "deleteAfterMinutes acima de 2820 (47h, margem das 48h do Telegram no privado) só é permitido com alcance somente canais"
 	}
 	if len(notice.Buttons) > maxNoticeButtons {
 		return fmt.Sprintf("Máximo de %d botões", maxNoticeButtons)
@@ -234,33 +263,99 @@ func validateNoticeWithUpload(notice NoticeRequest, hasUpload bool) string {
 var noticeRedisClientFn = cache.GetRedisClient
 
 // claimNoticeIdempotency reivindica a Idempotency-Key no Redis
-// (SET NX, TTL 24h). Retorna (duplicate, claimed): duplicate=true se
-// a chave já existia (pedido repetido — não enfileirar de novo);
-// claimed=false quando não há chave ou o Redis está fora (fail-open:
-// sem Redis não dá para deduplicar, o broadcast segue).
-func claimNoticeIdempotency(ctx context.Context, actor int64, key string) (duplicate bool) {
+// (SET NX, TTL 24h). duplicate=true se a chave já existia (pedido
+// repetido — não enfileirar de novo). Sem chave ou sem Redis é
+// fail-open (o broadcast segue sem dedup). O release devolvido
+// libera a chave (só se o token ainda for o nosso): falha ANTES de
+// enfileirar qualquer job não queima a chave — o retry com a mesma
+// Idempotency-Key tenta de novo em vez de responder "duplicado"
+// sem ter enviado nada.
+func claimNoticeIdempotency(ctx context.Context, actor int64, key string) (duplicate bool, release func()) {
+	release = func() {}
 	key = strings.TrimSpace(key)
 	if key == "" {
-		return false
+		return false, release
 	}
-	if len(key) > 128 {
-		key = key[:128]
-	}
+	// Hash da chave inteira: truncar em 128 colidia chaves com o
+	// mesmo prefixo e sufixo diferente (segundo broadcast virava
+	// "duplicado" sem enviar).
 	client := noticeRedisClientFn()
 	if client == nil {
 		logger.WarnCtx(ctx, "API", "Broadcast: Redis indisponível, Idempotency-Key não deduplicada")
-		return false
+		return false, release
 	}
-	redisKey := fmt.Sprintf("notice:idempotency:%d:%s", actor, key)
-	ok, err := client.SetNX(ctx, redisKey, "1", noticeIdempotencyTTL).Result()
+	redisKey := "notice:idempotency:" + noticeIdempotencyDigest(actor, key)
+	token := uuid.NewString()
+	ok, err := client.SetNX(ctx, redisKey, token, noticeIdempotencyTTL).Result()
 	if err != nil {
 		if err == redis.Nil {
-			return false
+			return false, release
 		}
 		logger.WarnCtx(ctx, "API", "Broadcast: erro ao reivindicar Idempotency-Key: %v", err)
-		return false
+		return false, release
 	}
-	return !ok
+	if !ok {
+		return true, release
+	}
+	release = func() {
+		// Compare-and-delete: nunca apaga claim de outro pedido.
+		script := redis.NewScript(`if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) else return 0 end`)
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = script.Run(rctx, client, []string{redisKey}, token).Err()
+	}
+	return false, release
+}
+
+// noticeIdempotencyDigest é o identificador estável do pedido
+// (ator + chave inteira, via hash): chave do dedup, ID do lote e
+// ID de cada job derivam dele, então retentativa com a mesma
+// Idempotency-Key reenfileira só quem faltou (seen dedupa quem já
+// entrou) e o lote de auto-delete é o mesmo.
+func noticeIdempotencyDigest(actor int64, key string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s", actor, key)))
+	return hex.EncodeToString(sum[:16])
+}
+
+// noticeJobID é o ID estável do job de um destinatário neste
+// pedido (vazio sem Idempotency-Key: a fila gera um aleatório).
+func noticeJobID(actor int64, key string, chatID int64) string {
+	if strings.TrimSpace(key) == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("job:%d:%s:%d", actor, key, chatID)))
+	return "notice:" + hex.EncodeToString(sum[:16])
+}
+
+// noticeBroadcastID é o ID do lote: determinístico com
+// Idempotency-Key (retentativa reusa o lote), aleatório sem.
+func noticeBroadcastID(actor int64, key string) string {
+	if strings.TrimSpace(key) == "" {
+		return uuid.NewString()
+	}
+	return "notice-" + noticeIdempotencyDigest(actor, key)
+}
+
+// setBroadcastBatchEnqueued grava o enqueued final com
+// retentativas: erro ignorado deixava o lote em -1 para sempre e
+// o evento agregado de exclusão nunca fechava. Persistindo o
+// erro, ele sobe para o cliente retentar com a mesma chave.
+func (c *UsersAdminController) setBroadcastBatchEnqueued(ctx context.Context, broadcastID string, enqueued int) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
+			}
+		}
+		if err = c.container.AdminPanelRepo.SetBroadcastBatchEnqueued(ctx, broadcastID, enqueued); err == nil {
+			return nil
+		}
+		logger.WarnCtx(ctx, "API", "Erro ao gravar enqueued do lote %s (tentativa %d): %v", broadcastID, attempt+1, err)
+	}
+	return err
 }
 
 // SendNoticeAdminController valida, resolve os destinatários,
@@ -290,7 +385,26 @@ func (c *UsersAdminController) SendNoticeAdminController(ctx *gin.Context) {
 	}
 
 	reqCtx := ctx.Request.Context()
-	if claimNoticeIdempotency(reqCtx, actorID(ctx), ctx.GetHeader("Idempotency-Key")) {
+	// channel_ids acima da margem de 47h: cada ID tem que ser canal
+	// registrado (negativo e no cadastro). Antes qualquer ID era
+	// aceito — inclusive chat privado — e canal inexistente era
+	// fail-open, furando o limite de 48h (auditoria A6).
+	if notice.DeleteAfterMinutes > maxNoticeDeleteAfterWithUsers && notice.Target == "channel_ids" {
+		for _, channelID := range notice.TargetIDs {
+			if channelID >= 0 {
+				ctx.Error(errors.BadRequest(fmt.Sprintf("deleteAfterMinutes acima de %d só aceita canais; ID %d não é canal", maxNoticeDeleteAfterWithUsers, channelID)))
+				return
+			}
+			channel, err := c.container.ChannelService.GetChannelByID(reqCtx, channelID)
+			if err != nil || channel == nil {
+				ctx.Error(errors.BadRequest(fmt.Sprintf("deleteAfterMinutes acima de %d só aceita canais registrados; canal %d não encontrado", maxNoticeDeleteAfterWithUsers, channelID)))
+				return
+			}
+		}
+	}
+	idempotencyKey := ctx.GetHeader("Idempotency-Key")
+	duplicate, releaseIdempotency := claimNoticeIdempotency(reqCtx, actorID(ctx), idempotencyKey)
+	if duplicate {
 		ctx.JSON(http.StatusOK, types.NewSuccessResponse(
 			dto.NoticeEnqueuedDTO{Enqueued: 0, Duplicate: true},
 			"Broadcast já enfileirado (Idempotency-Key repetida)"))
@@ -307,6 +421,7 @@ func (c *UsersAdminController) SendNoticeAdminController(ctx *gin.Context) {
 		cancel()
 		if serr != nil {
 			logger.ErrorCtx(reqCtx, "API", "Staging de mídia do broadcast falhou (admin %d): %v", actorID(ctx), serr)
+			releaseIdempotency()
 			ctx.Error(serr)
 			return
 		}
@@ -317,26 +432,54 @@ func (c *UsersAdminController) SendNoticeAdminController(ctx *gin.Context) {
 	// worker já encontrar o broadcast_batches ao fechar as exclusões.
 	broadcastID := ""
 	if notice.DeleteAfterMinutes > 0 {
-		broadcastID = uuid.NewString()
-		if c.container.AdminPanelRepo != nil {
-			if err := c.container.AdminPanelRepo.CreateBroadcastBatch(reqCtx, &models.BroadcastBatch{
-				ID: broadcastID, ActorID: actorID(ctx), Target: notice.Target,
-				DeleteAfterMinutes: notice.DeleteAfterMinutes,
-			}); err != nil {
-				logger.ErrorCtx(reqCtx, "API", "Erro ao criar lote de broadcast: %v", err)
-				ctx.Error(errors.Internal(err))
-				return
-			}
+		// Sem repo do lote ou sem serviço de auto-delete, a
+		// exclusão automática não tem como fechar a conta:
+		// fail-closed antes de enfileirar, não broadcast órfão.
+		if c.container.AdminPanelRepo == nil || c.container.AutoDeleteService == nil {
+			releaseIdempotency()
+			ctx.Error(errors.Internal(fmt.Errorf("exclusão automática indisponível: lote/auto-delete não configurado")))
+			return
+		}
+		broadcastID = noticeBroadcastID(actorID(ctx), idempotencyKey)
+		if err := c.container.AdminPanelRepo.CreateBroadcastBatch(reqCtx, &models.BroadcastBatch{
+			ID: broadcastID, ActorID: actorID(ctx), Target: notice.Target,
+			DeleteAfterMinutes: notice.DeleteAfterMinutes,
+			// -1 = dispatch em andamento: o lote só fecha com o
+			// enqueued final (deleted+failed == enqueued, A5).
+			Enqueued: -1,
+		}); err != nil {
+			logger.ErrorCtx(reqCtx, "API", "Erro ao criar lote de broadcast: %v", err)
+			releaseIdempotency()
+			ctx.Error(errors.Internal(err))
+			return
 		}
 	}
 
-	enqueued, err := c.dispatchNotice(reqCtx, notice, actorID(ctx), broadcastID)
+	enqueued, err := c.dispatchNotice(reqCtx, notice, actorID(ctx), broadcastID, idempotencyKey)
+	if broadcastID != "" {
+		// Grava o enqueued final mesmo se o dispatch falhou no
+		// meio: jobs já enfileirados geram exclusões e o lote
+		// precisa fechar a conta delas. Erro aqui não é ignorado:
+		// sem o enqueued o lote nunca fecha.
+		if serr := c.setBroadcastBatchEnqueued(reqCtx, broadcastID, enqueued); serr != nil {
+			logger.ErrorCtx(reqCtx, "API", "Erro ao gravar enqueued do lote %s: %v", broadcastID, serr)
+			if err == nil {
+				err = errors.Internal(serr)
+			}
+		}
+		if c.container.AutoDeleteService != nil {
+			c.container.AutoDeleteService.MaybeRecordBroadcastAutoDelete(reqCtx, broadcastID, actorID(ctx))
+		}
+	}
 	if err != nil {
+		// Libera a chave sempre: com IDs de job/lote estáveis
+		// derivados da chave, o retry reenfileira só quem faltou
+		// (seen dedupa quem já entrou) em vez de duplicar — e
+		// falha individual de enqueue não queima a chave com
+		// destinatário perdido.
+		releaseIdempotency()
 		ctx.Error(err)
 		return
-	}
-	if broadcastID != "" && c.container.AdminPanelRepo != nil {
-		_ = c.container.AdminPanelRepo.SetBroadcastBatchEnqueued(reqCtx, broadcastID, enqueued)
 	}
 
 	c.audit(ctx, "broadcast_notice", "target:"+notice.Target,
@@ -362,7 +505,7 @@ func (c *UsersAdminController) enqueueBroadcast(ctx context.Context, job contain
 // dispatchNotice resolve os destinatários e enfileira um job por
 // destinatário, devolvendo quantos entraram na fila. Erro ao buscar
 // destinatários propaga (antes era engolido com cara de sucesso).
-func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice NoticeRequest, actor int64, broadcastID string) (int, error) {
+func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice NoticeRequest, actor int64, broadcastID, idempotencyKey string) (int, error) {
 	var buttons []container.BroadcastButton
 	for _, btn := range notice.Buttons {
 		buttons = append(buttons, container.BroadcastButton{
@@ -373,17 +516,18 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 	}
 
 	baseText := utils.MarkdownToTelegramHTML(notice.Message)
-	supportText := "# 📨 <b>MENSAGEM DO SUPORTE</b>\n\n" + baseText
+	supportText := noticeSupportPrefix + baseText
 
 	// Blacklist fora do broadcast (usuário bloqueado e canal de dono
 	// bloqueado). Falha ao carregar = aborta (fail-closed).
-	blocked, err := c.blacklistedUserIDs(ctx)
+	blocked, knownUsers, err := c.blacklistedUserIDs(ctx)
 	if err != nil {
 		logger.ErrorCtx(ctx, "API", "Broadcast abortado: erro ao carregar blacklist: %v", err)
 		return 0, err
 	}
 	skipped := 0
 	enqueued := 0
+	var enqueueErr error
 	enqueueTargets := func(ids []int64, text string) {
 		sent := make(map[int64]bool, len(ids))
 		for _, id := range ids {
@@ -396,6 +540,7 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 				continue
 			}
 			if err := c.enqueueBroadcast(ctx, container.BroadcastJob{
+				ID:                 noticeJobID(actor, idempotencyKey, id),
 				ChatID:             id,
 				Text:               text,
 				ImageUrl:           notice.ImageUrl,
@@ -406,20 +551,44 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 				ActorID:            actor,
 			}); err == nil {
 				enqueued++
+			} else if enqueueErr == nil {
+				// Falha individual não some: o pedido responde
+				// erro e o retry com a mesma chave completa quem
+				// faltou (IDs estáveis dedupam quem já entrou).
+				enqueueErr = err
 			}
 		}
 	}
 
+	// single/user_ids: só usuário registrado (ID arbitrário não
+	// recebe mensagem do bot via broadcast).
+	knownOnly := func(ids []int64) []int64 {
+		out := ids[:0]
+		for _, id := range ids {
+			if !knownUsers[id] {
+				skipped++
+				continue
+			}
+			out = append(out, id)
+		}
+		return out
+	}
 	switch notice.Target {
 	case "single":
-		enqueueTargets([]int64{notice.TargetID}, supportText)
+		enqueueTargets(knownOnly([]int64{notice.TargetID}), supportText)
 	case "user_ids":
-		enqueueTargets(notice.TargetIDs, supportText)
+		enqueueTargets(knownOnly(append([]int64(nil), notice.TargetIDs...)), supportText)
 	case "channel_ids":
 		var allowed []int64
 		for _, channelID := range notice.TargetIDs {
 			channel, err := c.container.ChannelService.GetChannelByID(ctx, channelID)
-			if err == nil && channel != nil && blocked[channel.OwnerID] {
+			if err != nil || channel == nil {
+				// Canal não registrado: fail-closed. Antes entrava
+				// na fila ignorando blacklist e o teto de 48h.
+				skipped++
+				continue
+			}
+			if blocked[channel.OwnerID] {
 				skipped++
 				continue
 			}
@@ -481,5 +650,5 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 		enqueueTargets(ids, baseText)
 	}
 	logSkippedBlacklisted(ctx, notice.Target, skipped)
-	return enqueued, nil
+	return enqueued, enqueueErr
 }

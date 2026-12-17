@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
+	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 )
@@ -45,6 +46,13 @@ func AuthMiddlewareJWT(v Deps, tokens *TokenService) gin.HandlerFunc {
 		// Verificar Status Real no banco para garantir efeito imediato de Admin/Blacklist
 		user, err := v.UserService.GetUserByID(c.Request.Context(), claims.UserID)
 		if err != nil {
+			if !services.IsNotFound(err) {
+				// Banco fora não é sessão inválida: 500 para o
+				// cliente tentar de novo, sem derrubar o login.
+				metrics.RecordAuthFailure("jwt", "user_lookup_error")
+				c.AbortWithStatusJSON(http.StatusInternalServerError, types.NewErrorResponse("Erro interno do servidor"))
+				return
+			}
 			// Se o usuário não existir no banco, invalidamos o acesso
 			metrics.RecordAuthFailure("jwt", "user_not_found")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, types.NewErrorResponse("Usuário não encontrado ou inativo"))
@@ -77,6 +85,11 @@ func AuthMiddlewareJWT(v Deps, tokens *TokenService) gin.HandlerFunc {
 		} else if user.IsAdmin {
 			role = RoleAdmin
 		}
+
+		// Resposta autenticada não vai para cache compartilhado/
+		// disco do navegador. Handler de mídia que quer cache
+		// privado sobrescreve explicitamente.
+		c.Header("Cache-Control", "no-store")
 
 		// Injetar dados ATUALIZADOS no contexto para uso nos controllers
 		c.Set("userID", claims.UserID)
@@ -151,22 +164,38 @@ func AuthorizeChannel(v Deps) gin.HandlerFunc {
 
 		c.Set("channelID", channelId)
 
-		// Owner e Admin têm passe livre
-		if role == RoleOwner || role == RoleAdmin {
+		// Tier (A12): admin comum mantém o suporte em canal alheio
+		// (ler/editar/publicar/agendar), mas ação destrutiva —
+		// desconectar o canal (DELETE /api/channel/:id) — exige
+		// ser o dono do canal ou o owner do bot. Transferir tem a
+		// mesma regra no handler (POST /api/channel/transfer).
+		destructive := isDestructiveChannelRequest(c)
+		if (role == RoleOwner || role == RoleAdmin) && !destructive {
+			c.Next()
+			return
+		}
+		if role == RoleOwner {
 			c.Next()
 			return
 		}
 
-		// Usuário comum: verificar se ele é o dono no banco
-		channel, err := v.ChannelService.GetChannelByID(c.Request.Context(), channelId)
+		ownerID, err := v.ChannelService.GetChannelOwnerID(c.Request.Context(), channelId)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusNotFound, types.NewErrorResponse("Canal não encontrado"))
 			return
 		}
-
-		if channel.OwnerID != userID {
+		if ownerID != userID {
+			if destructive && role == RoleAdmin {
+				// Admin já enxerga o canal no suporte: existência
+				// não é segredo e o 403 explica o tier destrutivo.
+				metrics.RecordAuthFailure("channel", "destructive_forbidden")
+				c.AbortWithStatusJSON(http.StatusForbidden, types.NewErrorResponse("Apenas o dono do canal ou o dono do bot pode desconectar este canal"))
+				return
+			}
+			// Usuário comum em canal alheio: mesmo 404 de canal
+			// inexistente, sem oráculo de existência por ID.
 			metrics.RecordAuthFailure("channel", "forbidden")
-			c.AbortWithStatusJSON(http.StatusForbidden, types.NewErrorResponse("Você não tem permissão para gerenciar este canal"))
+			c.AbortWithStatusJSON(http.StatusNotFound, types.NewErrorResponse("Canal não encontrado"))
 			return
 		}
 
@@ -222,6 +251,11 @@ func ValidateTelegramInitData(initData string, secondsToExpire int64) types.Vali
 		return types.ValidateResult{IsValid: false, Data: data}
 	}
 
+	// auth_date no futuro (além do skew de relógio) nunca expirava:
+	// initData forjado/adiantado valia para sempre.
+	if authUnix > time.Now().Unix()+300 {
+		return types.ValidateResult{IsValid: false, Data: data}
+	}
 	if secondsToExpire != 0 {
 		if time.Now().Unix()-authUnix > secondsToExpire {
 			return types.ValidateResult{IsValid: false, Data: data}
@@ -229,4 +263,15 @@ func ValidateTelegramInitData(initData string, secondsToExpire int64) types.Vali
 	}
 
 	return types.ValidateResult{IsValid: true, Data: data}
+}
+
+// isDestructiveChannelRequest reconhece o DELETE do canal em si
+// (DELETE /api/channel/<id>), não os DELETE de sub-recurso
+// (botões, custom captions, separator — suporte continua podendo).
+func isDestructiveChannelRequest(c *gin.Context) bool {
+	if c.Request.Method != http.MethodDelete {
+		return false
+	}
+	parts := strings.Split(strings.Trim(c.Request.URL.Path, "/"), "/")
+	return len(parts) == 3 && parts[0] == "api" && parts[1] == "channel"
 }

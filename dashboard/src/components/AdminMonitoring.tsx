@@ -27,6 +27,7 @@ import {
   type MonitoringSummary,
 } from "../api/admin";
 import type { Channel, ChannelEvent, User } from "../types.generated";
+import { isAbortError } from "../api/client";
 import { BottomSheet } from "./BottomSheet";
 import { toast } from "./Toast";
 import {
@@ -166,41 +167,62 @@ export function AdminMonitoring({
   });
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [busyQueue, setBusyQueue] = useState<string>("");
+  const logsAbortRef = useRef<AbortController | null>(null);
+  const summaryAbortRef = useRef<AbortController | null>(null);
+  const deadAbortRef = useRef<AbortController | null>(null);
   const deadRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
 
+  // Trocar filtro rápido: aborta a busca anterior; resposta velha
+  // nunca sobrescreve a lista do filtro atual.
   const loadLogs = useCallback(async (next: FilterState, offset: number) => {
+    logsAbortRef.current?.abort();
+    const controller = new AbortController();
+    logsAbortRef.current = controller;
     if (offset === 0) setLoading(true);
     else setLoadingMore(true);
     setLogsError("");
     try {
-      const result = await fetchAdminLogs(filtersToQuery(next, offset));
+      const result = await fetchAdminLogs(filtersToQuery(next, offset), controller.signal);
+      if (controller.signal.aborted) return;
       setTotal(result.total);
       setEvents((prev) => (offset === 0 ? result.events : [...prev, ...result.events]));
     } catch (err) {
-      setLogsError(err instanceof Error ? err.message : "Erro ao carregar os logs");
+      if (!isAbortError(err)) {
+        setLogsError(err instanceof Error ? err.message : "Erro ao carregar os logs");
+      }
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, []);
 
   const loadDead = useCallback(async () => {
+    deadAbortRef.current?.abort();
+    const controller = new AbortController();
+    deadAbortRef.current = controller;
     const [broadcast, channelpost] = await Promise.all([
-      fetchDeadLetters("broadcast").catch(() => null),
-      fetchDeadLetters("channelpost").catch(() => null),
+      fetchDeadLetters("broadcast", 50, controller.signal).catch(() => null),
+      fetchDeadLetters("channelpost", 50, controller.signal).catch(() => null),
     ]);
-    setDead({ broadcast, channelpost });
+    if (!controller.signal.aborted) setDead({ broadcast, channelpost });
   }, []);
 
   const loadSummary = useCallback(async () => {
+    summaryAbortRef.current?.abort();
+    const controller = new AbortController();
+    summaryAbortRef.current = controller;
     try {
-      setSummary(await fetchMonitoringSummary());
+      setSummary(await fetchMonitoringSummary(controller.signal));
       setSummaryError("");
     } catch (err) {
-      setSummaryError(err instanceof Error ? err.message : "Erro ao carregar o monitoramento");
+      if (!isAbortError(err)) {
+        setSummaryError(err instanceof Error ? err.message : "Erro ao carregar o monitoramento");
+      }
     }
   }, []);
 
@@ -208,6 +230,11 @@ export function AdminMonitoring({
     void loadSummary();
     void loadDead();
     void loadLogs(filtersRef.current, 0);
+    return () => {
+      logsAbortRef.current?.abort();
+      summaryAbortRef.current?.abort();
+      deadAbortRef.current?.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadSummary, loadDead, loadLogs]);
 

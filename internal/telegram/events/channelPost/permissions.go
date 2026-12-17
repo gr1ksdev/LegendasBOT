@@ -33,6 +33,9 @@ func GetPermissionManager() *PermissionManager {
 }
 
 func (pm *PermissionManager) CheckPermissions(channel *dbmodels.Channel, messageType MessageType) *PermissionCheckResult {
+	if channel == nil {
+		return pm.computePermissions(nil, messageType)
+	}
 	cacheKey := fmt.Sprintf("%d:%s:%d", channel.ID, messageType, channel.TokenVersion)
 
 	now := time.Now()

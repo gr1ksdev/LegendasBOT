@@ -7,6 +7,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	channelpost "github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
+	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -164,28 +165,18 @@ func sendFinalPostTelego(ctx *telegohandler.Context, chatID, userID int64, c Dep
 
 	caption = channelpost.FormatPostBuilderText(caption)
 
+	// Teto do Telegram no texto composto final: recusar aqui com
+	// erro claro em vez de o envio falhar no Telegram.
+	hasMedia := state.MediaType != "" && state.MediaType != "sticker"
+	if !utils.FitsTelegramLimit(caption, hasMedia) {
+		return fmt.Errorf("texto com %d caracteres visíveis acima do limite de %d do Telegram",
+			utils.VisibleRunes(caption), utils.TelegramLimitRunes(hasMedia))
+	}
+
 	var kb telego.ReplyMarkup
 	if len(state.Buttons) > 0 || state.Reactions != "" {
 		ikb := &telego.InlineKeyboardMarkup{}
-		var reactionRow []telego.InlineKeyboardButton
-		if state.Reactions != "" {
-			reactions := strings.Split(state.Reactions, ",")
-			for _, r := range reactions {
-				val := strings.TrimSpace(r)
-				if val != "" {
-					btn := telego.InlineKeyboardButton{
-						CallbackData: "vote:" + val,
-					}
-					if strings.HasPrefix(val, "eid:") {
-						btn.IconCustomEmojiID = strings.TrimPrefix(val, "eid:")
-						btn.Text = " " // Texto mínimo para botões com ícone
-					} else {
-						btn.Text = val
-					}
-					reactionRow = append(reactionRow, btn)
-				}
-			}
-		}
+		reactionRow := channelpost.ReactionRowButtons(state.Reactions)
 		buttonRows := state.ButtonRows()
 		reactionInsert := state.ReactionInsertIndex(len(buttonRows))
 		for rowIndex, row := range buttonRows {

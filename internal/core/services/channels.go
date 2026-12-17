@@ -58,7 +58,7 @@ func (s *ChannelService) GetChannelByID(ctx context.Context, channelID int64) (*
 	// 2. Se não estiver no cache, busca do repositório
 	channel, err := s.channelRepo.GetChannelByID(ctx, channelID)
 	if err != nil {
-		return nil, errors.ErrNotFound
+		return nil, notFoundOrInternal(err)
 	}
 
 	// 3. Salva no cache para a próxima vez
@@ -67,6 +67,17 @@ func (s *ChannelService) GetChannelByID(ctx context.Context, channelID int64) (*
 	}
 
 	return channel, nil
+}
+
+// GetChannelOwnerID lê o dono direto do banco (sem cache nem
+// joins): decisão de autorização não pode usar dono velho de cache
+// depois de uma transferência.
+func (s *ChannelService) GetChannelOwnerID(ctx context.Context, channelID int64) (int64, error) {
+	channel, err := s.channelRepo.GetChannelByIDLight(ctx, channelID)
+	if err != nil {
+		return 0, notFoundOrInternal(err)
+	}
+	return channel.OwnerID, nil
 }
 
 func (s *ChannelService) CreateChannel(ctx context.Context, channel *models.Channel) error {
@@ -79,10 +90,11 @@ func (s *ChannelService) CreateChannel(ctx context.Context, channel *models.Chan
 func (s *ChannelService) TransferChannel(ctx context.Context, actorID, channelID, newOwnerID int64, isPrivileged bool) (*models.Channel, error) {
 	channel, err := s.channelRepo.GetChannelByIDLight(ctx, channelID)
 	if err != nil {
-		return nil, errors.ErrNotFound
+		return nil, notFoundOrInternal(err)
 	}
 	if !isPrivileged && channel.OwnerID != actorID {
-		return nil, errors.ErrForbidden
+		// Canal alheio = 404, igual a inexistente (sem oráculo).
+		return nil, errors.ErrNotFound
 	}
 
 	err = s.channelRepo.UpdateOwnerChannel(ctx, channelID, channel.OwnerID, newOwnerID)

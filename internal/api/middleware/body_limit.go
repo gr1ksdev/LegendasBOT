@@ -16,12 +16,14 @@ const MaxAPIRequestBodyBytes int64 = 1 << 20
 const MaxPublishRequestBodyBytes int64 = 52 << 20
 
 // BodyLimit limita leituras de JSON e evita que endpoints ShouldBindJSON
-// aceitem corpos ilimitados em memoria. A única exceção é a
-// publicação com upload de mídia, com teto próprio.
+// aceitem corpos ilimitados em memoria. Exceções com teto próprio:
+// publicação com upload (janela do "+") e broadcast do Painel Admin
+// (POST /api/admin/notice) — sem a exceção, o upload do broadcast
+// morria no limite global de 1 MiB.
 func BodyLimit(maxBytes int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		limit := maxBytes
-		if isPublishPostRequest(c) {
+		if isPublishPostRequest(c) || isAdminNoticeRequest(c) {
 			limit = MaxPublishRequestBodyBytes
 		}
 		if c.Request.ContentLength > limit {
@@ -49,4 +51,10 @@ func isPublishPostRequest(c *gin.Context) bool {
 		return false
 	}
 	return len(parts) == 4 || parts[4] == "postbuilder" || parts[4] == "schedule"
+}
+
+// isAdminNoticeRequest reconhece POST /api/admin/notice (broadcast
+// com upload de mídia de até 50 MB, mesmo teto da publicação).
+func isAdminNoticeRequest(c *gin.Context) bool {
+	return c.Request.Method == http.MethodPost && c.Request.URL.Path == "/api/admin/notice"
 }

@@ -30,9 +30,11 @@ func (r *UserCaptionTemplateRepository) GetByID(ctx context.Context, id string) 
 
 func (r *UserCaptionTemplateRepository) GetByUserAndCode(ctx context.Context, userID int64, code string) (*models.UserCaptionTemplate, error) {
 	var tpl models.UserCaptionTemplate
+	// Case-insensitive: código gravado normalizado em minúsculas,
+	// mas linha legada pode ter caixa mista.
 	err := r.db.WithContext(ctx).
 		Preload("Buttons").
-		Where("user_id = ? AND code = ?", userID, code).
+		Where("user_id = ? AND LOWER(code) = LOWER(?)", userID, code).
 		First(&tpl).Error
 	return &tpl, err
 }

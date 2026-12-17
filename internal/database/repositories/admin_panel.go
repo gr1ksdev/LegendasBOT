@@ -2,7 +2,10 @@ package repositories
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
@@ -68,14 +71,28 @@ type ChannelErrorCount struct {
 func (r *AdminPanelRepository) RecentChannelErrors(ctx context.Context, since time.Time, minErrors int) ([]ChannelErrorCount, error) {
 	var rows []ChannelErrorCount
 	err := r.db.WithContext(ctx).Model(&models.ChannelEvent{}).
-		Select("channel_id, MAX(channel_title) AS channel_title, COUNT(*) AS errors, MAX(error_message) AS last_error").
+		Select("channel_id, COUNT(*) AS errors").
 		Where("created_at >= ? AND status = ? AND channel_id <> 0 AND source <> ?", since, "error", "admin_audit").
 		Group("channel_id").
 		Having("COUNT(*) >= ?", minErrors).
-		Order("errors DESC").
+		Order("errors DESC, channel_id ASC").
 		Limit(50).
 		Scan(&rows).Error
-	return rows, err
+	if err != nil {
+		return rows, err
+	}
+	// Título e último erro do evento mais RECENTE de cada canal
+	// (MAX(error_message) era o maior lexicográfico, não o último).
+	for i := range rows {
+		var ev models.ChannelEvent
+		if err := r.db.WithContext(ctx).
+			Where("created_at >= ? AND status = ? AND channel_id = ? AND source <> ?", since, "error", rows[i].ChannelID, "admin_audit").
+			Order("created_at DESC, id DESC").First(&ev).Error; err == nil {
+			rows[i].ChannelTitle = ev.ChannelTitle
+			rows[i].LastError = ev.ErrorMessage
+		}
+	}
+	return rows, nil
 }
 
 // PermissionErrorChannels lista canais com erro de permissão
@@ -83,25 +100,41 @@ func (r *AdminPanelRepository) RecentChannelErrors(ctx context.Context, since ti
 func (r *AdminPanelRepository) PermissionErrorChannels(ctx context.Context, since time.Time, minErrors int) ([]ChannelErrorCount, error) {
 	var rows []ChannelErrorCount
 	err := r.db.WithContext(ctx).Model(&models.ChannelEvent{}).
-		Select("channel_id, MAX(channel_title) AS channel_title, COUNT(*) AS errors, MAX(error_message) AS last_error").
+		Select("channel_id, COUNT(*) AS errors").
 		Where("created_at >= ? AND channel_id <> 0", since).
 		Where("event_type = ? OR LOWER(error_message) LIKE ? OR LOWER(error_message) LIKE ? OR LOWER(error_message) LIKE ?",
 			"permission_missing", "%not enough rights%", "%chat_admin_required%", "%bot was kicked%").
 		Group("channel_id").
 		Having("COUNT(*) >= ?", minErrors).
-		Order("errors DESC").
+		Order("errors DESC, channel_id ASC").
 		Limit(50).
 		Scan(&rows).Error
-	return rows, err
+	if err != nil {
+		return rows, err
+	}
+	for i := range rows {
+		var ev models.ChannelEvent
+		if err := r.db.WithContext(ctx).
+			Where("created_at >= ? AND channel_id = ?", since, rows[i].ChannelID).
+			Where("event_type = ? OR LOWER(error_message) LIKE ? OR LOWER(error_message) LIKE ? OR LOWER(error_message) LIKE ?",
+				"permission_missing", "%not enough rights%", "%chat_admin_required%", "%bot was kicked%").
+			Order("created_at DESC, id DESC").First(&ev).Error; err == nil {
+			rows[i].ChannelTitle = ev.ChannelTitle
+			rows[i].LastError = ev.ErrorMessage
+		}
+	}
+	return rows, nil
 }
 
 // RecentBotMembershipEvents devolve eventos de bot removido/perdeu
-// admin gravados pelo middleware de MyChatMember desde `since`.
+// admin/voltou gravados pelo middleware de MyChatMember desde
+// `since`, mais recentes primeiro: o vigia olha só o último evento
+// de cada canal (bot que voltou não re-alerta a remoção antiga).
 func (r *AdminPanelRepository) RecentBotMembershipEvents(ctx context.Context, since time.Time) ([]models.ChannelEvent, error) {
 	var events []models.ChannelEvent
 	err := r.db.WithContext(ctx).
-		Where("created_at >= ? AND event_type IN ?", since, []string{"bot_removed", "bot_lost_admin"}).
-		Order("created_at DESC").
+		Where("created_at >= ? AND event_type IN ?", since, []string{"bot_removed", "bot_lost_admin", "bot_restored"}).
+		Order("created_at DESC, id DESC").
 		Limit(50).
 		Find(&events).Error
 	return events, err
@@ -126,7 +159,7 @@ func (r *AdminPanelRepository) StaleChannels(ctx context.Context, postedAfter, s
 			"success", []string{"post_processed", "postbuilder_sent_to_channel"}).
 		Group("channel_id").
 		Having("MAX(created_at) >= ? AND MAX(created_at) < ?", postedAfter, staleBefore).
-		Order("last_post_at ASC").
+		Order("last_post_at ASC, channel_id ASC").
 		Limit(50).
 		Scan(&rows).Error
 	return rows, err
@@ -139,7 +172,7 @@ func (r *AdminPanelRepository) RecentBroadcastAutoDeleteEvents(ctx context.Conte
 	var events []models.ChannelEvent
 	err := r.db.WithContext(ctx).
 		Where("created_at >= ? AND source = ? AND event_type = ?", since, "admin_audit", "broadcast_auto_delete").
-		Order("created_at DESC").
+		Order("created_at DESC, id DESC").
 		Limit(100).
 		Find(&events).Error
 	return events, err
@@ -219,33 +252,76 @@ func (r *AdminPanelRepository) SaveAlertConfig(ctx context.Context, cfg *models.
 }
 
 // ClaimAlert tenta reivindicar o envio de um alerta: só vence quem
-// gravar last_sent_at=now quando a linha não existe ou o último
-// envio é anterior a `notBefore` (cooldown vencido). É o dedup
-// persistente entre restarts/instâncias — UPDATE condicional, sem
-// janela de corrida entre SELECT e INSERT.
+// reservar quando a linha não existe ou o último envio confirmado
+// é anterior a `notBefore` (cooldown vencido).
 func (r *AdminPanelRepository) ClaimAlert(ctx context.Context, key string, now, notBefore time.Time) (bool, error) {
-	// Linha nova: insert vence; conflito cai para o update condicional.
+	claimed, _, err := r.ReserveAlert(ctx, key, now, notBefore, 0)
+	return claimed, err
+}
+
+// ReserveAlert é o claim em duas fases do vigia: grava o lease em
+// lease_until (coluna própria, migration 0017) só para quem vencer
+// o cooldown; o vencedor envia e depois ConfirmAlert grava o envio
+// de verdade ou ReleaseAlert devolve a chave para a próxima rodada.
+// Antes o lease morava em last_sent_at (futuro): crash entre
+// reserva e envio perdia o resumo do dia, porque a próxima rodada
+// via last_sent_at > notBefore para sempre naquela chave. Com o
+// lease separado, lease expirado é reivindicável de novo
+// (at-least-once) e last_sent_at só guarda envio confirmado.
+// Devolve o lease gravado, que é o token da confirmação —
+// truncado em microssegundos, a precisão do timestamptz, para a
+// igualdade do confirm/release não falhar por nanossegundos que
+// o banco descartou.
+func (r *AdminPanelRepository) ReserveAlert(ctx context.Context, key string, now, notBefore time.Time, lease time.Duration) (bool, time.Time, error) {
+	now = now.UTC().Truncate(time.Microsecond)
+	notBefore = notBefore.UTC().Truncate(time.Microsecond)
+	leaseUntil := now.Add(lease).Truncate(time.Microsecond)
 	res := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&models.AdminAlertState{Key: key, LastSentAt: now})
+		Create(&models.AdminAlertState{Key: key, LastSentAt: notBefore, LeaseUntil: &leaseUntil})
 	if res.Error != nil {
-		return false, res.Error
+		return false, time.Time{}, res.Error
 	}
 	if res.RowsAffected == 1 {
-		return true, nil
+		return true, leaseUntil, nil
 	}
 	res = r.db.WithContext(ctx).Model(&models.AdminAlertState{}).
-		Where("key = ? AND last_sent_at <= ?", key, notBefore).
-		Updates(map[string]any{"last_sent_at": now, "updated_at": now})
+		Where("key = ? AND last_sent_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", key, notBefore, now).
+		Updates(map[string]any{"lease_until": leaseUntil, "updated_at": now})
 	if res.Error != nil {
-		return false, res.Error
+		return false, time.Time{}, res.Error
 	}
-	return res.RowsAffected == 1, nil
+	return res.RowsAffected == 1, leaseUntil, nil
+}
+
+// ConfirmAlert grava o envio confirmado (cooldown conta daqui) e
+// limpa o lease, só se o lease ainda for o nosso.
+func (r *AdminPanelRepository) ConfirmAlert(ctx context.Context, key string, leaseUntil, sentAt time.Time) error {
+	leaseUntil = leaseUntil.UTC().Truncate(time.Microsecond)
+	sentAt = sentAt.UTC().Truncate(time.Microsecond)
+	return r.db.WithContext(ctx).Model(&models.AdminAlertState{}).
+		Where("key = ? AND lease_until = ?", key, leaseUntil).
+		Updates(map[string]any{"last_sent_at": sentAt, "lease_until": nil, "updated_at": sentAt}).Error
+}
+
+// ReleaseAlert devolve a chave após falha de envio: limpa o lease
+// sem tocar no último envio confirmado, então a próxima rodada
+// tenta de novo em vez de perder o alerta. notBefore fica por
+// compatibilidade da assinatura (o cooldown já estava vencido
+// quando a reserva venceu).
+func (r *AdminPanelRepository) ReleaseAlert(ctx context.Context, key string, leaseUntil, notBefore time.Time) error {
+	leaseUntil = leaseUntil.UTC().Truncate(time.Microsecond)
+	return r.db.WithContext(ctx).Model(&models.AdminAlertState{}).
+		Where("key = ? AND lease_until = ?", key, leaseUntil).
+		Updates(map[string]any{"lease_until": nil, "updated_at": time.Now().UTC().Truncate(time.Microsecond)}).Error
 }
 
 // --- Broadcast batches ---
 
+// CreateBroadcastBatch cria o lote; retentativa com a mesma
+// Idempotency-Key reusa o lote existente (ID determinístico) em
+// vez de falhar ou criar lote novo órfão das exclusões já feitas.
 func (r *AdminPanelRepository) CreateBroadcastBatch(ctx context.Context, batch *models.BroadcastBatch) error {
-	return r.db.WithContext(ctx).Create(batch).Error
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(batch).Error
 }
 
 func (r *AdminPanelRepository) SetBroadcastBatchEnqueued(ctx context.Context, id string, enqueued int) error {
@@ -284,46 +360,81 @@ type EssentialBackupData struct {
 	Separators             []models.Separator
 	CustomCaptions         []models.CustomCaption
 	CustomCaptionButtons   []models.CustomCaptionButton
+	MessagePermissions     []models.MessagePermission
+	ButtonsPermissions     []models.ButtonsPermission
 	PostTemplates          []models.UserPostTemplate
 	CaptionTemplates       []models.UserCaptionTemplate
 	CaptionTemplateButtons []models.UserCaptionTemplateButton
+	ScheduledPosts         []models.ScheduledPost
+	AutoDeletePosts        []models.AutoDeletePost
+	Votes                  []models.Vote
+	BroadcastBatches       []models.BroadcastBatch
+	UserEmojiAccess        []models.UserEmojiAccess
 	ServerConfig           []models.ServerConfig
 	AlertConfig            []models.AdminAlertConfig
 	AuditEvents            []models.ChannelEvent
+	DailySummaries         []DailySummaryRow
 }
 
-// LoadEssentialBackupData carrega as tabelas essenciais. Relações
-// (Channels dentro de User etc.) não são preloadadas: cada tabela
-// vai plana, como num dump.
-func (r *AdminPanelRepository) LoadEssentialBackupData(ctx context.Context) (*EssentialBackupData, error) {
+// LoadEssentialBackupData carrega as tabelas essenciais num
+// snapshot consistente (transação repeatable-read no Postgres):
+// sem isso, canal criado no meio da leitura entrava sem os botões
+// (ou template sem dono) e o restore nascia inconsistente.
+// Relações não são preloadadas: cada tabela vai plana, como num
+// dump. Auto-delete só pendente/processing (finalizado é
+// histórico); custom_emojis (bytes) fica fora — acesso vai e o
+// emoji baixa de novo sob demanda.
+func (r *AdminPanelRepository) LoadEssentialBackupData(ctx context.Context, summarySince time.Time) (*EssentialBackupData, error) {
 	data := &EssentialBackupData{}
-	loads := []struct {
-		dest  any
-		where string
-		args  []any
-	}{
-		{&data.Users, "", nil},
-		{&data.Channels, "", nil},
-		{&data.Buttons, "", nil},
-		{&data.DefaultCaptions, "", nil},
-		{&data.Separators, "", nil},
-		{&data.CustomCaptions, "", nil},
-		{&data.CustomCaptionButtons, "", nil},
-		{&data.PostTemplates, "", nil},
-		{&data.CaptionTemplates, "", nil},
-		{&data.CaptionTemplateButtons, "", nil},
-		{&data.ServerConfig, "", nil},
-		{&data.AlertConfig, "", nil},
-		{&data.AuditEvents, "source = ?", []any{"admin_audit"}},
+	opts := &sql.TxOptions{ReadOnly: true}
+	if r.db.Dialector.Name() == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
 	}
-	for _, load := range loads {
-		q := r.db.WithContext(ctx)
-		if load.where != "" {
-			q = q.Where(load.where, load.args...)
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		loads := []struct {
+			dest  any
+			where string
+			args  []any
+		}{
+			{&data.Users, "", nil},
+			{&data.Channels, "", nil},
+			{&data.Buttons, "", nil},
+			{&data.DefaultCaptions, "", nil},
+			{&data.Separators, "", nil},
+			{&data.CustomCaptions, "", nil},
+			{&data.CustomCaptionButtons, "", nil},
+			{&data.MessagePermissions, "", nil},
+			{&data.ButtonsPermissions, "", nil},
+			{&data.PostTemplates, "", nil},
+			{&data.CaptionTemplates, "", nil},
+			{&data.CaptionTemplateButtons, "", nil},
+			{&data.ScheduledPosts, "status IN ?", []any{[]string{"pending", "paused", "processing"}}},
+			{&data.AutoDeletePosts, "status IN ?", []any{[]string{"pending", "processing"}}},
+			{&data.Votes, "", nil},
+			{&data.BroadcastBatches, "", nil},
+			{&data.UserEmojiAccess, "", nil},
+			{&data.ServerConfig, "", nil},
+			{&data.AlertConfig, "", nil},
+			{&data.AuditEvents, "source = ?", []any{"admin_audit"}},
 		}
-		if err := q.Find(load.dest).Error; err != nil {
-			return nil, err
+		for _, load := range loads {
+			q := tx
+			if load.where != "" {
+				q = q.Where(load.where, load.args...)
+			}
+			if err := q.Find(load.dest).Error; err != nil {
+				return err
+			}
 		}
+		summaries, err := dailySummaries(tx, summarySince)
+		if err != nil {
+			return err
+		}
+		data.DailySummaries = summaries
+		return nil
+	}, opts)
+	if err != nil {
+		return nil, err
 	}
 	return data, nil
 }
@@ -336,19 +447,81 @@ type DailySummaryRow struct {
 	ActiveChannels int64
 }
 
-// DailySummaries agrega channel_events por dia nos últimos `days`
-// dias (resumo, não os eventos brutos). DATE(created_at) funciona
-// em Postgres e SQLite; o fuso é o do banco (UTC em produção).
+// DailySummaries devolve o resumo por dia desde `since`: agregado
+// persistido (rollup da retenção, migration 0015) mesclado com os
+// eventos ainda vivos. Assim os 90 dias do backup essencial não
+// dependem da retenção configurada dos logs. Dia presente nos
+// dois lados fica com o maior valor de cada métrica (persistido é
+// o dia inteiro; vivo pode ser parcial após delete em lotes).
+// O dia é calculado em America/Sao_Paulo no Postgres; no SQLite
+// (dev) vale a data UTC gravada.
 func (r *AdminPanelRepository) DailySummaries(ctx context.Context, since time.Time) ([]DailySummaryRow, error) {
-	var rows []DailySummaryRow
-	err := r.db.WithContext(ctx).Model(&models.ChannelEvent{}).
-		Select(`DATE(created_at) AS day,
+	return dailySummaries(r.db.WithContext(ctx), since)
+}
+
+func dailySummaries(db *gorm.DB, since time.Time) ([]DailySummaryRow, error) {
+	dayExpr := "DATE(created_at)"
+	if db.Dialector.Name() == "postgres" {
+		dayExpr = "DATE(created_at AT TIME ZONE 'America/Sao_Paulo')"
+	}
+	var live []DailySummaryRow
+	err := db.Model(&models.ChannelEvent{}).
+		Select(dayExpr+` AS day,
 			SUM(CASE WHEN status = 'success' AND event_type IN ('post_processed','postbuilder_sent_to_channel') THEN 1 ELSE 0 END) AS posts,
 			SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
 			COUNT(DISTINCT CASE WHEN channel_id <> 0 THEN channel_id END) AS active_channels`).
 		Where("created_at >= ? AND source <> ?", since, "admin_audit").
-		Group("DATE(created_at)").
+		Group(dayExpr).
 		Order("day ASC").
-		Scan(&rows).Error
-	return rows, err
+		Scan(&live).Error
+	if err != nil {
+		return nil, err
+	}
+
+	byDay := make(map[string]*DailySummaryRow, len(live))
+	for i := range live {
+		// DATE() no SQLite devolve "2006-01-02"; no Postgres pode
+		// vir com hora zerada dependendo do driver — normaliza.
+		live[i].Day = normalizeDay(live[i].Day)
+		byDay[live[i].Day] = &live[i]
+	}
+	var persisted []models.ChannelEventDailySummary
+	perr := db.Where("day >= ?", since.Format("2006-01-02")).
+		Order("day ASC").Find(&persisted).Error
+	if perr != nil {
+		// Banco pré-0015/teste sem a tabela: resumo só dos vivos.
+		if isMissingTable(perr) {
+			return live, nil
+		}
+		return nil, perr
+	}
+	rows := live
+	for _, p := range persisted {
+		day := normalizeDay(p.Day)
+		if existing, ok := byDay[day]; ok {
+			existing.Posts = max(existing.Posts, p.Posts)
+			existing.Errors = max(existing.Errors, p.Errors)
+			existing.ActiveChannels = max(existing.ActiveChannels, p.ActiveChannels)
+			continue
+		}
+		rows = append(rows, DailySummaryRow{
+			Day: day, Posts: p.Posts, Errors: p.Errors, ActiveChannels: p.ActiveChannels,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Day < rows[j].Day })
+	return rows, nil
+}
+
+func normalizeDay(day string) string {
+	if len(day) > 10 {
+		return day[:10]
+	}
+	return day
+}
+
+func isMissingTable(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "no such table") ||
+		strings.Contains(msg, "does not exist") ||
+		strings.Contains(msg, "undefined_table")
 }

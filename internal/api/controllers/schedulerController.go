@@ -47,7 +47,7 @@ func (ctrl *SchedulerController) GetScheduleByID(ctx *gin.Context) {
 	}
 
 	if schedule.OwnerID != userID {
-		ctx.Error(errors.New(http.StatusForbidden, "Não autorizado"))
+		ctx.Error(errors.New(http.StatusNotFound, "Agendamento não encontrado")) // alheio = 404
 		return
 	}
 
@@ -72,6 +72,11 @@ func (ctrl *SchedulerController) UpdateStatus(ctx *gin.Context) {
 		err = ctrl.container.SchedulerService.ResumeScheduledPost(ctx, id, userID)
 	case "cancelled":
 		err = ctrl.container.SchedulerService.CancelScheduledPost(ctx, id, userID)
+	default:
+		// Status inválido é 400, nunca 200 no-op (a validação de
+		// binding é a primeira linha; isto é a segunda).
+		ctx.Error(errors.BadRequest("status inválido (use paused, pending ou cancelled)"))
+		return
 	}
 
 	if err != nil {
@@ -219,6 +224,8 @@ func (ctrl *SchedulerController) CreateSchedule(ctx *gin.Context) {
 		IntervalMin:   req.IntervalMin,
 		WindowStart:   req.WindowStart,
 		WindowEnd:     req.WindowEnd,
+		QueueGroupID:  req.QueueGroupID,
+		QueuePosition: req.QueuePosition,
 		LoopQueue:     req.LoopQueue,
 		PinMessage:    req.PinMessage,
 		AutoDeleteMin: req.AutoDeleteMin,

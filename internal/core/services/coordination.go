@@ -37,6 +37,7 @@ const (
 	schedulerRebuildLockKey  = "scheduler:rebuild:lock:v1"
 	autoDeleteRebuildLockKey = "auto_delete:rebuild:lock:v1"
 	backupLockKey            = "backup:lock:v1"
+	essentialBackupLockKey   = "backup:essencial:lock:v1"
 	channelEventsCleanupKey  = "channel_events:cleanup:claim:v1"
 	retentionCleanupKey      = "retention:cleanup:claim:v1"
 
@@ -105,4 +106,26 @@ func claimChannelEventsCleanup(ctx context.Context) (bool, error) {
 // histórico (mesmo padrão da limpeza de channel_events).
 func claimRetentionCleanup(ctx context.Context) (bool, error) {
 	return cache.TryClaimOnceWithClient(ctx, coordinationRedisClientFn(), retentionCleanupKey, channelEventsCleanupTTL)
+}
+
+// acquireEssentialBackupLock é o guard entre instâncias do pacote
+// essencial (antes só um atomic local: duas instâncias montavam o
+// pacote inteiro em memória ao mesmo tempo). Mesma semântica do
+// backup full: Redis fora = erro e o chamador faz fail-open com o
+// guard local.
+func acquireEssentialBackupLock(ctx context.Context) (func(), bool, error) {
+	return acquireEssentialBackupLockWithClient(ctx, coordinationRedisClientFn())
+}
+
+func acquireEssentialBackupLockWithClient(ctx context.Context, client *redis.Client) (func(), bool, error) {
+	lock, acquired, err := cache.TryAcquireDistLockWithClient(ctx, client, essentialBackupLockKey, backupLockTTL)
+	if err != nil || !acquired {
+		return nil, acquired, err
+	}
+	release := func() {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = lock.Release(releaseCtx)
+	}
+	return release, true, nil
 }

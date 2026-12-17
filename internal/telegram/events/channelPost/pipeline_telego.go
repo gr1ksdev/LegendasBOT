@@ -30,6 +30,13 @@ type ProcessingContextTelego struct {
 	DisableLinkPreview bool
 	FinalButtons       []dbmodels.Button
 	FinalKeyboard      *telego.InlineKeyboardMarkup
+	// TemplateReactions são as reações do template !codigo aplicado
+	// ("" = usa a tira do canal). Antes eram gravadas no template e
+	// nunca aplicadas.
+	TemplateReactions string
+	// DisableReactions veta a tira (links dinâmicos sem
+	// DLBotReactions); o decorate honra, não recalcula do canal.
+	DisableReactions bool
 
 	// Media Group State (for albums)
 	IsMediaGroup  bool

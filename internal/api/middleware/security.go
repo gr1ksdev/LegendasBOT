@@ -28,8 +28,11 @@ func SecurityHeaders() gin.HandlerFunc {
 			"script-src 'self' https://telegram.org",
 			"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
 			"font-src 'self' data: https://fonts.gstatic.com",
-			"img-src 'self' data: blob: https:",
-			"media-src 'self' blob: https:",
+			// img/media só self/blob/data + CDN do Telegram (foto de
+			// perfil t.me/*.telegram.org): https: genérico deixava
+			// qualquer origem externa carregar/exfiltrar via <img>.
+			"img-src 'self' data: blob: https://t.me https://telegram.org https://*.telegram.org",
+			"media-src 'self' blob: https://t.me https://telegram.org https://*.telegram.org",
 			"connect-src 'self' https: wss:",
 			"object-src 'none'",
 			"base-uri 'self'",

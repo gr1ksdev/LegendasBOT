@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Captions, Home, LayoutGrid, Moon, Plus, Settings, Sun } from "lucide-react";
 import { login } from "./api/auth";
+import { UNAUTHORIZED_EVENT, isAbortError } from "./api/client";
 import { disconnectChannel, fetchChannel, fetchMyChannels } from "./api/channels";
 import { fetchSchedules, type ScheduleDTO } from "./api/schedules";
 import { Agendamentos } from "./components/Agendamentos";
@@ -12,7 +13,13 @@ import type { ChannelDTO } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
 import { TemplatesEntryCard, TemplatesPage } from "./components/Templates";
-import { AdminEntryCard, AdminPage, sectionFromTab, type AdminSection } from "./components/Admin";
+import { AdminEntryCard, sectionFromTab, type AdminSection } from "./components/AdminEntry";
+
+// Painel Admin fora do bundle principal: usuário comum nunca baixa
+// broadcast/monitoramento/config; admin baixa ao abrir o painel.
+const AdminPage = lazy(() =>
+  import("./components/Admin").then((m) => ({ default: m.AdminPage })),
+);
 import { Toaster, toast } from "./components/Toast";
 import { useTheme } from "./useTheme";
 import "./types";
@@ -81,6 +88,15 @@ export default function App() {
   const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null);
   const initialRoute = useRef(parseRoute());
   const selectedRef = useRef<ChannelDTO | null>(null);
+  const channelsRef = useRef<ChannelDTO[]>([]);
+  const profileRef = useRef<Profile | null>(null);
+  const authRef = useRef<AuthState>("loading");
+  // Race de troca de canal: cada abertura aborta a anterior e só a
+  // mais recente escreve estado (resposta velha não sobrescreve).
+  const channelAbortRef = useRef<AbortController | null>(null);
+  const schedulesAbortRef = useRef<AbortController | null>(null);
+  profileRef.current = profile;
+  authRef.current = auth;
   const { setPref: setThemePref, isDark } = useTheme();
 
   useEffect(() => {
@@ -120,7 +136,15 @@ export default function App() {
           role: res.data?.role,
         });
         setAuth("authenticated");
-        tg?.CloudStorage?.setItem("initData", initData);
+        // initData nunca persiste: é credencial assinada reutilizável.
+        // Apaga o que versões antigas gravaram no CloudStorage.
+        const cloud = (tg as { CloudStorage?: { removeItem?: (k: string) => void } } | undefined)
+          ?.CloudStorage;
+        try {
+          cloud?.removeItem?.("initData");
+        } catch {
+          /* CloudStorage indisponível em clientes antigos */
+        }
       } catch (err) {
         if (cancelled) return;
         setAuthError(err instanceof Error ? err.message : "Erro na autenticação");
@@ -132,30 +156,60 @@ export default function App() {
     };
   }, []);
 
-  const loadChannels = useCallback(async () => {
+  // 401 em qualquer chamada: sessão caiu (expirou/revogada). Volta
+  // pra tela de autenticação em vez de erros soltos por tela.
+  useEffect(() => {
+    const onUnauthorized = () => {
+      if (authRef.current !== "authenticated") return;
+      channelAbortRef.current?.abort();
+      schedulesAbortRef.current?.abort();
+      setSelected(null);
+      selectedRef.current = null;
+      setChannels([]);
+      channelsRef.current = [];
+      setSchedules([]);
+      setShowAdmin(false);
+      setShowTemplates(false);
+      setShowSchedules(false);
+      setComposerOpen(false);
+      setAuthError("Sua sessão expirou.");
+      setAuth("error");
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, []);
+
+  const loadChannels = useCallback(async (signal?: AbortSignal) => {
     setChannelsLoading(true);
     setChannelsError("");
     try {
-      const list = await fetchMyChannels();
+      const list = await fetchMyChannels(signal);
+      if (signal?.aborted) return list;
       setChannels(list);
+      channelsRef.current = list;
       return list;
     } catch (err) {
+      if (isAbortError(err)) return [];
       setChannelsError(err instanceof Error ? err.message : "Erro ao carregar canais");
       return [];
     } finally {
-      setChannelsLoading(false);
+      if (!signal?.aborted) setChannelsLoading(false);
     }
   }, []);
 
   const refreshSchedules = useCallback(async () => {
+    schedulesAbortRef.current?.abort();
+    const controller = new AbortController();
+    schedulesAbortRef.current = controller;
     try {
-      setSchedules(await fetchSchedules());
+      setSchedules(await fetchSchedules(controller.signal));
     } catch {
       // Lista de agendamentos é complementar: mantém a atual.
     }
   }, []);
 
-  const openChannel = useCallback(async (channel: ChannelDTO, push = true, schedulesView = false) => {
+  const openChannel = useCallback(
+    async (channel: ChannelDTO, push = true, schedulesView = false, prefetched?: ChannelDTO) => {
     setSelected(channel);
     selectedRef.current = channel;
     setTab("inicio");
@@ -169,24 +223,47 @@ export default function App() {
         schedulesView ? `/dashboard/${channel.id}/agendamentos` : `/dashboard/${channel.id}`,
       );
     }
+    channelAbortRef.current?.abort();
+    const controller = new AbortController();
+    channelAbortRef.current = controller;
+    if (prefetched) {
+      setSelected(prefetched);
+      selectedRef.current = prefetched;
+    }
     setDetailLoading(true);
     try {
       const [detail, mySchedules] = await Promise.all([
-        fetchChannel(channel.id),
-        fetchSchedules().catch(() => [] as ScheduleDTO[]),
+        prefetched
+          ? Promise.resolve({ channel: prefetched })
+          : fetchChannel(channel.id, controller.signal),
+        fetchSchedules(controller.signal).catch((err) => {
+          if (isAbortError(err)) throw err;
+          return [] as ScheduleDTO[];
+        }),
       ]);
+      if (controller.signal.aborted) return;
       setSelected(detail.channel);
       selectedRef.current = detail.channel;
-      setChannels((prev) => prev.map((c) => (c.id === detail.channel.id ? detail.channel : c)));
+      setChannels((prev) => {
+        const next = prev.map((c) => (c.id === detail.channel.id ? detail.channel : c));
+        channelsRef.current = next;
+        return next;
+      });
       setSchedules(mySchedules);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao carregar o canal");
+      if (!isAbortError(err)) {
+        toast.error(err instanceof Error ? err.message : "Erro ao carregar o canal");
+      }
     } finally {
-      setDetailLoading(false);
+      if (!controller.signal.aborted) setDetailLoading(false);
     }
-  }, []);
+    },
+    [],
+  );
 
   const backToChannels = useCallback((push = true) => {
+    channelAbortRef.current?.abort();
+    setDetailLoading(false);
     setSelected(null);
     selectedRef.current = null;
     setTab("inicio");
@@ -240,12 +317,18 @@ export default function App() {
   // acesso) e entra no overview dele como canal selecionado.
   const openChannelFromAdmin = useCallback(
     async (channelId: number) => {
+      channelAbortRef.current?.abort();
+      const controller = new AbortController();
+      channelAbortRef.current = controller;
       try {
-        const detail = await fetchChannel(channelId);
+        const detail = await fetchChannel(channelId, controller.signal);
+        if (controller.signal.aborted) return;
         setShowAdmin(false);
-        void openChannel(detail.channel);
+        void openChannel(detail.channel, true, false, detail.channel);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Erro ao abrir o canal");
+        if (!isAbortError(err)) {
+          toast.error(err instanceof Error ? err.message : "Erro ao abrir o canal");
+        }
       }
     },
     [openChannel],
@@ -281,15 +364,21 @@ export default function App() {
   const handleChannelUpdated = useCallback((updated: ChannelDTO) => {
     setSelected(updated);
     selectedRef.current = updated;
-    setChannels((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    setChannels((prev) => {
+      const next = prev.map((c) => (c.id === updated.id ? updated : c));
+      channelsRef.current = next;
+      return next;
+    });
   }, []);
 
   // Logado: carrega a lista; se a URL já traz um canal
   // (/dashboard/:channelId), entra direto no overview dele.
   useEffect(() => {
     if (auth !== "authenticated") return;
+    const controller = new AbortController();
     (async () => {
-      const list = await loadChannels();
+      const list = await loadChannels(controller.signal);
+      if (controller.signal.aborted) return;
       const wanted = initialRoute.current;
       if (wanted.admin) {
         if (profile?.role === "admin" || profile?.role === "owner") {
@@ -305,16 +394,27 @@ export default function App() {
       if (wanted.channelId) {
         const found = list.find((c) => c.id === wanted.channelId);
         if (found) void openChannel(found, false, wanted.schedules);
+        else window.history.replaceState(null, "", "/me/channels");
       }
     })();
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auth, loadChannels, openChannel, profile?.role]);
 
   // Botão voltar do celular/navegador sincroniza lista <-> canal.
+  // Rota do admin pra usuário comum e canal fora da lista voltam
+  // pra home (antes prendia numa tela vazia: showAdmin ligado sem
+  // renderizar o painel, ou canal inexistente sem sair do lugar).
   useEffect(() => {
     const onPop = () => {
       const route = parseRoute();
+      const role = profileRef.current?.role;
       if (route.admin) {
+        if (role !== "admin" && role !== "owner") {
+          window.history.replaceState(null, "", "/me/channels");
+          backToChannels(false);
+          return;
+        }
         setTab("inicio");
         setShowTemplates(false);
         setAdminSection(sectionFromTab(route.tab));
@@ -339,11 +439,13 @@ export default function App() {
         setShowSchedules(route.schedules);
         return;
       }
-      setChannels((prev) => {
-        const found = prev.find((c) => c.id === route.channelId);
-        if (found) void openChannel(found, false, route.schedules);
-        return prev;
-      });
+      const found = channelsRef.current.find((c) => c.id === route.channelId);
+      if (found) {
+        void openChannel(found, false, route.schedules);
+      } else {
+        window.history.replaceState(null, "", "/me/channels");
+        backToChannels(false);
+      }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -354,7 +456,11 @@ export default function App() {
     setDisconnecting(true);
     try {
       await disconnectChannel(selected.id);
-      setChannels((prev) => prev.filter((c) => c.id !== selected.id));
+      setChannels((prev) => {
+        const next = prev.filter((c) => c.id !== selected.id);
+        channelsRef.current = next;
+        return next;
+      });
       backToChannels();
       toast.success("Canal desconectado.");
     } catch (err) {
@@ -365,6 +471,12 @@ export default function App() {
   };
 
   const displayName = profile?.name ?? "Convidado";
+  // Canal de outro dono (admin abrindo pelo painel): backend
+  // autoriza admin, mas ações destrutivas de posse (desconectar,
+  // transferir) não aparecem pra quem não é o dono.
+  const isChannelOwner = Boolean(
+    selected && profile?.id != null && selected.ownerId === profile.id,
+  );
 
   return (
     <div className="bg-[var(--backdrop)] sm:flex sm:min-h-dvh sm:items-center sm:justify-center sm:py-6">
@@ -430,6 +542,13 @@ export default function App() {
               auth === "authenticated" &&
               showAdmin &&
               (profile?.role === "admin" || profile?.role === "owner") && (
+                <Suspense
+                  fallback={
+                    <p className="rounded-[var(--radius)] bg-[var(--surface)] p-4 text-sm font-bold text-[var(--dim)] shadow-sm">
+                      Carregando o Painel Admin…
+                    </p>
+                  }
+                >
                 <AdminPage
                   role={profile.role}
                   selfId={profile.id}
@@ -438,6 +557,7 @@ export default function App() {
                   onBack={closeAdmin}
                   onOpenChannel={(channelId) => void openChannelFromAdmin(channelId)}
                 />
+                </Suspense>
               )}
 
             {tab === "inicio" && auth === "authenticated" && !selected && !showTemplates && !showAdmin && (
@@ -477,6 +597,7 @@ export default function App() {
                 onOpenTemplates={openTemplates}
                 onDisconnect={() => guardDiscard(() => void handleDisconnect())}
                 disconnecting={disconnecting}
+                isOwner={isChannelOwner}
               />
             )}
 
@@ -542,9 +663,14 @@ export default function App() {
                     key={selected.id}
                     channel={selected}
                     loading={detailLoading}
+                    isOwner={isChannelOwner}
                     onChannelUpdated={handleChannelUpdated}
                     onTransferred={() => {
-                      setChannels((prev) => prev.filter((c) => c.id !== selected.id));
+                      setChannels((prev) => {
+                        const next = prev.filter((c) => c.id !== selected.id);
+                        channelsRef.current = next;
+                        return next;
+                      });
                       backToChannels();
                     }}
                   />

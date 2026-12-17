@@ -77,7 +77,7 @@ func (s *UserService) UpdateUserBlacklist(ctx context.Context, userID int64) (bo
 func (s *UserService) GetUserByUsername(ctx context.Context, username string) (*models.User, error) {
 	user, err := s.userRepo.GetUserByUsername(ctx, username)
 	if err != nil {
-		return nil, errors.ErrNotFound
+		return nil, notFoundOrInternal(err)
 	}
 	return user, nil
 }
@@ -85,7 +85,7 @@ func (s *UserService) GetUserByUsername(ctx context.Context, username string) (*
 func (s *UserService) GetUserByID(ctx context.Context, userID int64) (*models.User, error) {
 	user, err := s.userRepo.GetUserById(ctx, userID)
 	if err != nil {
-		return nil, errors.ErrNotFound
+		return nil, notFoundOrInternal(err)
 	}
 	return user, nil
 }

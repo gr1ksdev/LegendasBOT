@@ -37,6 +37,10 @@ func setupSchedulerTest(t *testing.T) (*miniredis.Miniredis, *SchedulerService, 
 		t.Fatalf("migrate: %v", err)
 	}
 
+	// Canal padrão dos fixtures (revalidação de dono na execução
+	// exige o canal cadastrado com o dono do agendamento).
+	_ = db.Create(&models.Channel{ID: 100, OwnerID: 1, Title: "Canal"}).Error
+
 	postRepo := repositories.NewScheduledPostRepository(db)
 	chanRepo := repositories.NewChannelRepository(db)
 

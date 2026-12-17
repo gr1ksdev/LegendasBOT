@@ -13,13 +13,19 @@ import (
 )
 
 func TestValidateNoticeDeleteAfter(t *testing.T) {
-	// 48h com usuários: permitido (limite do Telegram no privado).
+	// 47h com usuários: permitido (margem de 1h das 48h do
+	// Telegram no privado — auditoria A6).
 	n := validNotice()
-	n.DeleteAfterMinutes = 2880
+	n.DeleteAfterMinutes = 2820
 	if msg := validateNotice(n); msg != "" {
-		t.Fatalf("2880 com usuários recusado: %s", msg)
+		t.Fatalf("2820 com usuários recusado: %s", msg)
 	}
-	// Acima de 48h com usuários no alcance: 400.
+	// Acima da margem com usuários no alcance: 400 (2880 exato
+	// também, pelo atraso do worker).
+	n.DeleteAfterMinutes = 2880
+	if msg := validateNotice(n); msg == "" {
+		t.Fatal("2880 com usuários aceito, quer recusa pela margem")
+	}
 	for _, target := range []string{"users", "all", "single", "user_ids"} {
 		n = validNotice()
 		n.Target = target
@@ -169,5 +175,26 @@ func TestParseNoticeRequestJSONLegado(t *testing.T) {
 	notice, media, _, err := parseNoticeRequest(ctx)
 	if err != nil || media != nil || notice.DeleteAfterMinutes != 30 {
 		t.Fatalf("notice=%+v media=%+v err=%v", notice, media, err)
+	}
+}
+
+func TestNoticeKindFromMagic(t *testing.T) {
+	cases := []struct {
+		head []byte
+		want string
+	}{
+		{[]byte{0xFF, 0xD8, 0xFF, 0xE0}, "photo"},
+		{[]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, "photo"},
+		{[]byte("RIFF\x00\x00\x00\x00WEBP"), "photo"},
+		{[]byte("GIF89a"), "document"},
+		{[]byte("\x00\x00\x00\x18ftypmp42"), "video"},
+		{[]byte{0x1A, 0x45, 0xDF, 0xA3}, "video"},
+		{[]byte("MZ\x90\x00"), ""}, // executável disfarçado: documento
+		{[]byte("<html>"), ""},
+	}
+	for _, tc := range cases {
+		if got := noticeKindFromMagic(tc.head); got != tc.want {
+			t.Errorf("magic %q: got %q, quer %q", tc.head, got, tc.want)
+		}
 	}
 }

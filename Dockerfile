@@ -27,6 +27,9 @@ RUN go build -ldflags "-X github.com/leirbagxis/FreddyBot/internal/utils.Version
 FROM alpine:3.23
 WORKDIR /app
 
+# postgresql-client: versão do repo do alpine fixado acima; ao
+# trocar a base, confira se o pg_dump continua >= versão do
+# servidor (Aiven) — cliente velho recusa dump de servidor novo.
 RUN apk add --no-cache ca-certificates postgresql-client && \
     addgroup -S appgroup && adduser -S appuser -G appgroup
 
@@ -37,5 +40,8 @@ COPY --from=builder /app/config ./config
 USER appuser
 
 EXPOSE 7000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=5 \
+    CMD wget -q -O /dev/null http://127.0.0.1:7000/healthz || exit 1
 
 CMD ["./Release"]

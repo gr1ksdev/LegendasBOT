@@ -5,6 +5,7 @@ import (
 
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	dbmodels "github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
@@ -73,6 +74,11 @@ func StageTransformTelego(c Deps) StageTelego {
 				userTplFound = true
 				formattedBase = removePrefix(formattedBase, prefix)
 				dbCaption = DetectParseMode(userTpl.Caption)
+				// Reações do template substituem a tira do canal
+				// neste post (antes: gravadas e nunca aplicadas).
+				if strings.TrimSpace(userTpl.Reactions) != "" {
+					pCtx.TemplateReactions = userTpl.Reactions
+				}
 
 				if len(userTpl.Buttons) > 0 {
 					finalButtons = convertUserTemplateButtons(userTpl.Buttons)
@@ -113,20 +119,41 @@ func StageTransformTelego(c Deps) StageTelego {
 		}
 
 		// 5. Final Assembly
-		if pCtx.MessageType == MessageTypeText {
-			pCtx.FormattedText = composeMessage(formattedBase, dbCaption, "\n\n", "append")
-		} else if pCtx.MessageType == MessageTypeAudio {
-			if dbCaption != "" {
-				pCtx.FormattedText = dbCaption
-			} else {
-				pCtx.FormattedText = formattedBase
+		assemble := func(caption string) string {
+			if pCtx.MessageType == MessageTypeAudio {
+				if caption != "" {
+					return caption
+				}
+				return formattedBase
 			}
-		} else {
-			if dbCaption != "" {
-				pCtx.FormattedText = composeMessage(formattedBase, dbCaption, "\n\n", "append")
+			return composeMessage(formattedBase, caption, "\n\n", "append")
+		}
+		pCtx.FormattedText = assemble(dbCaption)
+
+		// 5.1 Teto do Telegram no texto composto FINAL (A9): legenda
+		// de até 4096 aplicada em mídia (teto 1024) fazia toda edição
+		// ser recusada até dead-letter. Fallback seguro, nesta ordem:
+		// sem a legenda do canal/template (post original preservado);
+		// ainda acima (legenda sozinha em áudio/mídia sem texto),
+		// truncamento que preserva as tags.
+		hasMedia := pCtx.MessageType != MessageTypeText
+		if !utils.FitsTelegramLimit(pCtx.FormattedText, hasMedia) {
+			limit := utils.TelegramLimitRunes(hasMedia)
+			logger.BotCtx(pCtx.Ctx, "⚠️ Texto composto com %d caracteres visíveis acima do teto %d (%s); aplicando fallback sem legenda",
+				utils.VisibleRunes(pCtx.FormattedText), limit, pCtx.MessageType)
+			recordChannelPostEvent(c, pCtx, "caption_over_limit", services.ChannelEventStatusInfo,
+				map[string]any{"visible_runes": utils.VisibleRunes(pCtx.FormattedText), "limit": limit, "message_type": pCtx.MessageType}, nil)
+			if formattedBase == "" && dbCaption != "" {
+				// Sem texto original, a legenda truncada é melhor
+				// que caption vazia.
+				pCtx.FormattedText = utils.FitTelegramHTML(dbCaption, limit)
 			} else {
-				pCtx.FormattedText = formattedBase
+				pCtx.FormattedText = assemble("")
+				if !utils.FitsTelegramLimit(pCtx.FormattedText, hasMedia) {
+					pCtx.FormattedText = utils.FitTelegramHTML(pCtx.FormattedText, limit)
+				}
 			}
+			dbCaption = ""
 		}
 
 		pCtx.FinalButtons = append(finalButtons, pCtx.FinalButtons...)
@@ -137,6 +164,7 @@ func StageTransformTelego(c Deps) StageTelego {
 
 		if extractedDynLinks && !pCtx.Channel.DLBotReactions {
 			pCtx.Permissions.CanAddReactions = false
+			pCtx.DisableReactions = true
 		}
 
 		if !pCtx.Permissions.CanUseLinkPreview {

@@ -1,6 +1,7 @@
 package admincontroller
 
 import (
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -149,12 +150,19 @@ func (c *AdminPanelController) CreateBackup(ctx *gin.Context) {
 		return
 	}
 	reqCtx := ctx.Request.Context()
-	filename, content, err := c.container.AdminPanelService.BuildEssentialBackup(reqCtx)
+	filename, content, releaseBackup, err := c.container.AdminPanelService.BuildEssentialBackup(reqCtx)
 	if err != nil {
+		if stderrors.Is(err, services.ErrBackupInProgress) {
+			ctx.Error(errors.New(http.StatusConflict, "Já existe um backup em andamento"))
+			return
+		}
 		logger.ErrorCtx(reqCtx, "BACKUP", "Falha ao gerar backup essencial: %v", err)
 		ctx.Error(errors.Internal(err))
 		return
 	}
+	defer releaseBackup()
+	// Pacote com dados de todos os usuários: nunca em cache.
+	ctx.Header("Cache-Control", "no-store")
 	createdAt := time.Now().UTC()
 
 	if c.container.BackupService.EssentialConfigured() {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	coretypes "github.com/leirbagxis/FreddyBot/internal/core/types"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
+	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
@@ -121,7 +123,7 @@ func (s *SchedulerService) Start(ctx context.Context) {
 			continue
 		}
 
-		var wg sync.WaitGroup
+		var claimedPosts []*models.ScheduledPost
 		for _, item := range dueItems {
 			scheduleID := item.ScheduleID
 			// Remover da fila temporariamente para evitar reprocessamento imediato
@@ -150,6 +152,24 @@ func (s *SchedulerService) Start(ctx context.Context) {
 				continue
 			}
 
+			claimedPosts = append(claimedPosts, post)
+		}
+		// Ordem entre ativos: horário agendado, depois posição na
+		// fila. Itens de fila vencidos juntos enviam em sequência
+		// nessa ordem (pausado nem entra no claim); os demais tipos
+		// seguem em paralelo.
+		sort.SliceStable(claimedPosts, func(i, j int) bool {
+			if !claimedPosts[i].NextRunAt.Equal(claimedPosts[j].NextRunAt) {
+				return claimedPosts[i].NextRunAt.Before(claimedPosts[j].NextRunAt)
+			}
+			return claimedPosts[i].QueuePosition < claimedPosts[j].QueuePosition
+		})
+		var wg sync.WaitGroup
+		for _, post := range claimedPosts {
+			if post.ScheduleType == "queue" {
+				s.sendScheduledPost(ctx, post)
+				continue
+			}
 			wg.Add(1)
 			p := post
 			go func() {
@@ -208,7 +228,30 @@ func (s *SchedulerService) sendScheduledPost(ctx context.Context, post *models.S
 		metrics.ObserveJob("scheduler_delay_seconds", "Atraso entre o horario agendado e o inicio da execucao.",
 			delay, metrics.Labels{"schedule_type": normalizeScheduleType(post.ScheduleType)})
 	}
+	// RepeatUntil barra a ocorrência agendada para depois do limite
+	// (legado/edição): não envia e encerra como cancelled.
+	if post.RepeatUntil != nil && !post.NextRunAt.Before(*post.RepeatUntil) {
+		logger.InfoCtx(ctx, "SCHEDULER", "Post %s além do RepeatUntil (%s), encerrando sem enviar",
+			post.ID, post.RepeatUntil.Format("02/01 15:04"))
+		if _, err := s.repo.TransitionStatus(ctx, post.ID, []string{"processing", "pending"}, "cancelled"); err != nil {
+			logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao encerrar post %s além do RepeatUntil: %v", post.ID, err)
+		}
+		if post.ScheduleType == "queue" {
+			s.promoteQueueHead(ctx, post, false)
+		}
+		result = "sent" // ocorrência encerrada sem erro de envio
+		return
+	}
 	logger.InfoCtx(ctx, "SCHEDULER", "Enviando post agendado %s no canal %d", post.ID, post.ChannelID)
+
+	// Revalidação na execução (PostBuilder e dashboard): canal
+	// transferido depois do agendamento não recebe post do dono
+	// antigo e dono blacklistado não publica via agendamento.
+	if err := s.validateScheduledOwner(ctx, post); err != nil {
+		logger.ErrorCtx(ctx, "SCHEDULER", "Post %s barrado na revalidação: %v", post.ID, err)
+		s.handleSendFailure(ctx, post, err)
+		return
+	}
 
 	var state cache.PostBuilderState
 	var msgID int
@@ -225,7 +268,12 @@ func (s *SchedulerService) sendScheduledPost(ctx context.Context, post *models.S
 		if jsonErr := json.Unmarshal([]byte(post.PostData), &state); jsonErr != nil {
 			// PostData corrompido não se conserta com retry.
 			logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao desserializar PostData: %v", jsonErr)
-			s.repo.UpdateError(ctx, post.ID, jsonErr.Error(), post.RetryCount+1)
+			if _, uerr := s.repo.UpdateError(ctx, post.ID, jsonErr.Error(), post.RetryCount+1); uerr != nil {
+				logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao marcar post %s como failed: %v", post.ID, uerr)
+			}
+			if post.ScheduleType == "queue" {
+				s.promoteQueueHead(ctx, post, false)
+			}
 			return
 		}
 		if s.sendFn != nil {
@@ -248,22 +296,70 @@ func (s *SchedulerService) sendScheduledPost(ctx context.Context, post *models.S
 		})
 	}
 
-	// Auto-destruição se configurada
+	// Auto-destruição se configurada. O valor do PostBuilder
+	// (state) não passa pela validação da criação: acima do teto
+	// é grampeado no teto em vez de o ScheduleAutoDelete recusar
+	// e o erro sumir — post sem exclusão e sem log.
 	autoDelMin := post.AutoDeleteMin
 	if autoDelMin <= 0 {
 		autoDelMin = state.AutoDeleteMin
 	}
-	if autoDelMin > 0 && msgID > 0 && s.autoDeleteService != nil {
-		_ = s.autoDeleteService.ScheduleAutoDelete(ctx, post.ChannelID, msgID, autoDelMin)
+	if autoDelMin > MaxAutoDeleteMin {
+		logger.WarnCtx(ctx, "SCHEDULER", "Post %s com autoDeleteMin %d acima do teto, usando %d", post.ID, autoDelMin, MaxAutoDeleteMin)
+		autoDelMin = MaxAutoDeleteMin
+	}
+	if autoDelMin > 0 && msgID > 0 {
+		if s.autoDeleteService == nil {
+			logger.ErrorCtx(ctx, "SCHEDULER", "Post %s sem serviço de auto-delete para agendar exclusão da mensagem %d", post.ID, msgID)
+		} else if err := s.autoDeleteService.ScheduleAutoDelete(ctx, post.ChannelID, msgID, autoDelMin); err != nil {
+			logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao agendar auto-destruição do post %s (mensagem %d): %v", post.ID, msgID, err)
+		}
 	}
 
 	sentAt := time.Now()
-	if err := s.repo.MarkSent(ctx, post.ID, sentAt); err != nil {
-		logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao marcar post %s como enviado: %v", post.ID, err)
-	}
 	result = "sent"
 	post.RetryCount = 0
-	s.scheduleNextOccurrence(ctx, post, sentAt)
+	s.finalizeSent(ctx, post, sentAt)
+}
+
+// finalizeSent fecha a ocorrência e agenda a próxima numa escrita
+// só (auditoria A3). Fila: o item enviado é terminal e a cabeça
+// seguinte é promovida (se a promoção falhar, o horário estimado
+// dela + guarda de cabeça do claim mantêm a ordem).
+func (s *SchedulerService) finalizeSent(ctx context.Context, post *models.ScheduledPost, sentAt time.Time) {
+	var nextRun *time.Time
+	switch post.ScheduleType {
+	case "once", "queue":
+		// terminal
+	default:
+		nextRun = s.nextOccurrenceTime(post, sentAt)
+		if nextRun != nil && post.RepeatUntil != nil && !nextRun.Before(*post.RepeatUntil) {
+			nextRun = nil
+		}
+	}
+	updated, err := s.repo.MarkSentAndScheduleNext(ctx, post.ID, sentAt, nextRun)
+	if err != nil {
+		// Status fica processing: a recuperação de claim stale
+		// reenvia (at-least-once) em vez de perder a ocorrência.
+		logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao fechar ocorrência do post %s: %v", post.ID, err)
+		return
+	}
+	if !updated {
+		logger.WarnCtx(ctx, "SCHEDULER", "Post %s já não estava processing/pending ao fechar a ocorrência", post.ID)
+		return
+	}
+	if nextRun != nil {
+		if s.queue != nil {
+			_ = s.queue.Add(ctx, post.ID, *nextRun)
+		}
+		s.Wake()
+		logger.InfoCtx(ctx, "SCHEDULER", "Post %s (%s): próximo envio %s", post.ID, post.ScheduleType, nextRun.Format("02/01 15:04"))
+		return
+	}
+	logger.InfoCtx(ctx, "SCHEDULER", "Post %s (%s) enviado e finalizado", post.ID, post.ScheduleType)
+	if post.ScheduleType == "queue" {
+		s.promoteQueueHead(ctx, post, true)
+	}
 }
 
 // handleSendFailure trata a falha de envio (auditoria B4): volta a
@@ -274,8 +370,13 @@ func (s *SchedulerService) handleSendFailure(ctx context.Context, post *models.S
 	retry := post.RetryCount + 1
 	if retry <= maxSchedulerRetries {
 		nextRun := time.Now().Add(schedulerRetryBackoff(retry)).UTC()
-		if err := s.repo.ScheduleRetry(ctx, post.ID, sendErr.Error(), retry, nextRun); err != nil {
+		updated, err := s.repo.ScheduleRetry(ctx, post.ID, sendErr.Error(), retry, nextRun)
+		if err != nil {
 			logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao agendar retry do post %s: %v", post.ID, err)
+			return
+		}
+		if !updated {
+			logger.WarnCtx(ctx, "SCHEDULER", "Post %s já não estava processing/pending ao agendar retry", post.ID)
 			return
 		}
 		if s.queue != nil {
@@ -294,11 +395,18 @@ func (s *SchedulerService) handleSendFailure(ctx context.Context, post *models.S
 		// agenda a próxima ocorrência normal numa escrita só.
 		nextRun := s.nextOccurrenceTime(post, time.Now())
 		if nextRun == nil || (post.RepeatUntil != nil && !nextRun.Before(*post.RepeatUntil)) {
-			s.repo.UpdateError(ctx, post.ID, sendErr.Error(), retry)
+			if _, uerr := s.repo.UpdateError(ctx, post.ID, sendErr.Error(), retry); uerr != nil {
+				logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao marcar post %s como failed: %v", post.ID, uerr)
+			}
 			return
 		}
-		if err := s.repo.ScheduleRetry(ctx, post.ID, sendErr.Error(), 0, *nextRun); err != nil {
+		updated, err := s.repo.ScheduleRetry(ctx, post.ID, sendErr.Error(), 0, *nextRun)
+		if err != nil {
 			logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao reagendar post recorrente %s: %v", post.ID, err)
+			return
+		}
+		if !updated {
+			logger.WarnCtx(ctx, "SCHEDULER", "Post %s já não estava processing/pending ao reagendar", post.ID)
 			return
 		}
 		if s.queue != nil {
@@ -308,54 +416,29 @@ func (s *SchedulerService) handleSendFailure(ctx context.Context, post *models.S
 		logger.WarnCtx(ctx, "SCHEDULER", "Post recorrente %s: próxima ocorrência em %s apesar da falha",
 			post.ID, nextRun.Format("02/01 15:04"))
 	default:
-		s.repo.UpdateError(ctx, post.ID, sendErr.Error(), retry)
+		if _, uerr := s.repo.UpdateError(ctx, post.ID, sendErr.Error(), retry); uerr != nil {
+			logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao marcar post %s como failed: %v", post.ID, uerr)
+		}
+		if post.ScheduleType == "queue" {
+			// Cabeça que falhou de vez não trava a fila inteira.
+			s.promoteQueueHead(ctx, post, false)
+		}
 	}
 }
 
-// scheduleNextOccurrence agenda a próxima ocorrência de um post
-// recorrente/queue após envio (ou após esgotar retries). One-shot
-// não tem próxima.
 // nextOccurrenceTime calcula a próxima ocorrência de um recorrente
 // (nil para once/queue/desconhecido).
 func (s *SchedulerService) nextOccurrenceTime(post *models.ScheduledPost, sentAt time.Time) *time.Time {
 	switch post.ScheduleType {
 	case "daily":
-		return s.calculateNextDaily(post)
+		return s.calculateNextDaily(post, sentAt)
 	case "weekly":
-		return s.calculateNextWeekly(post)
+		return s.calculateNextWeekly(post, sentAt)
 	case "interval":
 		return s.calculateNextInterval(post, sentAt)
 	default:
 		return nil
 	}
-}
-
-func (s *SchedulerService) scheduleNextOccurrence(ctx context.Context, post *models.ScheduledPost, sentAt time.Time) {
-	switch post.ScheduleType {
-	case "once":
-		logger.InfoCtx(ctx, "SCHEDULER", "Post one-shot %s enviado com sucesso", post.ID)
-		return
-	case "queue":
-		s.advanceQueue(ctx, post)
-		return
-	}
-	nextRun := s.nextOccurrenceTime(post, sentAt)
-
-	if nextRun == nil || (post.RepeatUntil != nil && !nextRun.Before(*post.RepeatUntil)) {
-		logger.InfoCtx(ctx, "SCHEDULER", "Post %s (%s) finalizado (sem próxima ocorrência)", post.ID, post.ScheduleType)
-		return
-	}
-	if err := s.repo.UpdateStatus(ctx, post.ID, "pending"); err != nil {
-		logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao reativar post %s: %v", post.ID, err)
-	}
-	if err := s.repo.UpdateNextRunAt(ctx, post.ID, *nextRun); err != nil {
-		logger.ErrorCtx(ctx, "SCHEDULER", "Erro ao agendar próxima ocorrência do post %s: %v", post.ID, err)
-	}
-	if s.queue != nil {
-		_ = s.queue.Add(ctx, post.ID, *nextRun)
-	}
-	s.Wake()
-	logger.InfoCtx(ctx, "SCHEDULER", "Post %s (%s): próximo envio %s", post.ID, post.ScheduleType, nextRun.Format("02/01 15:04"))
 }
 
 func (s *SchedulerService) buildAndSend(ctx context.Context, chatID int64, state *cache.PostBuilderState) (int, error) {
@@ -369,27 +452,32 @@ func (s *SchedulerService) buildAndSend(ctx context.Context, chatID int64, state
 	if state.Footer != "" {
 		sb.WriteString(state.Footer)
 	}
-	caption := sb.String()
+	// Mesmo parser do envio direto do PostBuilder (escape de HTML
+	// cru, **bold**, links) e teto do Telegram no texto composto
+	// final: acima do limite é erro claro, não retry até falhar
+	// no Telegram.
+	caption := utils.FormatPostBuilderText(sb.String())
 
 	if strings.TrimSpace(caption) == "" && state.MediaType == "" {
 		return 0, fmt.Errorf("post vazio (sem mídia e sem texto)")
+	}
+	hasMedia := state.MediaType != ""
+	if !utils.FitsTelegramLimit(caption, hasMedia) {
+		return 0, fmt.Errorf("texto agendado com %d caracteres visíveis acima do limite de %d do Telegram",
+			utils.VisibleRunes(caption), utils.TelegramLimitRunes(hasMedia))
 	}
 
 	var kb telego.ReplyMarkup
 	if len(state.Buttons) > 0 || state.Reactions != "" {
 		ikb := &telego.InlineKeyboardMarkup{}
 		var reactionRow []telego.InlineKeyboardButton
-		if state.Reactions != "" {
-			reactions := strings.Split(state.Reactions, ",")
-			for _, r := range reactions {
-				val := strings.TrimSpace(r)
-				if val != "" {
-					reactionRow = append(reactionRow, telego.InlineKeyboardButton{
-						CallbackData: "vote:" + val,
-						Text:         val,
-					})
-				}
+		for _, val := range utils.ReactionEmojis(state.Reactions) {
+			btn := telego.InlineKeyboardButton{CallbackData: "vote:" + val, Text: val}
+			if strings.HasPrefix(val, "eid:") {
+				btn.IconCustomEmojiID = strings.TrimPrefix(val, "eid:")
+				btn.Text = " "
 			}
+			reactionRow = append(reactionRow, btn)
 		}
 		buttonRows := state.ButtonRows()
 		reactionInsert := state.ReactionInsertIndex(len(buttonRows))
@@ -502,4 +590,22 @@ func (s *SchedulerService) buildAndSend(ctx context.Context, chatID int64, state
 		}
 		return msg.MessageID, nil
 	}
+}
+
+// validateScheduledOwner confere posse atual do canal e blacklist
+// do dono antes de publicar o agendamento.
+func (s *SchedulerService) validateScheduledOwner(ctx context.Context, post *models.ScheduledPost) error {
+	if s.channelRepo != nil {
+		channel, err := s.channelRepo.GetChannelByIDLight(ctx, post.ChannelID)
+		if err != nil || channel == nil {
+			return fmt.Errorf("agendamento cancelado na execução: canal %d não encontrado", post.ChannelID)
+		}
+		if channel.OwnerID != post.OwnerID {
+			return fmt.Errorf("agendamento cancelado na execução: canal %d mudou de dono", post.ChannelID)
+		}
+	}
+	if s.ownerValidator != nil {
+		return s.ownerValidator(ctx, post.OwnerID)
+	}
+	return nil
 }

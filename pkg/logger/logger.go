@@ -184,6 +184,9 @@ var moduleColors = map[string]string{
 }
 
 func emit(ctx context.Context, level Level, module, msg string) {
+	// A11: nenhuma linha sai com token do bot/credencial de DSN,
+	// mesmo se o chamador logar o erro de rede cru.
+	msg = redactLine(msg)
 	mu.Lock()
 	defer mu.Unlock()
 	if level < cfg.minLevel {

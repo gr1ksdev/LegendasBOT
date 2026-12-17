@@ -14,8 +14,8 @@ interface ChannelsResponse {
 }
 
 /** Canais do usuário autenticado (GET /api/me/channels). */
-export const fetchMyChannels = async (): Promise<ChannelDTO[]> => {
-    const res = (await apiFetch('/api/me/channels')) as ChannelsResponse;
+export const fetchMyChannels = async (signal?: AbortSignal): Promise<ChannelDTO[]> => {
+    const res = (await apiFetch('/api/me/channels', { signal })) as ChannelsResponse;
     return res.data ?? [];
 };
 
@@ -28,8 +28,8 @@ interface ChannelResponse {
 }
 
 /** Detalhe do canal selecionado (GET /api/channel/:channelId). */
-export const fetchChannel = async (channelId: number): Promise<ChannelWithOwner> => {
-    const res = (await apiFetch(`/api/channel/${channelId}`)) as ChannelResponse;
+export const fetchChannel = async (channelId: number, signal?: AbortSignal): Promise<ChannelWithOwner> => {
+    const res = (await apiFetch(`/api/channel/${channelId}`, { signal })) as ChannelResponse;
     if (!res.data) throw new Error(res.message || 'Canal não encontrado');
     return res.data;
 };

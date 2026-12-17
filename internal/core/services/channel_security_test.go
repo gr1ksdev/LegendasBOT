@@ -38,7 +38,7 @@ func TestTransferChannelRejectsNonOwner(t *testing.T) {
 		t.Fatalf("create channel: %v", err)
 	}
 
-	if _, err := svc.TransferChannel(ctx, 20, 100, 30, false); err != apperrors.ErrForbidden {
+	if _, err := svc.TransferChannel(ctx, 20, 100, 30, false); err != apperrors.ErrNotFound {
 		t.Fatalf("expected forbidden transfer, got %v", err)
 	}
 
@@ -114,7 +114,7 @@ func TestCreateScheduledPostRejectsForeignChannel(t *testing.T) {
 	}
 
 	scheduler := NewSchedulerService(repositories.NewScheduledPostRepository(db), channelRepo, nil, nil, nil)
-	if _, err := scheduler.CreateScheduledPost(ctx, 50, 400, `{}`, ScheduleOptions{ScheduleType: "once"}); err != apperrors.ErrForbidden {
+	if _, err := scheduler.CreateScheduledPost(ctx, 50, 400, `{}`, ScheduleOptions{ScheduleType: "once"}); err != apperrors.ErrNotFound {
 		t.Fatalf("expected forbidden schedule creation, got %v", err)
 	}
 

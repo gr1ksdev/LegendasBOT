@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Ban,
@@ -32,6 +32,8 @@ import { AdminBroadcast, type BroadcastPreset } from "./AdminBroadcast";
 import { AdminConfig } from "./AdminConfig";
 import { AdminMonitoring } from "./AdminMonitoring";
 import { BottomSheet } from "./BottomSheet";
+import { isAbortError } from "../api/client";
+import type { AdminSection } from "./AdminEntry";
 import { toast } from "./Toast";
 import {
   AdminHead,
@@ -58,62 +60,7 @@ import {
  * rota volta pra home (App.tsx). Ações só do owner levam selo e
  * ficam desabilitadas para admin comum. */
 
-export type AdminSection =
-  | "geral"
-  | "usuarios"
-  | "canais"
-  | "broadcast"
-  | "auditoria"
-  | "monitoramento"
-  | "config";
-
 export type UsersFilter = "todos" | "com" | "sem" | "admins" | "bloqueados" | "novos";
-
-const TAB_TO_SECTION: Record<string, AdminSection> = {
-  overview: "geral",
-  geral: "geral",
-  users: "usuarios",
-  usuarios: "usuarios",
-  channels: "canais",
-  canais: "canais",
-  notice: "broadcast",
-  broadcast: "broadcast",
-  config: "config",
-  audit: "auditoria",
-  auditoria: "auditoria",
-  logs: "monitoramento",
-  monitoramento: "monitoramento",
-};
-
-export function sectionFromTab(tab: string | null): AdminSection | null {
-  if (!tab) return null;
-  return TAB_TO_SECTION[tab] ?? null;
-}
-
-export function AdminEntryCard({ onOpen }: { onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label="Painel Admin"
-      className="adm-entry flex w-full items-center gap-2.5 rounded-[var(--radius)] bg-[var(--surface)] text-left shadow-sm active:scale-[0.99]"
-    >
-      <span className="adm-entry-icon flex shrink-0 items-center justify-center rounded-full bg-[var(--surface-soft)] text-[var(--accent)]">
-        <Shield size={20} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2 whitespace-nowrap font-extrabold leading-snug text-[var(--text)]">
-          Painel Admin
-          <span className="adm-owner">só admin/owner</span>
-        </span>
-        <span className="block truncate text-sm font-semibold text-[var(--dim)]">
-          Usuários, canais e broadcast
-        </span>
-      </span>
-      <ChevronRight size={20} className="shrink-0 text-[var(--dim)]" />
-    </button>
-  );
-}
 
 export function AdminPage({
   role,
@@ -141,27 +88,39 @@ export function AdminPage({
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [broadcastPreset, setBroadcastPreset] = useState<BroadcastPreset | null>(null);
 
+  const loadAbortRef = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     setError("");
     try {
-      const overview = await fetchAdminOverview();
+      const overview = await fetchAdminOverview(controller.signal);
+      if (controller.signal.aborted) return;
       setUsers(overview.users || []);
       setChannels(overview.channels || []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar o painel");
+      if (!isAbortError(err)) {
+        setError(err instanceof Error ? err.message : "Erro ao carregar o painel");
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void load();
-    fetchMonitoringSummary()
+    const controller = new AbortController();
+    fetchMonitoringSummary(controller.signal)
       .then((summary) => setDeadTotal(summary.deadLettersBroadcast + summary.deadLettersChannelPost))
       .catch(() => {
         // Contagem é complementar (alerta da visão geral/menu).
       });
+    return () => {
+      controller.abort();
+      loadAbortRef.current?.abort();
+    };
   }, [load]);
 
   const go = useCallback((next: AdminSection | null, filter?: UsersFilter) => {

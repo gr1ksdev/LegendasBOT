@@ -154,7 +154,8 @@ func ValidatePublishInput(input PublishInput) error {
 	}
 	for _, r := range input.Reactions {
 		emoji := strings.TrimSpace(r)
-		if emoji == "" || strings.Contains(emoji, ",") || utf8.RuneCountInString(emoji) > 16 {
+		// callback_data "vote:"+emoji tem teto de 64 bytes no Telegram.
+		if emoji == "" || strings.Contains(emoji, ",") || utf8.RuneCountInString(emoji) > 16 || len("vote:"+emoji) > 64 {
 			return errors.BadRequest("Reação inválida: use um emoji por botão")
 		}
 	}
@@ -314,15 +315,18 @@ func messageTypeFor(input PublishInput) MessageType {
 }
 
 // ValidatePublishTextLength confere o teto do Telegram para o
-// texto já montado (4096 sem mídia, 1024 de caption com mídia).
-// Usado também antes de agendar/salvar sessão, para não guardar
-// post que nunca vai conseguir sair.
+// texto já montado (4096 sem mídia, 1024 de caption com mídia),
+// contando caracteres VISÍVEIS (o Telegram conta depois do parse
+// de entidades; contar tags recusava post válido). Usado também
+// antes de agendar/salvar sessão, para não guardar post que nunca
+// vai conseguir sair — inclusive snapshot do scheduler, cuja
+// legenda do canal é resolvida na hora do envio.
 func ValidatePublishTextLength(text string, hasMedia bool) error {
 	limit := maxPublishTextRunes
 	if hasMedia {
 		limit = maxPublishCaptionRunes
 	}
-	if utf8.RuneCountInString(text) > limit {
+	if utils.VisibleRunes(text) > limit {
 		if hasMedia {
 			return errors.BadRequest(fmt.Sprintf("Texto + legenda passam de %d caracteres, o teto da legenda de mídia no Telegram", limit))
 		}

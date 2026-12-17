@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -26,8 +27,22 @@ func TestSecurityHeadersPresent(t *testing.T) {
 	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("nosniff ausente: %v", rec.Header())
 	}
-	if rec.Header().Get("Content-Security-Policy") == "" {
+	csp := rec.Header().Get("Content-Security-Policy")
+	if csp == "" {
 		t.Fatal("CSP ausente")
+	}
+	// img/media restritos ao CDN do Telegram (sem https: genérico).
+	for _, want := range []string{
+		"img-src 'self' data: blob: https://t.me https://telegram.org https://*.telegram.org",
+		"media-src 'self' blob: https://t.me https://telegram.org https://*.telegram.org",
+	} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP sem %q: %s", want, csp)
+		}
+	}
+	if strings.Contains(csp, "img-src 'self' data: blob: https:;") ||
+		strings.Contains(csp, "media-src 'self' blob: https:;") {
+		t.Errorf("CSP com https: genérico em img/media: %s", csp)
 	}
 	// Cookie CSRF emitido para o dashboard ler e devolver no header.
 	found := false

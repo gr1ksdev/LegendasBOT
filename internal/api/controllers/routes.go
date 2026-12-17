@@ -52,8 +52,11 @@ func Routes(c *container.AppContainer, tokens *auth.TokenService) []routedef.Rou
 		routedef.GET(protected, "/ping", handlers.PingHandler()),
 		routedef.POST(protected, "/logout", authController.Logout),
 		routedef.GET(protected, "/me/channels", userController.GetUserChannelsController),
+		// Lookup de usuário (transferência): teto por IP E por
+		// conta — só IP permitia enumerar IDs trocando de rede.
 		routedef.GET(protected, "/user/info/:userParams",
-			middleware.RateLimitStrict(30, time.Minute, true), userController.GetUserInfo),
+			middleware.RateLimitStrict(30, time.Minute, true),
+			middleware.RateLimitUser(10, time.Minute), userController.GetUserInfo),
 		routedef.POST(protected, "/channel/transfer", middleware.RateLimitUser(30, time.Minute), userController.TransferChannelController),
 		routedef.GET(protected, "/emoji/history", emojiController.ListEmojiHistory),
 		routedef.GET(protected, "/emoji/:id", emojiController.ServeEmoji),

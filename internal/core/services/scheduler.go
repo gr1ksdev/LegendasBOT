@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
@@ -47,6 +48,13 @@ type SchedulerService struct {
 	maxSleep       time.Duration
 	// sendFn substitui buildAndSend em teste (nil = envio real).
 	sendFn func(ctx context.Context, post *models.ScheduledPost, state *cache.PostBuilderState) (int, error)
+	// queueCreateMu serializa criação/conversão de item de fila
+	// nesta instância (SQLite sem advisory lock; no Postgres o
+	// advisory lock por grupo cobre as outras instâncias).
+	queueCreateMu sync.Mutex
+	// ownerValidator revalida o dono na execução (blacklist);
+	// injetado pelo container, nil = só a posse do canal.
+	ownerValidator func(ctx context.Context, ownerID int64) error
 	// dashboardSendFn publica snapshot kind=dashboard_post pela
 	// montagem da janela do "+". Injetado pelo container: este
 	// pacote não pode importar channelPost (ciclo de import).
@@ -74,6 +82,12 @@ func NewSchedulerService(
 
 func (s *SchedulerService) SetAutoDeleteService(svc *AutoDeleteService) {
 	s.autoDeleteService = svc
+}
+
+// SetOwnerValidator injeta a revalidação do dono (blacklist) na
+// execução de agendamento PostBuilder/dashboard.
+func (s *SchedulerService) SetOwnerValidator(fn func(ctx context.Context, ownerID int64) error) {
+	s.ownerValidator = fn
 }
 
 // SetDashboardPostSender injeta o publicador de snapshots da

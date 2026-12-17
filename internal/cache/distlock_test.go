@@ -155,3 +155,26 @@ func TestTryClaimOnce(t *testing.T) {
 		t.Fatalf("claim após TTL: claimed=%v err=%v", claimed, err)
 	}
 }
+
+// Claim liberado pelo dono pode ser reivindicado de novo (retry do
+// backup diário); token errado não libera claim alheio.
+func TestClaimReleaseAllowsRetry(t *testing.T) {
+	_, client := setupDistLockTest(t)
+	ctx := context.Background()
+	claimed, token, err := TryClaimOnceWithToken(ctx, client, "test:claim-retry", time.Minute)
+	if err != nil || !claimed || token == "" {
+		t.Fatalf("claim inicial: claimed=%v token=%q err=%v", claimed, token, err)
+	}
+	if err := ReleaseClaimWithClient(ctx, client, "test:claim-retry", "token-errado"); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, _, _ := TryClaimOnceWithToken(ctx, client, "test:claim-retry", time.Minute); claimed {
+		t.Fatal("token errado liberou claim alheio")
+	}
+	if err := ReleaseClaimWithClient(ctx, client, "test:claim-retry", token); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, _, _ := TryClaimOnceWithToken(ctx, client, "test:claim-retry", time.Minute); !claimed {
+		t.Fatal("claim liberado deveria poder ser reivindicado de novo")
+	}
+}

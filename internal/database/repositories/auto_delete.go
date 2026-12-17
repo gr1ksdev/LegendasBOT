@@ -52,12 +52,14 @@ func (r *AutoDeleteRepository) GetDuePosts(ctx context.Context, now time.Time) (
 
 // ClaimSingle tenta o claim atômico de um auto-delete (pending →
 // processing), mesmo padrão do ScheduledPostRepository.ClaimSingle:
-// com 2+ instâncias, só quem afetar 1 linha apaga a mensagem. O
-// updated_at explícito marca o início do claim para a recuperação de
-// claims presos (RecoverStaleClaims) — a tabela não tem processing_at.
+// com 2+ instâncias, só quem afetar 1 linha apaga a mensagem. Só
+// vencido (delete_at <= now): entrada velha na fila Redis não apaga
+// antes da hora depois de um retry reagendar. O updated_at explícito
+// marca o início do claim para a recuperação de claims presos
+// (RecoverStaleClaims) — a tabela não tem processing_at.
 func (r *AutoDeleteRepository) ClaimSingle(ctx context.Context, id uint, now time.Time) (bool, error) {
 	result := r.db.WithContext(ctx).Model(&models.AutoDeletePost{}).
-		Where("id = ? AND status = ?", id, "pending").
+		Where("id = ? AND status = ? AND delete_at <= ?", id, "pending", now).
 		Updates(map[string]interface{}{"status": "processing", "updated_at": now})
 	if result.Error != nil {
 		return false, result.Error
@@ -73,24 +75,51 @@ func (r *AutoDeleteRepository) RecoverStaleClaims(ctx context.Context, before ti
 		Update("status", "pending").Error
 }
 
-func (r *AutoDeleteRepository) MarkDeleted(ctx context.Context, id uint, deletedAt time.Time) error {
-	return r.db.WithContext(ctx).
+func (r *AutoDeleteRepository) MarkDeleted(ctx context.Context, id uint, deletedAt time.Time) (bool, error) {
+	result := r.db.WithContext(ctx).
 		Model(&models.AutoDeletePost{}).
 		Where("id = ? AND status IN ?", id, []string{"pending", "processing"}).
 		Updates(map[string]interface{}{
 			"status":     "deleted",
 			"deleted_at": deletedAt,
-		}).Error
+		})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
 }
 
-func (r *AutoDeleteRepository) MarkFailed(ctx context.Context, id uint, lastError string) error {
-	return r.db.WithContext(ctx).
+func (r *AutoDeleteRepository) MarkFailed(ctx context.Context, id uint, lastError string) (bool, error) {
+	result := r.db.WithContext(ctx).
 		Model(&models.AutoDeletePost{}).
 		Where("id = ? AND status IN ?", id, []string{"pending", "processing"}).
 		Updates(map[string]interface{}{
 			"status":     "failed",
 			"last_error": lastError,
-		}).Error
+		})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// ScheduleRetry devolve a exclusão a pending com novo delete_at
+// (backoff/retry_after) e a tentativa registrada (auditoria A4):
+// falha transitória não é mais failed terminal.
+func (r *AutoDeleteRepository) ScheduleRetry(ctx context.Context, id uint, lastError string, retryCount int, deleteAt time.Time) (bool, error) {
+	result := r.db.WithContext(ctx).
+		Model(&models.AutoDeletePost{}).
+		Where("id = ? AND status IN ?", id, []string{"pending", "processing"}).
+		Updates(map[string]interface{}{
+			"status":      "pending",
+			"last_error":  lastError,
+			"retry_count": retryCount,
+			"delete_at":   deleteAt,
+		})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
 }
 
 // BroadcastAutoDeleteCounts resume as exclusões de um lote de

@@ -85,12 +85,35 @@ func (s *Service) DeleteScheduleState(ctx context.Context, userID int64) error {
 	return client.Del(ctx, key).Err()
 }
 
+// SavePostBuilderSession grava a sessão com id aleatório de 16
+// chars (~95 bits; os 8 antigos eram ~47 e o código é bearer no
+// inline). SET NX com retry: colisão nunca sobrescreve a sessão
+// de outro post.
 func (s *Service) SavePostBuilderSession(ctx context.Context, state PostBuilderState) (string, error) {
-	id := generateShortID(8)
-	if err := s.SetPostBuilderSession(ctx, id, state, 24*time.Hour); err != nil {
-		return "", err
+	for attempt := 0; attempt < 5; attempt++ {
+		id := generateShortID(16)
+		created, err := s.SetPostBuilderSessionNX(ctx, id, state, 24*time.Hour)
+		if err != nil {
+			return "", err
+		}
+		if created {
+			return id, nil
+		}
 	}
-	return id, nil
+	return "", fmt.Errorf("não foi possível gerar código único para a sessão")
+}
+
+// SetPostBuilderSessionNX grava só se o id estiver livre.
+func (s *Service) SetPostBuilderSessionNX(ctx context.Context, id string, state PostBuilderState, expiration time.Duration) (bool, error) {
+	client := s.client()
+	if client == nil {
+		return false, redis.Nil
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		return false, err
+	}
+	return client.SetNX(ctx, fmt.Sprintf("pb_session:%s", id), data, expiration).Result()
 }
 
 func (s *Service) SetPostBuilderSession(ctx context.Context, id string, state PostBuilderState, expiration time.Duration) error {

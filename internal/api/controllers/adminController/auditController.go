@@ -25,6 +25,8 @@ func NewAuditController(app Deps) *AuditController {
 	}
 }
 
+const maxBulkDeleteChannels = 100
+
 type BulkDeleteRequest struct {
 	UserID     int64   `json:"userId"`
 	ChannelIDs []int64 `json:"channelIds"`
@@ -141,6 +143,27 @@ func (c *AuditController) BulkDeleteUserChannels(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, types.NewErrorResponse("Nenhum canal selecionado para exclusão"))
 		return
 	}
+	// Teto por chamada (A12): bulk-delete sem limite desconectava
+	// milhares de canais num POST só.
+	if len(req.ChannelIDs) > maxBulkDeleteChannels {
+		ctx.JSON(http.StatusBadRequest, types.NewErrorResponse(
+			fmt.Sprintf("Máximo de %d canais por exclusão em lote", maxBulkDeleteChannels)))
+		return
+	}
+	if req.UserID == 0 {
+		ctx.JSON(http.StatusBadRequest, types.NewErrorResponse("userId é obrigatório"))
+		return
+	}
+	// Dedupe: ID repetido não desconecta (nem conta) duas vezes.
+	seen := make(map[int64]bool, len(req.ChannelIDs))
+	unique := req.ChannelIDs[:0]
+	for _, id := range req.ChannelIDs {
+		if id != 0 && !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	req.ChannelIDs = unique
 
 	var failedIDs []int64
 	deletedCount := 0

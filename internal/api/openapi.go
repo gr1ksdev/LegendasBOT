@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -40,6 +41,7 @@ func registerObservabilityRoutes(r *gin.Engine, c *container.AppContainer) {
 	r.GET("/metrics",
 		metricsAuth(c, tokens),
 		func(ctx *gin.Context) {
+			ctx.Header("Cache-Control", "no-store")
 			refreshScrapeGauges(ctx.Request.Context(), c)
 			ctx.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8",
 				[]byte(metrics.Default.Render()))
@@ -138,7 +140,25 @@ func applyQueueSnapshot(system, depthMetric, ageMetric string,
 // erro de leitura remove a série em vez de fingir zero onde o zero
 // seria mentira (filas). Contagens de negócio com erro mantêm o
 // último valor e contam em scrape_refresh_errors_total.
+// scrapeRefreshMu/TTL: scrape repetido (Prometheus + humano +
+// alerta) não repete as ~15 consultas de contagem; 15s de cache
+// mantém o gauge fresco o bastante para alerta.
+var (
+	scrapeRefreshMu   sync.Mutex
+	scrapeRefreshLast time.Time
+)
+
+const scrapeRefreshTTL = 15 * time.Second
+
 func refreshScrapeGauges(parent context.Context, c *container.AppContainer) {
+	scrapeRefreshMu.Lock()
+	if time.Since(scrapeRefreshLast) < scrapeRefreshTTL {
+		scrapeRefreshMu.Unlock()
+		metrics.CollectProcess()
+		return
+	}
+	scrapeRefreshLast = time.Now()
+	scrapeRefreshMu.Unlock()
 	metrics.CollectProcess()
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
@@ -231,18 +251,34 @@ func refreshDBGauges(ctx context.Context, c *container.AppContainer) {
 	if n, ok := count(&models.Channel{}, ""); ok {
 		metrics.SetGauge("business_channels_total", "Canais cadastrados.", float64(n), nil)
 	}
-	for _, status := range []string{"pending", "processing", "sent", "cancelled", "paused", "failed"} {
-		if n, ok := count(&models.ScheduledPost{}, "status = ?", status); ok {
-			metrics.SetGauge("scheduler_posts", "Posts agendados por status.", float64(n),
+	// Contagens por status numa consulta só por tabela (antes: um
+	// COUNT por status, 10 por scrape).
+	countByStatus := func(model any, statuses []string, metric, help string) {
+		var rows []struct {
+			Status string
+			Total  int64
+		}
+		if err := db.Model(model).Select("status, COUNT(*) AS total").
+			Group("status").Scan(&rows).Error; err != nil {
+			metrics.Inc("scrape_refresh_errors_total", "Erros ao atualizar gauges no scrape, por fonte.",
+				metrics.Labels{"source": "db_count"})
+			return
+		}
+		seen := map[string]int64{}
+		for _, row := range rows {
+			seen[row.Status] = row.Total
+		}
+		for _, status := range statuses {
+			metrics.SetGauge(metric, help, float64(seen[status]),
 				metrics.Labels{"status": status})
 		}
 	}
-	for _, status := range []string{"pending", "processing", "deleted", "failed"} {
-		if n, ok := count(&models.AutoDeletePost{}, "status = ?", status); ok {
-			metrics.SetGauge("autodelete_posts", "Auto-deletes por status.", float64(n),
-				metrics.Labels{"status": status})
-		}
-	}
+	countByStatus(&models.ScheduledPost{},
+		[]string{"pending", "processing", "sent", "cancelled", "paused", "failed"},
+		"scheduler_posts", "Posts agendados por status.")
+	countByStatus(&models.AutoDeletePost{},
+		[]string{"pending", "processing", "deleted", "failed"},
+		"autodelete_posts", "Auto-deletes por status.")
 	// Atraso do pendente mais vencido: >0 com scheduler vivo = travado.
 	var nextPost models.ScheduledPost
 	err := db.Where("status = ?", "pending").Order("next_run_at ASC").First(&nextPost).Error

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/container"
+	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
@@ -19,6 +20,22 @@ import (
 // dead-letter da BroadcastQueue, em vez de loop síncrono no handler
 // (sem espaçamento, 429 virava falha definitiva e crash no meio
 // duplicava ao reexecutar). A resposta é "enfileirado para N".
+
+// formatBroadcastText aplica o parser único (escape de HTML cru,
+// **bold**, links) e confere o teto de 4096 visíveis no texto
+// final. Antes o texto cru ia em ModeHTML: '<' virava parse error
+// por destinatário até dead-letter.
+func formatBroadcastText(raw string) (string, bool) {
+	formatted := utils.MarkdownToTelegramHTML(raw)
+	return formatted, utils.FitsTelegramLimit(formatted, false)
+}
+
+func replyBroadcastTooLong(ctx *telegohandler.Context, update telego.Update) {
+	_, _ = ctx.Bot().SendMessage(ctx, &telego.SendMessageParams{
+		ChatID: update.Message.Chat.ChatID(),
+		Text:   "❌ Mensagem acima do limite de 4096 caracteres do Telegram (contando a formatação).",
+	})
+}
 
 // enqueueBroadcastJobs enfileira um job por destinatário e devolve
 // quantos entraram. Fila ausente (não deveria acontecer em produção)
@@ -89,6 +106,12 @@ func NoticeCommandHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
+		formattedText, fits := formatBroadcastText(noticeText)
+		if !fits {
+			replyBroadcastTooLong(ctx, update)
+			return nil
+		}
+
 		users, err := app.UserService.GetAllUsers(ctx)
 		if err != nil || len(users) == 0 {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
@@ -102,7 +125,7 @@ func NoticeCommandHandlerTelego(app Deps) telegohandler.Handler {
 		for _, user := range users {
 			ids = append(ids, user.UserId)
 		}
-		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: noticeText})
+		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: formattedText})
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
@@ -214,10 +237,15 @@ func SendMessageToIdHandlerTelego(app Deps) telegohandler.Handler {
 			})
 			return nil
 		}
+		formattedText, fits := formatBroadcastText(message)
+		if !fits {
+			replyBroadcastTooLong(ctx, update)
+			return nil
+		}
 
 		_, err = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    telego.ChatID{ID: targetID},
-			Text:      message,
+			Text:      formattedText,
 			ParseMode: telego.ModeHTML,
 		})
 		if err != nil {
@@ -265,6 +293,12 @@ func NoticeUsersReplyHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
+		formattedText, fits := formatBroadcastText(noticeText)
+		if !fits {
+			replyBroadcastTooLong(ctx, update)
+			return nil
+		}
+
 		users, err := app.UserService.GetAllUsers(ctx)
 		if err != nil || len(users) == 0 {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
@@ -278,7 +312,7 @@ func NoticeUsersReplyHandlerTelego(app Deps) telegohandler.Handler {
 		for _, user := range users {
 			ids = append(ids, user.UserId)
 		}
-		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: noticeText})
+		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: formattedText})
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
@@ -316,6 +350,11 @@ func NoticeChannelsReplyHandlerTelego(app Deps) telegohandler.Handler {
 			})
 			return nil
 		}
+		formattedText, fits := formatBroadcastText(noticeText)
+		if !fits {
+			replyBroadcastTooLong(ctx, update)
+			return nil
+		}
 
 		channels, err := app.ChannelService.GetAllChannels(ctx)
 		if err != nil || len(channels) == 0 {
@@ -330,7 +369,7 @@ func NoticeChannelsReplyHandlerTelego(app Deps) telegohandler.Handler {
 		for _, ch := range channels {
 			ids = append(ids, ch.ID)
 		}
-		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: noticeText})
+		enqueued, err := app.enqueueBroadcastJobs(ctx, ids, container.BroadcastJob{Text: formattedText})
 		if err != nil {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),

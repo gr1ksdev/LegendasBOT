@@ -1,153 +1,51 @@
-import { Component, ErrorInfo, ReactNode } from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { Component, type ReactNode } from "react";
 
-interface Props {
-  children: ReactNode;
-  fallback?: ReactNode;
-}
+/* Rede de segurança: erro de render não deixa a tela branca.
+ * Mostra saída (recarregar) e reporta pelo mesmo canal do main.tsx. */
+export class ErrorBoundary extends Component<
+  { children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
 
-interface State {
-  hasError: boolean;
-  error: Error | null;
-  errorInfo: ErrorInfo | null;
-}
-
-export class ErrorBoundary extends Component<Props, State> {
-  constructor(props: Props) {
-    super(props);
-    this.state = { hasError: false, error: null, errorInfo: null };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
   }
 
-  static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, error, errorInfo: null };
-  }
-
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    this.setState({ errorInfo });
-
-    // Log to console for debugging
-    console.error('[ErrorBoundary]', error.message, error.stack);
-    console.error('[ErrorBoundary] Component stack:', errorInfo.componentStack);
-
-    // Try to send error to backend for remote debugging
+  componentDidCatch(error: Error): void {
+    console.error("[ErrorBoundary]", error.message, error.stack);
     try {
       const body = JSON.stringify({
-        message: error.message,
-        stack: error.stack,
-        componentStack: errorInfo.componentStack,
+        message: error.message || "",
+        stack: error.stack || "",
         url: window.location.href,
         userAgent: navigator.userAgent,
       });
-      // Use sendBeacon for fire-and-forget
-      navigator.sendBeacon?.('/api/log/client-error', body);
+      navigator.sendBeacon?.("/api/log/client-error", body);
     } catch {
-      // Best effort
+      /* best effort */
     }
   }
 
-  handleReset = () => {
-    this.setState({ hasError: false, error: null, errorInfo: null });
-  };
-
-  handleReload = () => {
-    window.location.reload();
-  };
-
-  render() {
-    if (this.state.hasError) {
-      if (this.props.fallback) {
-        return this.props.fallback;
-      }
-
-      return (
-        <div
-          className="app-layout"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: '100dvh',
-            padding: 24,
-            textAlign: 'center',
-            gap: 16,
-            background: 'var(--bg, #fff)',
-            color: 'var(--text, #111)',
-          }}
-        >
-          <div
-            style={{
-              width: 64,
-              height: 64,
-              borderRadius: 20,
-              background: 'rgba(239,68,68,0.1)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <AlertTriangle size={32} style={{ color: '#ef4444' }} />
-          </div>
-
-          <h2 style={{ fontSize: 20, fontWeight: 800, margin: 0 }}>
-            Ops! Algo deu errado
-          </h2>
-
-          <p
-            style={{
-              fontSize: 14,
-              color: 'var(--hint, #888)',
-              maxWidth: 360,
-              lineHeight: 1.6,
-              margin: 0,
-            }}
-          >
-            Ocorreu um erro inesperado ao carregar esta página.
-            O erro foi registrado e será analisado.
+  render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[var(--bg)] p-6">
+        <div className="w-full max-w-[400px] rounded-[var(--radius)] bg-[var(--surface)] p-6 text-center shadow-sm">
+          <p className="text-lg font-black text-[var(--text)]">Algo deu errado</p>
+          <p className="mt-2 text-sm font-semibold leading-relaxed text-[var(--dim)]">
+            A dashboard encontrou um erro inesperado. Recarregar costuma resolver; se
+            continuar, feche e abra de novo pelo bot.
           </p>
-
-          <div
-            style={{
-              background: 'rgba(0,0,0,0.05)',
-              borderRadius: 12,
-              padding: '12px 16px',
-              maxWidth: '100%',
-              overflow: 'auto',
-              fontSize: 11,
-              fontFamily: 'monospace',
-              textAlign: 'left',
-              color: 'var(--hint, #888)',
-              wordBreak: 'break-word',
-            }}
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-5 min-h-[52px] w-full rounded-full bg-[var(--accent)] font-extrabold text-[var(--on-accent)]"
           >
-            <strong>Erro:</strong> {this.state.error?.message || 'Desconhecido'}
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button
-              onClick={this.handleReload}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '10px 20px',
-                borderRadius: 12,
-                border: 'none',
-                background: 'var(--accent, #6c5ce7)',
-                color: '#fff',
-                fontSize: 14,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              <RefreshCw size={16} />
-              Recarregar
-            </button>
-          </div>
+            Recarregar
+          </button>
         </div>
-      );
-    }
-
-    return this.props.children;
+      </div>
+    );
   }
 }

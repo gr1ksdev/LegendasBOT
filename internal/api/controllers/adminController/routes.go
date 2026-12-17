@@ -36,8 +36,8 @@ func Routes(c *container.AppContainer) []routedef.Route {
 		routedef.GET(admin, "/config", configController.GetConfig),
 		routedef.PUT(admin, "/config", userLimit, configController.UpdateConfig),
 
-		routedef.GET(admin, "/media-proxy/:fileId", mediaController.GetMediaPreview),
-		routedef.GET(admin, "/audit/checkbot", auditController.GetCheckBotAudit),
+		routedef.GET(admin, "/media-proxy/:fileId", middleware.RateLimitUser(120, time.Minute), mediaController.GetMediaPreview),
+		routedef.GET(admin, "/audit/checkbot", middleware.RateLimitUser(5, time.Minute), auditController.GetCheckBotAudit),
 		routedef.GET(admin, "/logs", channelEventsController.List),
 		routedef.DELETE(admin, "/logs", userLimit, channelEventsController.DeleteAll),
 		routedef.POST(admin, "/audit/bulk-delete", userLimit, auditController.BulkDeleteUserChannels),
@@ -49,8 +49,10 @@ func Routes(c *container.AppContainer) []routedef.Route {
 		routedef.POST(admin, "/backup", userLimit, adminPanelController.CreateBackup),
 
 		routedef.GET(admin, "/dead-letters", deadLetterController.List),
-		routedef.POST(admin, "/dead-letters/replay", deadLetterController.Replay),
-		routedef.DELETE(admin, "/dead-letters", deadLetterController.Clear),
+		// Destrutivas de fila: rate-limit por usuário + auditoria
+		// no handler (A12).
+		routedef.POST(admin, "/dead-letters/replay", middleware.RateLimitUser(10, time.Minute), deadLetterController.Replay),
+		routedef.DELETE(admin, "/dead-letters", middleware.RateLimitUser(10, time.Minute), deadLetterController.Clear),
 
 		routedef.POST(admin, "/users/:userId/admin", userLimit, usersController.UpdateUserAdminController),
 		routedef.POST(admin, "/users/:userId/blacklist", userLimit, usersController.UpdateUserBlacklistController),

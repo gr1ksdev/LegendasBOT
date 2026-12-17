@@ -23,7 +23,7 @@ func webhookRequest(body []byte, secret string) *http.Request {
 
 func TestWebhookHandlerRequiresSecretAndBoundsBody(t *testing.T) {
 	updates := make(chan telego.Update, 1)
-	handler := newWebhookHandler("expected-secret", updates, nil)
+	handler := newWebhookHandler("expected-secret", updates, nil, 777)
 
 	unauthorized := httptest.NewRecorder()
 	handler.ServeHTTP(unauthorized, webhookRequest([]byte(`{"update_id":1}`), "wrong-secret"))
@@ -52,7 +52,7 @@ func TestWebhookHandlerRequiresSecretAndBoundsBody(t *testing.T) {
 func TestWebhookHandlerRejectsWhenQueueIsFull(t *testing.T) {
 	updates := make(chan telego.Update, 1)
 	updates <- telego.Update{UpdateID: 1}
-	handler := newWebhookHandler("expected-secret", updates, nil)
+	handler := newWebhookHandler("expected-secret", updates, nil, 777)
 
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, webhookRequest([]byte(`{"update_id":2}`), "expected-secret"))
@@ -71,7 +71,7 @@ func TestWebhookDedupBlocksSecondSameUpdate(t *testing.T) {
 	defer client.Close()
 
 	updates := make(chan telego.Update, 4)
-	handler := newWebhookHandler("expected-secret", updates, func() *redis.Client { return client })
+	handler := newWebhookHandler("expected-secret", updates, func() *redis.Client { return client }, 777)
 
 	for i := 0; i < 2; i++ {
 		rec := httptest.NewRecorder()
@@ -99,7 +99,7 @@ func TestWebhookDedupFailOpenWithoutRedis(t *testing.T) {
 	updates := make(chan telego.Update, 4)
 	// redisFn nil e redisFn retornando nil: processa normalmente (fail-open).
 	for _, redisFn := range []func() *redis.Client{nil, func() *redis.Client { return nil }} {
-		handler := newWebhookHandler("expected-secret", updates, redisFn)
+		handler := newWebhookHandler("expected-secret", updates, redisFn, 777)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, webhookRequest([]byte(`{"update_id":77}`), "expected-secret"))
 		if rec.Code != http.StatusOK {
@@ -108,5 +108,34 @@ func TestWebhookDedupFailOpenWithoutRedis(t *testing.T) {
 	}
 	if len(updates) != 2 {
 		t.Fatalf("updates = %d, want 2 (sem dedup, os dois processam)", len(updates))
+	}
+}
+
+// Chave escopada por bot: mesmo update_id de outro bot não é
+// duplicado; release libera para a reentrega (polling/fila cheia).
+func TestClaimUpdateEscopoBotERelease(t *testing.T) {
+	mr, err := miniredis.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mr.Close()
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer client.Close()
+	fn := func() *redis.Client { return client }
+	ctx := t.Context()
+
+	dup, release := claimUpdate(ctx, fn, 111, 55)
+	if dup {
+		t.Fatal("primeiro claim marcado duplicado")
+	}
+	if dup, _ := claimUpdate(ctx, fn, 111, 55); !dup {
+		t.Fatal("segundo claim do mesmo bot deveria ser duplicado")
+	}
+	if dup, _ := claimUpdate(ctx, fn, 222, 55); dup {
+		t.Fatal("mesmo update_id de outro bot não é duplicado")
+	}
+	release()
+	if dup, _ := claimUpdate(ctx, fn, 111, 55); dup {
+		t.Fatal("release deveria liberar a reentrega")
 	}
 }

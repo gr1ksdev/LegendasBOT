@@ -159,16 +159,25 @@ func (c *UserController) TransferChannelController(ctx *gin.Context) {
 		return
 	}
 
+	// Tier (A12): transferir canal alheio é destrutivo — só o
+	// dono do canal ou o owner do bot. Admin comum mantém o
+	// suporte (ler/editar/publicar), não a transferência.
 	channel, err := c.container.ChannelService.TransferChannel(
 		ctx,
 		actorID,
 		body.ChannelID,
 		body.NewOwnerID,
-		role == auth.RoleAdmin || role == auth.RoleOwner,
+		role == auth.RoleOwner,
 	)
 	if err != nil {
 		ctx.Error(err)
 		return
+	}
+
+	if c.container.ChannelEventService != nil && channel.OwnerID != actorID {
+		c.container.ChannelEventService.RecordAdminAudit(ctx.Request.Context(), actorID,
+			"transfer_channel", fmt.Sprintf("channel:%d", body.ChannelID),
+			map[string]any{"old_owner_id": channel.OwnerID, "new_owner_id": body.NewOwnerID})
 	}
 
 	channelID := fmt.Sprintf("%d", body.ChannelID)

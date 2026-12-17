@@ -13,8 +13,12 @@ type AutoDeletePost struct {
 	// auto-delete comum de post de canal. Migration 0012.
 	BroadcastID string `gorm:"type:text;index:idx_autodel_broadcast"`
 	ActorID     int64
-	LastError   string
-	DeletedAt   *time.Time
-	CreatedAt   time.Time `gorm:"autoCreateTime"`
-	UpdatedAt   time.Time `gorm:"autoUpdateTime"`
+	// RetryCount conta as tentativas de exclusão já feitas
+	// (migration 0014): falha transitória/429 reagenda com backoff
+	// em vez de virar failed terminal na primeira falha.
+	RetryCount int `gorm:"default:0"`
+	LastError  string
+	DeletedAt  *time.Time
+	CreatedAt  time.Time `gorm:"autoCreateTime"`
+	UpdatedAt  time.Time `gorm:"autoUpdateTime"`
 }

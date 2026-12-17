@@ -37,7 +37,7 @@ func TestRunFreshDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco novo: %v", err)
 	}
-	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention", "0005_drop_users_features", "0006_sanitize_json_columns", "0007_json_columns", "0008_enum_and_foreign_keys", "0009_json_defaults", "0010_user_profile", "0011_reaction_position_strip", "0012_admin_panel"}
+	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention", "0005_drop_users_features", "0006_sanitize_json_columns", "0007_json_columns", "0008_enum_and_foreign_keys", "0009_json_defaults", "0010_user_profile", "0011_reaction_position_strip", "0012_admin_panel", "0013_admin_panel_constraints", "0014_autodelete_retry", "0015_daily_summary_trigram", "0017_alert_lease", "0018_queue_position_unique"}
 	if fmt.Sprint(applied) != fmt.Sprint(want) {
 		t.Fatalf("aplicadas = %v, quer %v", applied, want)
 	}
@@ -85,8 +85,8 @@ func TestRunIdempotent(t *testing.T) {
 	if err := db.Model(&models.SchemaMigration{}).Count(&count).Error; err != nil {
 		t.Fatalf("contar schema_migrations: %v", err)
 	}
-	if count != 12 {
-		t.Fatalf("schema_migrations = %d registros, quer 12", count)
+	if count != 17 {
+		t.Fatalf("schema_migrations = %d registros, quer 17", count)
 	}
 }
 
@@ -148,8 +148,8 @@ func TestRunPreExistingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco pré-existente: %v", err)
 	}
-	if len(applied) != 12 {
-		t.Fatalf("aplicadas = %v, quer baseline+0002..0012", applied)
+	if len(applied) != 17 {
+		t.Fatalf("aplicadas = %v, quer baseline+0002..0018 (sem 0016)", applied)
 	}
 
 	for id, wantPos := range map[int64]int{-201: 2, -202: 1, -203: 0} {

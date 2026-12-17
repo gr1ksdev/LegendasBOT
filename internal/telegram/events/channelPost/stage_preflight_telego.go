@@ -2,6 +2,7 @@ package channelpost
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -23,10 +24,14 @@ func StagePreflightTelego(c Deps) StageTelego {
 		// vem do cache (botidentity), sem ida de rede por post.
 		botInfo, err := botidentity.Get(pCtx.Ctx, pCtx.Bot)
 		if err != nil || botInfo == nil {
+			// Transitório (rede/Telegram fora): erro para a fila
+			// tentar de novo, não descarte definitivo do post.
 			logger.ErrorCtx(pCtx.Ctx, "PIPELINE", "❌ Falha ao obter dados do Bot em GetMe: %v", err)
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusError, map[string]any{"reason": "get_me_failed"}, err)
-			pCtx.StopPipeline = true
-			return nil
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("identidade do bot indisponível")
 		}
 
 		if post.ViaBot != nil && post.ViaBot.ID == botInfo.ID {
@@ -54,7 +59,12 @@ func StagePreflightTelego(c Deps) StageTelego {
 			return nil
 		}
 
-		maintenance, _ := c.ServerService.GetMaintenance(pCtx.Ctx)
+		maintenance, merr := c.ServerService.GetMaintenance(pCtx.Ctx)
+		if merr != nil {
+			// Sem saber se está em manutenção, não processa nem
+			// descarta: retry da fila.
+			return merr
+		}
 		if maintenance {
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "maintenance"}, nil)
 			pCtx.StopPipeline = true
@@ -64,6 +74,11 @@ func StagePreflightTelego(c Deps) StageTelego {
 		// 2. Load Channel
 		channel, err := c.ChannelService.GetChannelWithRelations(pCtx.Ctx, post.Chat.ID)
 		if err != nil {
+			if !services.IsNotFound(err) {
+				// Banco fora não é canal desconectado: retry.
+				logger.ErrorCtx(pCtx.Ctx, "PIPELINE", "❌ Erro ao carregar canal %d: %v", post.Chat.ID, err)
+				return err
+			}
 			logger.ErrorCtx(pCtx.Ctx, "PIPELINE", "❌ Canal %d não encontrado no banco: %v", post.Chat.ID, err)
 			recordChannelPostEvent(c, pCtx, "post_skipped", services.ChannelEventStatusSkipped, map[string]any{"reason": "channel_not_found"}, err)
 			pCtx.StopPipeline = true

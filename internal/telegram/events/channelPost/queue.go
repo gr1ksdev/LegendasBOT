@@ -3,6 +3,7 @@ package channelpost
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
@@ -48,6 +50,9 @@ const (
 	ChannelPostProcessingKey = "channelpost:processing:v1"
 	ChannelPostDeadKey       = "channelpost:dead:v1"
 	ChannelPostClaimsKey     = "channelpost:claims:v1"
+	// ChannelPostSeenKey guarda os IDs já enfileirados (dedup do
+	// enqueue idempotente, como no broadcast).
+	ChannelPostSeenKey = "channelpost:seen:v1"
 
 	channelPostWorkers     = 20 // mesmo número de workers de antes
 	channelPostQueueCap    = 5000
@@ -75,13 +80,58 @@ const (
 var errSkipJob = errors.New("channelpost: job ignorado sem retry")
 
 // moveProcessingToQueueScript move um payload específico de
-// processing para a fila atomicamente (LREM+RPush num passo só).
+// processing para a fila atomicamente (LREM+RPush num passo só),
+// reconferindo a expiração do claim dentro do script: heartbeat que
+// reviveu entre a leitura do reaper e o move aborta a recuperação
+// (auditoria A7/A8). rawNew permite atribuir ID a job legado.
+// KEYS: processing, queue, claims. ARGV: rawOld, rawNew, claimID,
+// nowUnix, leaseSegundos.
 var moveProcessingToQueueScript = redis.NewScript(`
+local cur = redis.call('HGET', KEYS[3], ARGV[3])
+if cur then
+  local tsStr = string.match(cur, ':(%d+)$')
+  local ts = nil
+  if tsStr then ts = tonumber(tsStr) else ts = tonumber(cur) end
+  if ts and (tonumber(ARGV[4]) - ts) <= tonumber(ARGV[5]) then
+    return 0
+  end
+end
 if redis.call('LREM', KEYS[1], 1, ARGV[1]) == 1 then
-  redis.call('RPUSH', KEYS[2], ARGV[1])
+  redis.call('RPUSH', KEYS[2], ARGV[2])
+  redis.call('HDEL', KEYS[3], ARGV[3])
   return 1
 end
 return 0
+`)
+
+// replayDeadScript move a cabeça da dead-letter para a fila
+// atomicamente (auditoria A7). rawNew vazio descarta ilegível.
+// KEYS: dead, queue. ARGV: rawOld, rawNew.
+var replayDeadScript = redis.NewScript(`
+if redis.call('LINDEX', KEYS[1], 0) == ARGV[1] then
+  redis.call('LPOP', KEYS[1])
+  if ARGV[2] ~= '' then
+    redis.call('RPUSH', KEYS[2], ARGV[2])
+  end
+  return 1
+end
+return 0
+`)
+
+// enqueueDedupScript é o enqueue idempotente pelo ID do job: erro
+// ambíguo de rede não duplica via fallback. Retorna 1 enfileirou,
+// 0 duplicado, -1 fila no teto. KEYS: queue, seen.
+// ARGV: dedupID, raw, nowUnix, cap.
+var enqueueDedupScript = redis.NewScript(`
+if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then
+  return 0
+end
+if redis.call('LLEN', KEYS[1]) >= tonumber(ARGV[4]) then
+  return -1
+end
+redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
+redis.call('RPUSH', KEYS[1], ARGV[2])
+return 1
 `)
 
 // channelSpacingScript reserva o próximo slot de espaçamento do canal
@@ -171,6 +221,36 @@ func newChannelPostJobID() string {
 	return hex.EncodeToString(buf)
 }
 
+// stableChannelPostJobID deriva o ID do job do conteúdo (update/
+// canal/mensagem ou álbum): retentativa do enqueue pelo chamador
+// (flush de media group, handler repetido) cai no dedup/seen em
+// vez de duplicar o post com ID novo a cada chamada. Replay de
+// dead-letter continua ganhando ID novo de propósito.
+func stableChannelPostJobID(job channelPostJob) string {
+	if job.MediaGroupID != "" {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("mg:%d:%s", job.channelID(), job.MediaGroupID)))
+		return "mg:" + hex.EncodeToString(sum[:16])
+	}
+	if job.Update.UpdateID != 0 {
+		msgID := 0
+		if job.Update.ChannelPost != nil {
+			msgID = job.Update.ChannelPost.MessageID
+		}
+		sum := sha256.Sum256([]byte(fmt.Sprintf("upd:%d:%d:%d:%s", job.Update.UpdateID, job.channelID(), msgID, job.MessageType)))
+		return "upd:" + hex.EncodeToString(sum[:16])
+	}
+	return newChannelPostJobID()
+}
+
+// legacyClaimID é o identificador do claim de job legado sem ID:
+// hash determinístico do payload cru, o MESMO no heartbeat do
+// dispatcher e no reaper. ID aleatório na retirada fazia o reaper
+// não enxergar o claim e devolver job em processamento.
+func legacyClaimID(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return "raw:" + hex.EncodeToString(sum[:16])
+}
+
 // MessageQueue é a fila de jobs do pipeline (Redis durável + fallback).
 type MessageQueue struct {
 	clientFn    func() *redis.Client
@@ -208,6 +288,16 @@ type MessageQueue struct {
 	// job em processamento sem claim (janela entre BLMOVE e o HSET do
 	// claim, ou crash nessa janela).
 	unclaimedSeen sync.Map // map[string]time.Time (jobID ou hash do raw)
+	// seenMu/lastSeenCleanup: limpeza horária do hash de dedup.
+	seenMu          sync.Mutex
+	lastSeenCleanup time.Time
+	// stopDispatch encerra dispatcher/reaper no shutdown sem
+	// tocar nos jobs já nas lanes; requeueWg rastreia os
+	// requeueAsync para o WaitIdle não fechar no meio deles.
+	stopOnce      sync.Once
+	stopFn        context.CancelFunc
+	requeueWg     sync.WaitGroup
+	requeueActive atomic.Int64
 }
 
 func NewMessageQueue() *MessageQueue {
@@ -278,9 +368,23 @@ func (q *MessageQueue) Start(ctx context.Context) {
 		q.execSem = make(chan struct{}, q.workers)
 		q.dispatchSlots = make(chan struct{}, 1024)
 		q.recoverExpiredClaims(ctx)
-		go q.reaperLoop(ctx)
-		go q.dispatchRedis(ctx)
-		go q.dispatchFallback(ctx)
+		dispatchCtx, cancel := context.WithCancel(ctx)
+		q.stopFn = cancel
+		go q.reaperLoop(dispatchCtx)
+		go q.dispatchRedis(dispatchCtx)
+		go q.dispatchFallback(dispatchCtx)
+	})
+}
+
+// StopDispatch para dispatcher e reaper (shutdown): nenhum job
+// novo sai da fila Redis/fallback para as lanes enquanto o
+// WaitIdle drena os já despachados. Jobs na fila ficam para o
+// próximo boot. Idempotente.
+func (q *MessageQueue) StopDispatch() {
+	q.stopOnce.Do(func() {
+		if q.stopFn != nil {
+			q.stopFn()
+		}
 	})
 }
 
@@ -297,7 +401,6 @@ func (q *MessageQueue) executor() func(ctx context.Context, job channelPostJob) 
 // métrica, como antes.
 func (q *MessageQueue) AddTelegoToQueue(pCtx *ProcessingContextTelego) {
 	job := channelPostJob{
-		ID:            newChannelPostJobID(),
 		Update:        pCtx.Update,
 		MessageType:   pCtx.MessageType,
 		IsMediaGroup:  pCtx.IsMediaGroup,
@@ -305,6 +408,7 @@ func (q *MessageQueue) AddTelegoToQueue(pCtx *ProcessingContextTelego) {
 		GroupMessages: pCtx.GroupMessages,
 		EnqueuedAt:    time.Now().UTC(),
 	}
+	job.ID = stableChannelPostJobID(job)
 	base := pCtx.Ctx
 	if base == nil {
 		base = context.Background()
@@ -319,7 +423,7 @@ func (q *MessageQueue) AddTelegoToQueue(pCtx *ProcessingContextTelego) {
 // do media group só marca processado com true.
 func (q *MessageQueue) enqueueJob(ctx context.Context, job channelPostJob) bool {
 	if job.ID == "" {
-		job.ID = newChannelPostJobID()
+		job.ID = stableChannelPostJobID(job)
 	}
 	if job.EnqueuedAt.IsZero() {
 		job.EnqueuedAt = time.Now().UTC()
@@ -356,20 +460,36 @@ func (q *MessageQueue) untrackFallback(job channelPostJob) {
 func (q *MessageQueue) enqueue(ctx context.Context, job channelPostJob) bool {
 	if client := q.client(); client != nil {
 		if raw, err := json.Marshal(job); err == nil {
-			// Teto aproximado (corrida entre instâncias pode passar um
-			// pouco): preserva o descarte por fila cheia de antes e
-			// protege a memória do Redis.
-			if n, err := client.LLen(ctx, ChannelPostQueueKey).Result(); err == nil && n >= channelPostQueueCap {
-				metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "dropped_queue_full"})
-				logger.BotCtx(ctx, "⚠️ Fila cheia (%d), descartando mensagem Telego", n)
-				return false
-			}
-			if err := client.RPush(ctx, ChannelPostQueueKey, raw).Err(); err == nil {
+			res, serr := enqueueDedupScript.Run(ctx, client,
+				[]string{ChannelPostQueueKey, ChannelPostSeenKey},
+				job.ID, raw, time.Now().Unix(), channelPostQueueCap).Int64()
+			switch {
+			case serr == nil && res == 1:
 				metrics.Inc("channelpost_enqueue_total", "Jobs do pipeline channelPost enfileirados por backend.", metrics.Labels{"backend": "redis"})
 				logger.BotCtx(ctx, "📥 Mensagem Telego adicionada à fila durável")
 				return true
-			} else {
-				logger.WarnCtx(ctx, "BOT", "ChannelPost: Redis falhou no enqueue (%v), usando fila em memória", err)
+			case serr == nil && res == 0:
+				// Mesmo ID já enfileirado: não duplica.
+				metrics.Inc("channelpost_enqueue_total", "Jobs do pipeline channelPost enfileirados por backend.", metrics.Labels{"backend": "duplicate"})
+				return true
+			case serr == nil && res == -1:
+				metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "dropped_queue_full"})
+				logger.BotCtx(ctx, "⚠️ Fila cheia (%d), descartando mensagem Telego", channelPostQueueCap)
+				return false
+			default:
+				// Erro ambíguo: só cai no fallback se o dedup
+				// comprovar que não enfileirou; sem como verificar,
+				// não duplica (retorna false).
+				seen, verr := client.HExists(ctx, ChannelPostSeenKey, job.ID).Result()
+				if verr == nil && seen {
+					metrics.Inc("channelpost_enqueue_total", "Jobs do pipeline channelPost enfileirados por backend.", metrics.Labels{"backend": "redis"})
+					return true
+				}
+				if verr != nil {
+					logger.ErrorCtx(ctx, "BOT", "ChannelPost: enqueue ambíguo e sem como verificar (%v / %v)", serr, verr)
+					return false
+				}
+				logger.WarnCtx(ctx, "BOT", "ChannelPost: Redis falhou no enqueue (%v), usando fila em memória", serr)
 			}
 		} else {
 			logger.WarnCtx(ctx, "BOT", "ChannelPost: erro ao serializar job (%v), usando fila em memória", err)
@@ -504,9 +624,11 @@ func (q *MessageQueue) laneFor(channelID int64) *channelLane {
 func (q *MessageQueue) laneLoop(channelID int64, lane *channelLane) {
 	for lj := range lane.queue {
 		lj.timings.laneWait = time.Since(lj.dispatched)
-		q.execSem <- struct{}{}
+		// O semáforo global é adquirido dentro do processJob, DEPOIS
+		// do lock distribuído do canal: esperar lock de outro
+		// processo não segura slot de execução (auditoria: espera de
+		// lock segurava o semáforo e famintava os outros canais).
 		q.processJob(context.Background(), lj)
-		<-q.execSem
 		<-q.dispatchSlots
 		q.lanesMu.Lock()
 		lane.refs--
@@ -570,6 +692,13 @@ func (q *MessageQueue) dispatchFallback(ctx context.Context) {
 			select {
 			case q.dispatchSlots <- struct{}{}:
 			case <-ctx.Done():
+				// Shutdown com job na mão: devolve ao fallback
+				// em vez de perder o job só-em-memória.
+				select {
+				case q.fallback <- job:
+				default:
+					logger.ErrorCtx(ctx, "BOT", "ChannelPost: shutdown com fallback cheio, job do canal %d perdido", job.channelID())
+				}
 				return
 			}
 			lane := q.laneFor(job.channelID())
@@ -589,14 +718,26 @@ func (q *MessageQueue) dispatchRedisJob(ctx context.Context, client *redis.Clien
 		pipe.Expire(ctx, ChannelPostDeadKey, channelPostDeadTTL)
 		pipe.LRem(ctx, ChannelPostProcessingKey, 1, raw)
 		if _, err := pipe.Exec(ctx); err != nil {
-			logger.ErrorCtx(ctx, "BOT", "ChannelPost: erro ao gravar job inválido na dead-letter (fica em processing): %v", err)
-			<-q.dispatchSlots
-			return
+			// Ambíguo: se já está na dead-letter, o ack do pipeline
+			// pode ter saído junto; senão fica em processing.
+			if found, verr := listContains(ctx, client, ChannelPostDeadKey, raw); verr != nil || !found {
+				logger.ErrorCtx(ctx, "BOT", "ChannelPost: erro ao gravar job inválido na dead-letter (fica em processing): %v", err)
+				<-q.dispatchSlots
+				return
+			}
+			_ = client.LRem(ctx, ChannelPostProcessingKey, 1, raw).Err()
 		}
 		metrics.Inc("channelpost_dead_letter_total", "Jobs do pipeline channelPost movidos para dead-letter.", nil)
 		metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "error"})
 		<-q.dispatchSlots
 		return
+	}
+	if job.ID == "" {
+		// Job legado sem ID: claim pelo hash determinístico do
+		// payload, o mesmo que o reaper deriva — ID aleatório
+		// aqui era invisível para o reaper, que devolvia o job
+		// em processamento e duplicava o post.
+		job.ID = legacyClaimID(raw)
 	}
 	timings := &jobTimings{}
 	claimStart := time.Now()
@@ -715,6 +856,11 @@ func (q *MessageQueue) handleFailure(ctx context.Context, client *redis.Client, 
 			if payload, err := json.Marshal(job); err == nil {
 				deadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				ok := pushChannelPostDead(deadCtx, client, string(payload))
+				if !ok {
+					if found, verr := listContains(deadCtx, client, ChannelPostDeadKey, string(payload)); verr == nil && found {
+						ok = true
+					}
+				}
 				cancel()
 				if !ok {
 					logger.ErrorCtx(ctx, "BOT", "ChannelPost: erro ao gravar dead-letter (job mantido em processing)")
@@ -737,28 +883,99 @@ func (q *MessageQueue) handleFailure(ctx context.Context, client *redis.Client, 
 
 	metrics.Inc("channelpost_retries_total", "Jobs do pipeline channelPost reenfileirados apos falha.", nil)
 	if client != nil {
-		if payload, err := json.Marshal(job); err == nil {
-			requeueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			err := client.RPush(requeueCtx, ChannelPostQueueKey, payload).Err()
-			cancel()
-			if err == nil {
-				q.ack(ctx, client, raw, job, claim)
-				return
-			} else {
-				logger.WarnCtx(ctx, "BOT", "ChannelPost: erro ao reenfileirar (%v), usando memória", err)
-			}
+		requeueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		ok := q.pushRequeue(requeueCtx, client, job)
+		cancel()
+		if ok {
+			q.ack(ctx, client, raw, job, claim)
+			return
 		}
+		logger.WarnCtx(ctx, "BOT", "ChannelPost: erro ao reenfileirar, usando memória")
 	}
 	q.trackFallback(job)
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
 	select {
 	case q.fallback <- job:
 		q.ack(ctx, client, raw, job, claim)
-	default:
-		// Fallback cheio e Redis fora: mantém em processing para a
-		// recuperação por claim expirado devolver à fila.
+	case <-timer.C:
 		q.untrackFallback(job)
-		logger.ErrorCtx(ctx, "BOT", "ChannelPost: fallback cheio no requeue, job do canal %d mantido em processing", job.channelID())
+		if raw != "" {
+			// Fallback cheio e Redis fora: mantém em processing para
+			// a recuperação por claim expirado devolver à fila.
+			logger.ErrorCtx(ctx, "BOT", "ChannelPost: fallback cheio no requeue, job do canal %d mantido em processing", job.channelID())
+			return
+		}
+		// Job só em memória: sem processing para recuperar, retenta
+		// em background em vez de descartar logando "mantido".
+		logger.WarnCtx(ctx, "BOT", "ChannelPost: fallback cheio no requeue do job do canal %d, retentando em background", job.channelID())
+		q.requeueWg.Add(1)
+		q.requeueActive.Add(1)
+		go func() {
+			defer q.requeueWg.Done()
+			defer q.requeueActive.Add(-1)
+			q.requeueAsync(job)
+		}()
 	}
+}
+
+// pushRequeue grava o job de volta na fila via dedup por tentativa:
+// erro ambíguo não duplica via fallback. True = está na fila.
+func (q *MessageQueue) pushRequeue(ctx context.Context, client *redis.Client, job channelPostJob) bool {
+	payload, err := json.Marshal(job)
+	if err != nil {
+		return false
+	}
+	dedupID := fmt.Sprintf("%s#r%d", job.ID, job.Attempts)
+	res, serr := enqueueDedupScript.Run(ctx, client,
+		[]string{ChannelPostQueueKey, ChannelPostSeenKey},
+		dedupID, payload, time.Now().Unix(), channelPostQueueCap).Int64()
+	if serr == nil {
+		return res >= 0
+	}
+	seen, verr := client.HExists(ctx, ChannelPostSeenKey, dedupID).Result()
+	return verr == nil && seen
+}
+
+// requeueAsyncTimeout é o prazo da retentativa em background
+// (variável para teste).
+var requeueAsyncTimeout = 10 * time.Minute
+
+// requeueAsync retenta gravar o job (Redis ou fallback) por até
+// 10min. Só para job sem cópia em processing.
+func (q *MessageQueue) requeueAsync(job channelPostJob) {
+	deadline := time.Now().Add(requeueAsyncTimeout)
+	for time.Now().Before(deadline) {
+		if client := q.client(); client != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ok := q.pushRequeue(ctx, client, job)
+			cancel()
+			if ok {
+				return
+			}
+		}
+		q.trackFallback(job)
+		select {
+		case q.fallback <- job:
+			return
+		default:
+			q.untrackFallback(job)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	logger.ErrorCtx(context.Background(), "BOT", "ChannelPost: requeue em background desistiu do job do canal %d após 10min", job.channelID())
+}
+
+// listContains diz se o payload exato está na lista (LPOS).
+func listContains(ctx context.Context, client *redis.Client, key, raw string) (bool, error) {
+	_, err := client.LPos(ctx, key, raw, redis.LPosArgs{}).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // channelPostClaim é o claim de um job em processamento, com token de
@@ -769,11 +986,27 @@ type channelPostClaim struct {
 	token  string
 	done   chan struct{}
 	once   sync.Once
+	// mu serializa beat em andamento com release/queueRelease:
+	// beat que começou antes do release não recria o claim
+	// depois do HDEL (script com cur == false gravava de novo).
+	mu       sync.Mutex
+	released bool
 }
 
+// Heartbeat assume claim expirado (auditoria A8, como no
+// broadcast): job recuperado registra o claim novo em vez de o
+// reaper devolver de novo. ARGV: jobID, "token:", "token:unix",
+// nowUnix, leaseSegundos.
 var channelPostClaimHeartbeatScript = redis.NewScript(`
 local cur = redis.call("HGET", KEYS[1], ARGV[1])
 if cur == false or string.sub(cur, 1, string.len(ARGV[2])) == ARGV[2] then
+  redis.call("HSET", KEYS[1], ARGV[1], ARGV[3])
+  return 1
+end
+local tsStr = string.match(cur, ":(%d+)$")
+local ts = nil
+if tsStr then ts = tonumber(tsStr) else ts = tonumber(cur) end
+if ts == nil or (tonumber(ARGV[4]) - ts) > tonumber(ARGV[5]) then
   redis.call("HSET", KEYS[1], ARGV[1], ARGV[3])
   return 1
 end
@@ -795,10 +1028,20 @@ var channelPostClaimReleaseScript = redis.NewScript(channelPostClaimReleaseSrc)
 func (q *MessageQueue) startClaimHeartbeat(ctx context.Context, client *redis.Client, jobID string) *channelPostClaim {
 	claim := &channelPostClaim{client: client, jobID: jobID, token: newChannelPostJobID(), done: make(chan struct{})}
 	beat := func() {
+		claim.mu.Lock()
+		defer claim.mu.Unlock()
+		if claim.released {
+			return
+		}
 		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		value := claim.token + ":" + strconv.FormatInt(time.Now().Unix(), 10)
-		if err := channelPostClaimHeartbeatScript.Run(hctx, client, []string{ChannelPostClaimsKey}, jobID, claim.token+":", value).Err(); err != nil {
+		now := time.Now()
+		value := claim.token + ":" + strconv.FormatInt(now.Unix(), 10)
+		leaseSecs := int64(q.claimLease / time.Second)
+		if leaseSecs < 1 {
+			leaseSecs = 1
+		}
+		if err := channelPostClaimHeartbeatScript.Run(hctx, client, []string{ChannelPostClaimsKey}, jobID, claim.token+":", value, now.Unix(), leaseSecs).Err(); err != nil {
 			logger.WarnCtx(ctx, "BOT", "ChannelPost: erro ao registrar claim do job %s: %v", jobID, err)
 		}
 	}
@@ -826,6 +1069,9 @@ func (q *MessageQueue) startClaimHeartbeat(ctx context.Context, client *redis.Cl
 // Idempotente (ack e defer do processJob podem chamar os dois).
 func (cl *channelPostClaim) release(ctx context.Context) {
 	cl.once.Do(func() {
+		cl.mu.Lock()
+		defer cl.mu.Unlock()
+		cl.released = true
 		close(cl.done)
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -837,6 +1083,9 @@ func (cl *channelPostClaim) release(ctx context.Context) {
 // chamador (finalize/ack num round-trip só). Idempotente como release.
 func (cl *channelPostClaim) queueRelease(pipe redis.Pipeliner) {
 	cl.once.Do(func() {
+		cl.mu.Lock()
+		defer cl.mu.Unlock()
+		cl.released = true
 		close(cl.done)
 		// Eval (não EVALSHA): script em pipeline não tem fallback NOSCRIPT.
 		pipe.Eval(context.Background(), channelPostClaimReleaseSrc, []string{ChannelPostClaimsKey}, cl.jobID, cl.token+":")
@@ -891,43 +1140,54 @@ func (q *MessageQueue) recoverExpiredClaims(ctx context.Context) {
 			ID string `json:"id"`
 		}
 		_ = json.Unmarshal([]byte(raw), &head)
-		seenKey := head.ID
-		if seenKey == "" {
-			seenKey = "raw:" + raw
+		claimID := head.ID
+		if claimID == "" {
+			claimID = legacyClaimID(raw)
 		}
+		seenKey := claimID
 		seen[seenKey] = true
 
 		expired := false
-		if head.ID != "" {
-			claimRaw, err := client.HGet(ctx, ChannelPostClaimsKey, head.ID).Result()
-			switch {
-			case err == nil:
-				expired = channelPostClaimExpired(claimRaw, now, q.claimLease)
-				q.unclaimedSeen.Delete(seenKey)
-			case errors.Is(err, redis.Nil):
-				expired = q.unclaimedExpired(seenKey, now)
-			default:
-				continue // Redis falhou na leitura: não mexe
-			}
-		} else {
+		claimRaw, err := client.HGet(ctx, ChannelPostClaimsKey, claimID).Result()
+		switch {
+		case err == nil:
+			expired = channelPostClaimExpired(claimRaw, now, q.claimLease)
+			q.unclaimedSeen.Delete(seenKey)
+		case errors.Is(err, redis.Nil):
 			expired = q.unclaimedExpired(seenKey, now)
+		default:
+			continue // Redis falhou na leitura: não mexe
 		}
 		if !expired {
 			continue
 		}
-		// Move atômico processing -> fila (B3): sem janela em que o
-		// job não está em lista nenhuma, e só um reaper move.
+		// Job legado sem ID ganha ID na recuperação (A8).
+		rawNew := raw
+		if head.ID == "" {
+			var job channelPostJob
+			if json.Unmarshal([]byte(raw), &job) == nil {
+				job.ID = newChannelPostJobID()
+				if payload, merr := json.Marshal(job); merr == nil {
+					rawNew = string(payload)
+				}
+			}
+		}
+		// Move atômico processing -> fila (B3/A7): sem janela em que
+		// o job não está em lista nenhuma, claim reconferido no
+		// script e só um reaper move.
+		leaseSecs := int64(q.claimLease / time.Second)
+		if leaseSecs < 1 {
+			leaseSecs = 1
+		}
 		moved, err := moveProcessingToQueueScript.Run(ctx, client,
-			[]string{ChannelPostProcessingKey, ChannelPostQueueKey}, raw).Int64()
+			[]string{ChannelPostProcessingKey, ChannelPostQueueKey, ChannelPostClaimsKey},
+			raw, rawNew, claimID, now.Unix(), leaseSecs).Int64()
 		if err != nil {
 			logger.ErrorCtx(ctx, "BOT", "ChannelPost: erro ao devolver job abandonado pra fila: %v", err)
 			continue
 		}
 		if moved == 0 {
-			continue // outro reaper ganhou, ou o job terminou agora
-		}
-		if head.ID != "" {
-			_ = client.HDel(ctx, ChannelPostClaimsKey, head.ID).Err()
+			continue // claim reviveu, outro reaper ganhou, ou o job terminou agora
 		}
 		q.unclaimedSeen.Delete(seenKey)
 		recovered++
@@ -951,6 +1211,7 @@ func (q *MessageQueue) recoverExpiredClaims(ctx context.Context) {
 		}
 	}
 	q.cleanupLocalState(now)
+	q.cleanupSeen(ctx, client)
 	if recovered > 0 {
 		metrics.Add("channelpost_recovered_total", "Jobs do pipeline channelPost recuperados de processamento abandonado.", float64(recovered), nil)
 		logger.BotCtx(ctx, "ChannelPost: %d job(s) recuperados de processamento abandonado", recovered)
@@ -979,6 +1240,29 @@ func channelPostClaimExpired(claimRaw string, now time.Time, lease time.Duration
 		return true // claim ilegível não protege o job
 	}
 	return now.Sub(time.Unix(ts, 0)) > lease
+}
+
+// cleanupSeen apaga IDs de dedup velhos (>7 dias) no máximo 1x/hora.
+func (q *MessageQueue) cleanupSeen(ctx context.Context, client *redis.Client) {
+	q.seenMu.Lock()
+	if time.Since(q.lastSeenCleanup) < time.Hour {
+		q.seenMu.Unlock()
+		return
+	}
+	q.lastSeenCleanup = time.Now()
+	q.seenMu.Unlock()
+
+	cutoff := time.Now().Add(-7 * 24 * time.Hour).Unix()
+	iter := client.HScan(ctx, ChannelPostSeenKey, 0, "", 500).Iterator()
+	for iter.Next(ctx) {
+		id := iter.Val()
+		if !iter.Next(ctx) {
+			break
+		}
+		if ts, err := strconv.ParseInt(iter.Val(), 10, 64); err == nil && ts < cutoff {
+			_ = client.HDel(ctx, ChannelPostSeenKey, id).Err()
+		}
+	}
 }
 
 // cleanupLocalState encolhe os sync.Map históricos: lastProcess velho
@@ -1031,8 +1315,10 @@ func (q *MessageQueue) replayDead(ctx context.Context, limit int) (int, error) {
 		limit = 100
 	}
 	replayed := 0
-	for i := 0; i < limit; i++ {
-		raw, err := client.LPop(ctx, ChannelPostDeadKey).Result()
+	// Teto de iterações: cabeça mudando sem parar (replay
+	// concorrente) não vira loop infinito.
+	for i, guard := 0, 0; i < limit && guard < limit*3+10; i, guard = i+1, guard+1 {
+		raw, err := client.LIndex(ctx, ChannelPostDeadKey, 0).Result()
 		if errors.Is(err, redis.Nil) {
 			break
 		}
@@ -1040,22 +1326,37 @@ func (q *MessageQueue) replayDead(ctx context.Context, limit int) (int, error) {
 			return replayed, err
 		}
 		var job channelPostJob
+		payload := ""
 		if err := json.Unmarshal([]byte(raw), &job); err != nil {
 			logger.WarnCtx(ctx, "BOT", "ChannelPost: dead-letter ilegível descartada no replay: %v", err)
-			continue
+		} else {
+			job.ID = newChannelPostJobID()
+			job.Attempts = 0
+			job.EnqueuedAt = time.Now().UTC()
+			rawNew, merr := json.Marshal(job)
+			if merr != nil {
+				continue
+			}
+			payload = string(rawNew)
 		}
-		job.ID = newChannelPostJobID()
-		job.Attempts = 0
-		job.EnqueuedAt = time.Now().UTC()
-		payload, err := json.Marshal(job)
+		moved, err := replayDeadScript.Run(ctx, client,
+			[]string{ChannelPostDeadKey, ChannelPostQueueKey}, raw, payload).Int64()
 		if err != nil {
-			continue
-		}
-		if err := client.RPush(ctx, ChannelPostQueueKey, payload).Err(); err != nil {
-			_ = client.LPush(ctx, ChannelPostDeadKey, raw).Err()
+			if payload != "" {
+				if found, verr := listContains(ctx, client, ChannelPostQueueKey, payload); verr == nil && found {
+					replayed++
+					continue
+				}
+			}
 			return replayed, err
 		}
-		replayed++
+		if moved == 0 {
+			i-- // cabeça mudou (replay concorrente)
+			continue
+		}
+		if payload != "" {
+			replayed++
+		}
 	}
 	if replayed > 0 {
 		metrics.Add("channelpost_dead_replayed_total", "Jobs do pipeline channelPost replayados da dead-letter.", float64(replayed), nil)
@@ -1091,6 +1392,8 @@ func (q *MessageQueue) runWithChannelLock(ctx context.Context, client *redis.Cli
 
 	channelID := job.channelID()
 	if channelID == 0 {
+		releaseSem := q.acquireExecSem()
+		defer releaseSem()
 		execStart := time.Now()
 		err = q.executor()(ctx, job)
 		timings.execute = time.Since(execStart)
@@ -1100,26 +1403,16 @@ func (q *MessageQueue) runWithChannelLock(ctx context.Context, client *redis.Cli
 		return err
 	}
 
-	var distLock *cache.DistLock
-	if client != nil {
-		waitStart := time.Now()
-		lock, acquired, lockErr := cache.AcquireDistLockWithClient(ctx, client,
-			fmt.Sprintf("channelpost:lock:%d:v1", channelID), channelLockTTL, channelLockMaxWait)
-		timings.distWait = time.Since(waitStart)
-		switch {
-		case lockErr != nil:
-			// Fail-open justificado: travar o bot porque o Redis caiu é
-			// pior que perder a serialização entre instâncias; a lane
-			// local continua serializando esta instância.
-			metrics.Inc("channelpost_lock_fail_open_total", "Jobs executados sem lock distribuido de canal (Redis fora ou espera esgotada).", nil)
-			logger.WarnCtx(ctx, "BOT", "ChannelPost: lock distribuído do canal %d indisponível (%v), seguindo com lane local", channelID, lockErr)
-		case !acquired:
-			metrics.Inc("channelpost_lock_fail_open_total", "Jobs executados sem lock distribuido de canal (Redis fora ou espera esgotada).", nil)
-			logger.WarnCtx(ctx, "BOT", "ChannelPost: espera pelo lock do canal %d esgotada, seguindo sem lock distribuído", channelID)
-		default:
-			distLock = lock
-		}
-	}
+	// Lock distribuído × semáforo global sem segurar um esperando
+	// o outro por tempo longo: semáforo primeiro e lock com espera
+	// curta; se o lock está com outra instância, solta o semáforo,
+	// espera o lock e só então pega o semáforo de novo. Antes o
+	// lock era segurado durante toda a espera pelo semáforo (e o
+	// spacing já reservado), travando o canal nas outras
+	// instâncias; na ordem inversa, a espera de lock de até
+	// channelLockMaxWait famintava os outros canais.
+	distLock, releaseSem := q.acquireLockAndSem(ctx, client, channelID, timings)
+	defer releaseSem()
 
 	spacingStart := time.Now()
 	q.applyChannelSpacing(ctx, client, channelID)
@@ -1144,6 +1437,16 @@ func (q *MessageQueue) runWithChannelLock(ctx context.Context, client *redis.Cli
 		timings.lockRelease = time.Since(releaseStart)
 	}
 	return err
+}
+
+// acquireExecSem pega um slot do teto global de execuções e
+// devolve a liberação (no-op se o semáforo não foi montado).
+func (q *MessageQueue) acquireExecSem() func() {
+	if q.execSem == nil {
+		return func() {}
+	}
+	q.execSem <- struct{}{}
+	return func() { <-q.execSem }
 }
 
 type rawJobKey struct{}
@@ -1246,4 +1549,43 @@ func (q *MessageQueue) executePipelineJob(ctx context.Context, job channelPostJo
 		return errSkipJob
 	}
 	return nil
+}
+
+// channelLockShortWait é a espera pelo lock distribuído segurando
+// slot do semáforo global; passou disso, solta o slot e espera o
+// lock sem famintar os outros canais.
+const channelLockShortWait = 2 * time.Second
+
+// acquireLockAndSem pega semáforo global + lock distribuído do
+// canal sem segurar um esperando o outro por tempo longo (ver
+// runWithChannelLock). Fail-open do lock como antes: Redis fora
+// ou espera esgotada executa só com a lane local, com métrica.
+func (q *MessageQueue) acquireLockAndSem(ctx context.Context, client *redis.Client, channelID int64, timings *jobTimings) (*cache.DistLock, func()) {
+	releaseSem := q.acquireExecSem()
+	if client == nil {
+		return nil, releaseSem
+	}
+	lockKey := fmt.Sprintf("channelpost:lock:%d:v1", channelID)
+	waitStart := time.Now()
+	lock, acquired, lockErr := cache.AcquireDistLockWithClient(ctx, client, lockKey, channelLockTTL, channelLockShortWait)
+	if lockErr == nil && !acquired {
+		// Lock com outra instância: solta o semáforo enquanto
+		// espera o lock de verdade.
+		releaseSem()
+		lock, acquired, lockErr = cache.AcquireDistLockWithClient(ctx, client, lockKey, channelLockTTL, channelLockMaxWait)
+		releaseSem = q.acquireExecSem()
+	}
+	timings.distWait = time.Since(waitStart)
+	switch {
+	case lockErr != nil:
+		metrics.Inc("channelpost_lock_fail_open_total", "Jobs executados sem lock distribuido de canal (Redis fora ou espera esgotada).", nil)
+		logger.WarnCtx(ctx, "BOT", "ChannelPost: lock distribuído do canal %d indisponível (%v), seguindo com lane local", channelID, lockErr)
+		return nil, releaseSem
+	case !acquired:
+		metrics.Inc("channelpost_lock_fail_open_total", "Jobs executados sem lock distribuido de canal (Redis fora ou espera esgotada).", nil)
+		logger.WarnCtx(ctx, "BOT", "ChannelPost: espera pelo lock do canal %d esgotada, seguindo sem lock distribuído", channelID)
+		return nil, releaseSem
+	default:
+		return lock, releaseSem
+	}
 }

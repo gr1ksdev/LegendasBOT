@@ -23,8 +23,8 @@ function ensureSuccess<T>(res: ApiResponse<T> | null, fallback: string): void {
   if (res && res.success === false) throw new Error(res.message || fallback);
 }
 
-export async function fetchTemplates(): Promise<UserCaptionTemplate[]> {
-  const res = (await apiFetch("/api/me/templates")) as ApiResponse<
+export async function fetchTemplates(signal?: AbortSignal): Promise<UserCaptionTemplate[]> {
+  const res = (await apiFetch("/api/me/templates", { signal })) as ApiResponse<
     UserCaptionTemplate[]
   > | null;
   ensureSuccess(res, "Erro ao carregar os templates");

@@ -1,4 +1,4 @@
-import { ApiError, apiFetch } from "./client";
+import { ApiError, apiFetch, csrfToken, fetchWithTimeout, invalidateApiCache } from "./client";
 import type {
   AdminOverview,
   AuditResult,
@@ -82,11 +82,6 @@ export interface LogsFilters {
   offset?: number;
 }
 
-const csrfToken = (): string => {
-  const match = document.cookie.match(/(?:^|; )csrf_token=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : "";
-};
-
 interface Envelope<T> {
   success: boolean;
   message?: string;
@@ -101,8 +96,8 @@ async function unwrap<T>(promise: Promise<Envelope<T> | null>, fallback: string)
   return body.data;
 }
 
-export function fetchAdminOverview(): Promise<AdminOverview> {
-  return unwrap(apiFetch("/api/admin/overview"), "Erro ao carregar o painel");
+export function fetchAdminOverview(signal?: AbortSignal): Promise<AdminOverview> {
+  return unwrap(apiFetch("/api/admin/overview", { signal }), "Erro ao carregar o painel");
 }
 
 export function toggleUserAdmin(userId: number): Promise<{ isAdmin: boolean }> {
@@ -139,12 +134,13 @@ export async function sendAdminNotice(
   const form = new FormData();
   form.append("payload", JSON.stringify(payload));
   form.append("media", media, media.name);
-  const response = await fetch("/api/admin/notice", {
+  const response = await fetchWithTimeout("/api/admin/notice", {
     method: "POST",
     credentials: "include",
     headers: { "X-CSRF-Token": csrfToken(), "Idempotency-Key": idempotencyKey },
     body: form,
-  });
+    timeoutMs: 120_000,
+  }).finally(invalidateApiCache);
   const body = (await response.json().catch(() => null)) as Envelope<NoticeResult> | null;
   if (!response.ok || !body?.success || !body.data) {
     throw new ApiError(body?.message || `Erro ao enviar o broadcast (${response.status})`, response.status);
@@ -160,8 +156,12 @@ export interface AuditScan {
 
 /** Varredura checkbot: fetch direto porque o apiFetch não expõe
  * os headers (inconclusivos vêm no X-Audit-Unknown-Count). */
-export async function fetchAuditCheckbot(): Promise<AuditScan> {
-  const response = await fetch("/api/admin/audit/checkbot", { credentials: "include" });
+export async function fetchAuditCheckbot(signal?: AbortSignal): Promise<AuditScan> {
+  const response = await fetchWithTimeout("/api/admin/audit/checkbot", {
+    credentials: "include",
+    signal,
+    timeoutMs: 120_000,
+  });
   const body = (await response.json().catch(() => null)) as Envelope<AuditResult[]> | null;
   if (!response.ok || !body?.success) {
     throw new ApiError(body?.message || `Erro na varredura (${response.status})`, response.status);
@@ -180,7 +180,7 @@ export function bulkDeleteChannels(userId: number, channelIds: number[]): Promis
   );
 }
 
-export function fetchAdminLogs(filters: LogsFilters): Promise<ChannelEventListResult> {
+export function fetchAdminLogs(filters: LogsFilters, signal?: AbortSignal): Promise<ChannelEventListResult> {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
     if (value !== undefined && value !== null && String(value).trim() !== "") {
@@ -189,7 +189,7 @@ export function fetchAdminLogs(filters: LogsFilters): Promise<ChannelEventListRe
   }
   const qs = params.toString();
   return unwrap(
-    apiFetch(`/api/admin/logs${qs ? `?${qs}` : ""}`),
+    apiFetch(`/api/admin/logs${qs ? `?${qs}` : ""}`, { signal }),
     "Erro ao carregar os logs",
   );
 }
@@ -209,9 +209,13 @@ export function updateAdminConfig(payload: UpdateConfigRequest): Promise<ServerC
   );
 }
 
-export function fetchDeadLetters(queue: DeadLetterQueue, limit = 50): Promise<DeadLetterList> {
+export function fetchDeadLetters(
+  queue: DeadLetterQueue,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<DeadLetterList> {
   return unwrap(
-    apiFetch(`/api/admin/dead-letters?queue=${queue}&limit=${limit}`),
+    apiFetch(`/api/admin/dead-letters?queue=${queue}&limit=${limit}`, { signal }),
     "Erro ao carregar as dead-letters",
   );
 }
@@ -236,8 +240,11 @@ export function replayDeadLetters(
   );
 }
 
-export function fetchMonitoringSummary(): Promise<MonitoringSummary> {
-  return unwrap(apiFetch("/api/admin/monitoring/summary"), "Erro ao carregar o monitoramento");
+export function fetchMonitoringSummary(signal?: AbortSignal): Promise<MonitoringSummary> {
+  return unwrap(
+    apiFetch("/api/admin/monitoring/summary", { signal }),
+    "Erro ao carregar o monitoramento",
+  );
 }
 
 export function fetchAdminAlerts(): Promise<AdminAlerts> {
@@ -259,11 +266,12 @@ export function fetchBackupStatus(): Promise<BackupStatus> {
  * sem R2 devolve o arquivo como download (headers X-Backup-*) —
  * aqui vira object URL para o clique de download da tela. */
 export async function generateBackup(): Promise<BackupResult> {
-  const response = await fetch("/api/admin/backup", {
+  const response = await fetchWithTimeout("/api/admin/backup", {
     method: "POST",
     credentials: "include",
     headers: { "X-CSRF-Token": csrfToken() },
-  });
+    timeoutMs: 120_000,
+  }).finally(invalidateApiCache);
   const sizeHeader = response.headers.get("X-Backup-Size-Bytes");
   if (response.ok && sizeHeader) {
     const blob = await response.blob();

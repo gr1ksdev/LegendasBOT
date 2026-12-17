@@ -171,6 +171,7 @@ export function ChannelOverview({
   onOpenTemplates,
   onDisconnect,
   disconnecting,
+  isOwner = true,
 }: {
   channel: ChannelDTO;
   schedules: ScheduleDTO[];
@@ -181,6 +182,9 @@ export function ChannelOverview({
   onOpenTemplates: () => void;
   onDisconnect: () => void;
   disconnecting: boolean;
+  /** Falso quando um admin abre canal de outro dono: sem ação
+   * destrutiva de posse (desconectar) na tela. */
+  isOwner?: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [tplCount, setTplCount] = useState<number | null>(null);
@@ -192,17 +196,13 @@ export function ChannelOverview({
   const hasSchedules = schedules.some((item) => item.channelId === channel.id);
 
   useEffect(() => {
-    let alive = true;
-    fetchTemplates()
-      .then((list) => {
-        if (alive) setTplCount(list.length);
-      })
+    const controller = new AbortController();
+    fetchTemplates(controller.signal)
+      .then((list) => setTplCount(list.length))
       .catch(() => {
         // Contagem é complementar: mantém "…" se a API falhar.
       });
-    return () => {
-      alive = false;
-    };
+    return () => controller.abort();
   }, []);
 
   const summaries = [
@@ -333,13 +333,20 @@ export function ChannelOverview({
         ))}
       </div>
 
-      <button
-        type="button"
-        onClick={() => setConfirming(true)}
-        className="mt-2 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-full bg-[var(--error-bg)] font-extrabold text-[var(--error-text)]"
-      >
-        <LogOut size={19} /> Desconectar canal
-      </button>
+      {isOwner ? (
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          className="mt-2 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-full bg-[var(--error-bg)] font-extrabold text-[var(--error-text)]"
+        >
+          <LogOut size={19} /> Desconectar canal
+        </button>
+      ) : (
+        <p className="mt-2 rounded-[var(--radius)] bg-[var(--surface)] px-4 py-3 text-sm font-semibold leading-relaxed text-[var(--dim)] shadow-sm">
+          Canal de outro usuário, aberto pelo Painel Admin. Desconectar e transferir
+          posse só aparecem para o dono do canal.
+        </p>
+      )}
 
       {confirming && (
         <div

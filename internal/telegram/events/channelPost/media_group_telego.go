@@ -336,6 +336,10 @@ type MediaGroupTelego struct {
 type MediaGroupManagerTelego struct {
 	groups          sync.Map // string -> *MediaGroupTelego
 	processedGroups sync.Map // string -> ProcessedGroup
+	// done encerra a goroutine de limpeza no shutdown (antes era
+	// eterna, sem como parar).
+	done     chan struct{}
+	stopOnce sync.Once
 }
 
 var globalMediaGroupManagerTelego *MediaGroupManagerTelego
@@ -343,16 +347,38 @@ var onceTelego sync.Once
 
 func GetMediaGroupManagerTelego() *MediaGroupManagerTelego {
 	onceTelego.Do(func() {
-		globalMediaGroupManagerTelego = &MediaGroupManagerTelego{}
+		globalMediaGroupManagerTelego = &MediaGroupManagerTelego{done: make(chan struct{})}
 		go globalMediaGroupManagerTelego.cleanupRoutine()
 	})
 	return globalMediaGroupManagerTelego
 }
 
+// Stop encerra a goroutine de limpeza (idempotente).
+func (mgm *MediaGroupManagerTelego) Stop() {
+	mgm.stopOnce.Do(func() {
+		if mgm.done != nil {
+			close(mgm.done)
+		}
+	})
+}
+
+// StopMediaGroupCleanup para a limpeza do manager global no
+// shutdown, sem criá-lo se nunca foi usado.
+func StopMediaGroupCleanup() {
+	if globalMediaGroupManagerTelego != nil {
+		globalMediaGroupManagerTelego.Stop()
+	}
+}
+
 func (mgm *MediaGroupManagerTelego) cleanupRoutine() {
 	ticker := time.NewTicker(CleanupTimeout)
 	defer ticker.Stop()
-	for range ticker.C {
+	for {
+		select {
+		case <-mgm.done:
+			return
+		case <-ticker.C:
+		}
 		now := time.Now()
 		mgm.processedGroups.Range(func(key, value interface{}) bool {
 			if group, ok := value.(ProcessedGroup); ok {

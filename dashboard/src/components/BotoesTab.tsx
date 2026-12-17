@@ -606,6 +606,7 @@ export function DimensionControl({
 
 interface DragState {
   id: string;
+  pointerId: number;
   startX: number;
   startY: number;
   x: number;
@@ -620,6 +621,7 @@ interface DragState {
 }
 
 interface VoteDragState {
+  pointerId: number;
   startX: number;
   startY: number;
   x: number;
@@ -680,10 +682,14 @@ export function ButtonGrid({
   // (vale em qualquer altura da janela e com rolagem) e grabX/
   // grabY preservam o ponto exato onde o dedo pegou o botão.
   const onPointerDown = (event: React.PointerEvent<HTMLButtonElement>, button: DraftButton) => {
+    // Multi-toque: segundo dedo não rouba nem corrompe o arrasto.
+    if (dragRef.current) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
     const state: DragState = {
       id: button.buttonId,
+      pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       x: event.clientX,
@@ -703,7 +709,7 @@ export function ButtonGrid({
 
   const onPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
     const current = dragRef.current;
-    if (!current) return;
+    if (!current || event.pointerId !== current.pointerId) return;
     const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
     const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
     const next = {
@@ -721,6 +727,7 @@ export function ButtonGrid({
 
   const onPointerUp = (event: React.PointerEvent<HTMLButtonElement>, button: DraftButton) => {
     const current = dragRef.current;
+    if (!current || event.pointerId !== current.pointerId) return;
     dragRef.current = null;
     setDrag(null);
     setOverKey(null);
@@ -737,8 +744,9 @@ export function ButtonGrid({
     onMove(button.buttonId, x, y);
   };
 
-  const onPointerCancel = () => {
-    if (dragRef.current?.active) suppressClickUntilRef.current = Date.now() + 400;
+  const onPointerCancel = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (!dragRef.current || event.pointerId !== dragRef.current.pointerId) return;
+    if (dragRef.current.active) suppressClickUntilRef.current = Date.now() + 400;
     dragRef.current = null;
     setDrag(null);
     setOverKey(null);
@@ -770,7 +778,7 @@ export function ButtonGrid({
 
   const voteMove = (event: PointerEvent) => {
     const current = voteDragRef.current;
-    if (!current) return;
+    if (!current || event.pointerId !== current.pointerId) return;
     const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
     const sheet = gridRef.current?.closest(".bs-sheet")?.getBoundingClientRect();
     const next = {
@@ -794,6 +802,7 @@ export function ButtonGrid({
 
   const voteUp = (event: PointerEvent) => {
     const current = voteDragRef.current;
+    if (!current || event.pointerId !== current.pointerId) return;
     voteDragRef.current = null;
     setVoteDrag(null);
     if (!current || !current.active) return;
@@ -805,8 +814,9 @@ export function ButtonGrid({
     }
   };
 
-  const voteCancel = () => {
+  const voteCancel = (event: PointerEvent) => {
     const current = voteDragRef.current;
+    if (!current || event.pointerId !== current.pointerId) return;
     voteDragRef.current = null;
     setVoteDrag(null);
     if (current?.active && current.fromPos !== stripPosRef.current) {
@@ -816,11 +826,13 @@ export function ButtonGrid({
   };
 
   const onVotePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (voteDragRef.current) return;
     if (event.button !== undefined && event.button > 0) return;
     stripPosRef.current = stripPos;
     const rect = event.currentTarget.getBoundingClientRect();
     const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
     const state: VoteDragState = {
+      pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       x: event.clientX,
@@ -840,16 +852,18 @@ export function ButtonGrid({
      * pra baixo morre no meio do caminho. */
     const winMove = (ev: PointerEvent) => voteMove(ev);
     const winUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== state.pointerId) return;
       window.removeEventListener("pointermove", winMove);
       window.removeEventListener("pointerup", winUp);
       window.removeEventListener("pointercancel", winCancel);
       voteUp(ev);
     };
-    const winCancel = () => {
+    const winCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== state.pointerId) return;
       window.removeEventListener("pointermove", winMove);
       window.removeEventListener("pointerup", winUp);
       window.removeEventListener("pointercancel", winCancel);
-      voteCancel();
+      voteCancel(ev);
     };
     window.addEventListener("pointermove", winMove);
     window.addEventListener("pointerup", winUp);
@@ -940,7 +954,29 @@ export function ButtonGrid({
           key={key}
           type="button"
           data-cell={key}
-          aria-label={`Botão ${button.nameButton}. Toque para editar, arraste para mover.`}
+          aria-label={`Botão ${button.nameButton}, coluna ${x + 1}, linha ${y + 1}. Enter edita, setas movem.`}
+          onClick={(e) => {
+            // Clique de teclado (Enter/Espaço) tem detail 0; o de
+            // toque já foi tratado no pointerup.
+            if (e.detail === 0) onEdit(button);
+          }}
+          onKeyDown={(e) => {
+            const delta =
+              e.key === "ArrowLeft"
+                ? [-1, 0]
+                : e.key === "ArrowRight"
+                  ? [1, 0]
+                  : e.key === "ArrowUp"
+                    ? [0, -1]
+                    : e.key === "ArrowDown"
+                      ? [0, 1]
+                      : null;
+            if (!delta) return;
+            e.preventDefault();
+            const nx = Math.max(0, Math.min(cols - 1, x + delta[0]));
+            const ny = Math.max(0, Math.min(rows - 1, y + delta[1]));
+            if (nx !== x || ny !== y) onMove(button.buttonId, nx, ny);
+          }}
           onPointerDown={(e) => onPointerDown(e, button)}
           onPointerMove={onPointerMove}
           onPointerUp={(e) => onPointerUp(e, button)}

@@ -161,7 +161,7 @@ func TestAutoDeleteCASMarkDeletedAndFailed(t *testing.T) {
 	_ = repo.Create(ctx, item)
 
 	// Primeiro MarkDeleted deve funcionar
-	err := repo.MarkDeleted(ctx, item.ID, now)
+	_, err := repo.MarkDeleted(ctx, item.ID, now)
 	if err != nil {
 		t.Fatalf("MarkDeleted: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestAutoDeleteCASMarkDeletedAndFailed(t *testing.T) {
 	}
 
 	// Segundo MarkDeleted ou MarkFailed no mesmo item não deve quebrar
-	err = repo.MarkFailed(ctx, item.ID, "algum erro")
+	_, err = repo.MarkFailed(ctx, item.ID, "algum erro")
 	if err != nil {
 		t.Fatalf("MarkFailed: %v", err)
 	}

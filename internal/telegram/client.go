@@ -42,6 +42,19 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	// lidos na hora do envio. Ligado aqui (composition root)
 	// porque services/container não importam channelPost (ciclo).
 	app.SchedulerService.SetDashboardPostSender(func(ctx context.Context, post *models.ScheduledPost, snap coretypes.DashboardPostSnapshot) (int, error) {
+		// Revalidação na execução: canal transferido depois do
+		// agendamento não recebe post do dono antigo, e dono
+		// blacklistado não publica via agendamento.
+		ownerID, err := app.ChannelService.GetChannelOwnerID(ctx, post.ChannelID)
+		if err != nil {
+			return 0, err
+		}
+		if ownerID != post.OwnerID {
+			return 0, fmt.Errorf("agendamento cancelado na execução: canal %d mudou de dono", post.ChannelID)
+		}
+		if owner, uerr := app.UserService.GetUserByID(ctx, post.OwnerID); uerr == nil && owner.IsBlacklisted {
+			return 0, fmt.Errorf("agendamento cancelado na execução: dono %d na blacklist", post.OwnerID)
+		}
 		channel, err := app.ChannelService.GetChannelWithRelations(ctx, post.ChannelID)
 		if err != nil {
 			return 0, err
@@ -69,7 +82,14 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	}
 
 	// Custom HTTP Handler for Webhook
-	webhookHandler := newWebhookHandler(config.TelegramWebhookSecret, updates, cache.GetRedisClient)
+	webhookHandler := newWebhookHandler(config.TelegramWebhookSecret, updates, cache.GetRedisClient, botInfo.ID)
+
+	// Polling: dedup como middleware mais externo, claim DEPOIS
+	// do handler (ver pollingDedupMiddleware). Webhook mantém o
+	// claim antes do aceite no handler HTTP.
+	if config.Mode != config.ModeWebhook {
+		bh.Use(pollingDedupMiddleware(cache.GetRedisClient, botInfo.ID))
+	}
 
 	// Load Handlers
 	LoadHandlersTelegoWithBH(bh, app)
@@ -77,6 +97,7 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 	cleanupFunc := func() {
 		logger.BotCtx(ctx, "🧹 Encerrando bot handler do Telegram...")
 		bh.Stop()
+		channelpost.StopMediaGroupCleanup()
 	}
 
 	webhookUrl := config.WebhookURL // derivada de APP_URL + "/webhook" quando MODE=webhook
@@ -143,6 +164,9 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 						logger.BotCtx(ctx, "📥 LongPolling recebeu ChannelPost #%d do canal %d",
 							u.ChannelPost.MessageID, u.ChannelPost.Chat.ID)
 					}
+					// Dedup do polling é no middleware (claim após
+					// o handler): claim aqui, antes de processar,
+					// perdia o update em crash/panic do handler.
 					select {
 					case updates <- u:
 					case <-ctx.Done():
@@ -161,7 +185,7 @@ func StartBot(ctx context.Context, db *gorm.DB) (http.Handler, *telego.Bot, *con
 // newWebhookHandler valida o secret, deduplica por update_id no Redis
 // (retry do Telegram não processa 2x) e enfileira o update. Dedup é
 // fail-open: sem Redis ou com erro, processa normalmente.
-func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func() *redis.Client) http.Handler {
+func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func() *redis.Client, botID int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if secret == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get(telego.WebhookSecretTokenHeader)), []byte(secret)) != 1 {
 			metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "rejected_secret"})
@@ -197,27 +221,13 @@ func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func
 		metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "received"})
 		updCtx := logger.WithUpdateID(r.Context(), int64(update.UpdateID))
 
-		// Dedup: SET NX com TTL de 24h por update_id.
-		var dedupClient *redis.Client
-		var dedupKey string
-		if redisFn != nil && update.UpdateID != 0 {
-			if client := redisFn(); client != nil {
-				key := fmt.Sprintf("webhook:seen:%d", update.UpdateID)
-				ok, err := client.SetNX(r.Context(), key, "1", 24*time.Hour).Result()
-				switch {
-				case err != nil:
-					metrics.Inc("webhook_dedup_errors_total", "Erros do dedup de webhook (fail-open).", nil)
-					logger.Warn("BOT", "Dedup de webhook indisponível (fail-open): %v", err)
-				case !ok:
-					// Retry do Telegram de update já aceito: confirma sem reprocessar.
-					metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "duplicate"})
-					logger.WarnCtx(updCtx, "BOT", "Update duplicado descartado (dedup)")
-					w.WriteHeader(http.StatusOK)
-					return
-				default:
-					dedupClient, dedupKey = client, key
-				}
-			}
+		duplicate, release := claimUpdate(r.Context(), redisFn, botID, update.UpdateID)
+		if duplicate {
+			// Retry do Telegram de update já aceito: confirma sem reprocessar.
+			metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "duplicate"})
+			logger.WarnCtx(updCtx, "BOT", "Update duplicado descartado (dedup)")
+			w.WriteHeader(http.StatusOK)
+			return
 		}
 
 		select {
@@ -225,9 +235,7 @@ func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func
 			w.WriteHeader(http.StatusOK)
 		default:
 			// Não aceitamos o update: libera o dedup pro retry do Telegram valer.
-			if dedupClient != nil {
-				_ = dedupClient.Del(context.WithoutCancel(r.Context()), dedupKey).Err()
-			}
+			release()
 			metrics.Inc("webhook_updates_total", "Updates de webhook recebidos por resultado.", metrics.Labels{"result": "rejected_full"})
 			metrics.RecordAuthFailure("webhook", "queue_full")
 			logger.WarnCtx(updCtx, "BOT", "Webhook recusado: fila de updates cheia")
@@ -236,4 +244,79 @@ func newWebhookHandler(secret string, updates chan<- telego.Update, redisFn func
 		}
 		logger.BotCtx(updCtx, "✅ Webhook processado com sucesso")
 	})
+}
+
+// claimUpdate deduplica update por (bot, update_id) no Redis
+// (SET NX, TTL 24h) — webhook e polling usam a mesma chave, então
+// trocar de modo ou rodar dois bots no mesmo Redis não mistura
+// updates. Fail-open sem Redis/erro. O release libera a chave
+// quando o update NÃO foi aceito (fila cheia/shutdown), para a
+// reentrega valer. Crash após o aceite continua at-most-once para
+// handlers genéricos (o canal posta pela fila durável própria).
+func claimUpdate(ctx context.Context, redisFn func() *redis.Client, botID int64, updateID int) (duplicate bool, release func()) {
+	release = func() {}
+	if redisFn == nil || updateID == 0 {
+		return false, release
+	}
+	client := redisFn()
+	if client == nil {
+		return false, release
+	}
+	key := fmt.Sprintf("update:seen:%d:%d", botID, updateID)
+	ok, err := client.SetNX(ctx, key, "1", 24*time.Hour).Result()
+	if err != nil {
+		metrics.Inc("webhook_dedup_errors_total", "Erros do dedup de update (fail-open).", nil)
+		logger.Warn("BOT", "Dedup de update indisponível (fail-open): %v", err)
+		return false, release
+	}
+	if !ok {
+		return true, release
+	}
+	release = func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = client.Del(rctx, key).Err()
+	}
+	return false, release
+}
+
+// pollingDedupMiddleware deduplica update do polling com claim
+// DEPOIS do handler: confere a chave antes (update já processado
+// é pulado) e só grava o claim quando o handler termina sem erro.
+// Crash/panic no handler não queima o update — na reentrega
+// (offset não confirmado) ele processa de novo, at-least-once.
+// O claim-antes antigo perdia o update nesses casos. Panic vira
+// erro no RecoverMiddleware (interno a este), então err != nil
+// cobre panic também. Fail-open sem Redis/erro, como o webhook.
+func pollingDedupMiddleware(redisFn func() *redis.Client, botID int64) telegohandler.Handler {
+	return func(ctx *telegohandler.Context, update telego.Update) error {
+		if redisFn == nil || update.UpdateID == 0 {
+			return ctx.Next(update)
+		}
+		client := redisFn()
+		if client == nil {
+			return ctx.Next(update)
+		}
+		key := fmt.Sprintf("update:seen:%d:%d", botID, update.UpdateID)
+		seen, err := client.Exists(ctx.Context(), key).Result()
+		if err != nil {
+			metrics.Inc("webhook_dedup_errors_total", "Erros do dedup de update (fail-open).", nil)
+			logger.Warn("BOT", "Dedup de update indisponível (fail-open): %v", err)
+			return ctx.Next(update)
+		}
+		if seen > 0 {
+			logger.WarnCtx(logger.WithUpdateID(ctx.Context(), int64(update.UpdateID)), "BOT", "Update duplicado descartado no polling (dedup)")
+			return nil
+		}
+		if err := ctx.Next(update); err != nil {
+			return err
+		}
+		claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx.Context()), 5*time.Second)
+		defer cancel()
+		if err := client.SetNX(claimCtx, key, "1", 24*time.Hour).Err(); err != nil {
+			metrics.Inc("webhook_dedup_errors_total", "Erros do dedup de update (fail-open).", nil)
+			logger.Warn("BOT", "Falha ao gravar claim do update %d (pode reprocessar em reentrega): %v", update.UpdateID, err)
+		}
+		return nil
+	}
 }

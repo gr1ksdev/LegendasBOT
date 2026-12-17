@@ -154,7 +154,7 @@ export function AdminBroadcast({
   const delMin = delMode === "none" ? 0 : delMode === "custom" ? delCustomMin : Number(delMode);
   const delValid =
     delMode !== "custom" ||
-    (delCustomMin > 0 && (parseInt(delMinutes, 10) || 0) <= 59 && (!includesUsers || delCustomMin <= 2880));
+    (delCustomMin > 0 && (parseInt(delMinutes, 10) || 0) <= 59 && (!includesUsers || delCustomMin <= 2820));
   const delAt = delMin > 0 ? new Date(Date.now() + delMin * 60000) : null;
   const delWhen = delAt
     ? (delAt.toDateString() === new Date().toDateString()
@@ -598,7 +598,7 @@ export function AdminBroadcast({
           </div>
           <p className="adm-hint">
             {includesUsers
-              ? "No privado, o Telegram só permite apagar a mensagem do bot em até 48h — esse é o limite para este público."
+              ? "No privado, o Telegram só permite apagar a mensagem do bot em até 48h — com margem de segurança, o limite para este público é 47h."
               : "Só canais: onde o bot é admin, a exclusão pode passar de 48h."}
           </p>
           {delMode === "custom" && (
@@ -632,8 +632,8 @@ export function AdminBroadcast({
               </div>
               {!delValid && (
                 <p className="adm-error-box" style={{ marginTop: 12 }}>
-                  {includesUsers && delCustomMin > 2880
-                    ? "Este público inclui usuários no privado: o limite é 48h."
+                  {includesUsers && delCustomMin > 2820
+                    ? "Este público inclui usuários no privado: o limite é 47h (margem das 48h do Telegram)."
                     : "Informe um tempo válido (minutos de 0 a 59)."}
                 </p>
               )}

@@ -193,7 +193,7 @@ func TestAutoDeleteClaimSingleAndRecoverStale(t *testing.T) {
 		t.Fatalf("claim após recover: claimed=%v err=%v", claimed, err)
 	}
 	// MarkDeleted aceita a partir de processing.
-	if err := repo.MarkDeleted(ctx, item.ID, time.Now()); err != nil {
+	if _, err := repo.MarkDeleted(ctx, item.ID, time.Now()); err != nil {
 		t.Fatalf("mark deleted: %v", err)
 	}
 	got, _ = repo.GetByID(ctx, item.ID)

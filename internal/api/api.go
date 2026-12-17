@@ -109,9 +109,14 @@ func StartApi(ctx context.Context, app *container.AppContainer, webhookHandler h
 		// precisa caber o download+entrega de mídia de até 20 MiB do
 		// media-proxy (15s cortava em rede lenta).
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		// Read/Write precisam caber upload de mídia de 50 MB em
+		// rede móvel lenta (broadcast/publicação) + staging no
+		// Telegram antes da resposta; 30s cortava upload lento.
+		// Slowloris de header continua fechado pelo
+		// ReadHeaderTimeout e o corpo tem teto (BodyLimit).
+		ReadTimeout:  180 * time.Second,
+		WriteTimeout: 180 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
 
 	serverErrors := make(chan error, 1)

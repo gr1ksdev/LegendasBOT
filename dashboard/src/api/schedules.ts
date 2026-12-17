@@ -69,8 +69,8 @@ function ensureSuccess(res: { success: boolean; message?: string } | null, fallb
 }
 
 /** Todos os agendamentos do usuário (GET /api/schedule). */
-export async function fetchSchedules(): Promise<ScheduleDTO[]> {
-  const res = (await apiFetch("/api/schedule")) as SchedulesResponse;
+export async function fetchSchedules(signal?: AbortSignal): Promise<ScheduleDTO[]> {
+  const res = (await apiFetch("/api/schedule", { signal })) as SchedulesResponse;
   ensureSuccess(res, "Erro ao carregar agendamentos");
   return res.data ?? [];
 }

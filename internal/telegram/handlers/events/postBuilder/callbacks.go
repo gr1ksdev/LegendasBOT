@@ -495,6 +495,7 @@ func CallbackHandlerTelego(c Deps) telegohandler.Handler {
 			c.CacheService.SetPostBuilderState(ctx, userID, *state)
 			showMenuTelego(ctx, chatID, userID, c, state)
 		case "pb-save":
+			state.OwnerID = userID
 			id, err := c.CacheService.SavePostBuilderSession(ctx, *state)
 			if err != nil {
 				logger.ErrorCtx(ctx.Context(), "BOT", "PostBuilder: Error saving session: %v", err)

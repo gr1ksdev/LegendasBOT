@@ -1,15 +1,19 @@
 package types
 
 type CreateScheduleRequest struct {
-	ChannelID     int64  `json:"channelId" binding:"required"`
-	ScheduleType  string `json:"scheduleType" binding:"required,oneof=once daily weekly queue interval"`
-	ScheduleTime  string `json:"scheduleTime"`
-	ScheduledAt   string `json:"scheduledAt"`
-	ScheduleDays  []int  `json:"scheduleDays"`
-	RepeatUntil   string `json:"repeatUntil"`
-	IntervalMin   int    `json:"intervalMin"`
-	WindowStart   string `json:"windowStart"`
-	WindowEnd     string `json:"windowEnd"`
+	ChannelID    int64  `json:"channelId" binding:"required"`
+	ScheduleType string `json:"scheduleType" binding:"required,oneof=once daily weekly queue interval"`
+	ScheduleTime string `json:"scheduleTime"`
+	ScheduledAt  string `json:"scheduledAt"`
+	ScheduleDays []int  `json:"scheduleDays"`
+	RepeatUntil  string `json:"repeatUntil"`
+	IntervalMin  int    `json:"intervalMin"`
+	WindowStart  string `json:"windowStart"`
+	WindowEnd    string `json:"windowEnd"`
+	// QueueGroupID/QueuePosition (tipo queue): vazios = grupo
+	// estável do dono+canal e próxima posição livre.
+	QueueGroupID  string `json:"queueGroupId"`
+	QueuePosition int    `json:"queuePosition"`
 	LoopQueue     bool   `json:"loopQueue"`
 	PinMessage    bool   `json:"pinMessage"`
 	AutoDeleteMin int    `json:"autoDeleteMin"`

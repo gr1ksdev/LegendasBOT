@@ -259,24 +259,21 @@ export function PostComposerSheet({
   // confirmação fiel). Cache por canal enquanto o app viver.
   useEffect(() => {
     if (!open || !channelId || details[channelId]) return;
-    let cancelled = false;
+    const controller = new AbortController();
     setDetailLoading(true);
-    fetchChannel(channelId)
+    fetchChannel(channelId, controller.signal)
       .then((detail) => {
-        if (cancelled) return;
         setDetails((prev) => ({ ...prev, [channelId]: detail.channel }));
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           toast.error(err instanceof Error ? err.message : "Erro ao carregar o canal");
         }
       })
       .finally(() => {
-        if (!cancelled) setDetailLoading(false);
+        if (!controller.signal.aborted) setDetailLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [open, channelId, details]);
 
   // Reações começam pelas do canal; se o usuário já editou, ficam as dele.
@@ -1269,6 +1266,7 @@ type DropTarget =
 
 interface ExtraDrag {
   id: string;
+  pointerId: number;
   startX: number;
   startY: number;
   x: number;
@@ -1426,6 +1424,8 @@ function ExtraButtonsEditor({
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>, extra: ExtraButton) => {
+    if (dragRef.current) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     const rect = event.currentTarget.getBoundingClientRect();
     // Clone fixed dentro da sheet com transform é relativo a ela:
     // compensar a origem da sheet e preservar o ponto de pegada,
@@ -1434,6 +1434,7 @@ function ExtraButtonsEditor({
     const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
     const state: ExtraDrag = {
       id: extra.id,
+      pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       x: event.clientX,
@@ -1454,7 +1455,7 @@ function ExtraButtonsEditor({
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const current = dragRef.current;
-    if (!current) return;
+    if (!current || event.pointerId !== current.pointerId) return;
     const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
     const active = current.active || moved > 10;
     const sheet = event.currentTarget.closest(".bs-sheet")?.getBoundingClientRect();
@@ -1471,8 +1472,9 @@ function ExtraButtonsEditor({
     setDrag(next);
   };
 
-  const onPointerUp = (extra: ExtraButton) => {
+  const onPointerUp = (event: React.PointerEvent<HTMLDivElement>, extra: ExtraButton) => {
     const current = dragRef.current;
+    if (!current || event.pointerId !== current.pointerId) return;
     dragRef.current = null;
     setDrag(null);
     if (!current) return;
@@ -1485,7 +1487,8 @@ function ExtraButtonsEditor({
     if (current.drop && current.drop.type !== "blocked") applyDrop(current.id, current.drop);
   };
 
-  const onPointerCancel = () => {
+  const onPointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current || event.pointerId !== dragRef.current.pointerId) return;
     dragRef.current = null;
     setDrag(null);
   };
@@ -1527,16 +1530,29 @@ function ExtraButtonsEditor({
                       data-extra-id={extra.id}
                       role="button"
                       tabIndex={0}
-                      aria-label={`Botão extra ${extra.name}. Toque para editar, arraste para juntar ou separar.`}
+                      aria-label={`Botão extra ${extra.name}. Enter edita, setas reordenam, arraste para juntar ou separar.`}
                       onPointerDown={(e) => onPointerDown(e, extra)}
                       onPointerMove={onPointerMove}
-                      onPointerUp={() => onPointerUp(extra)}
+                      onPointerUp={(e) => onPointerUp(e, extra)}
                       onPointerCancel={onPointerCancel}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           openEdit(extra);
+                          return;
                         }
+                        // Setas reordenam sem arrastar (acessível).
+                        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                        e.preventDefault();
+                        const flat = [...extras];
+                        const index = flat.findIndex((b) => b.id === extra.id);
+                        const target = index + (e.key === "ArrowLeft" ? -1 : 1);
+                        if (index < 0 || target < 0 || target >= flat.length) return;
+                        const a = flat[index];
+                        const b = flat[target];
+                        flat[index] = { ...b, row: a.row };
+                        flat[target] = { ...a, row: b.row };
+                        onChange(flattenRows(groupExtras(flat)));
                       }}
                       className={`relative flex h-11 min-w-0 flex-1 touch-none select-none items-center rounded-[14px] bg-[var(--surface-soft)] px-8 text-sm font-bold text-[var(--text)] ${
                         isDragging ? "opacity-35" : ""

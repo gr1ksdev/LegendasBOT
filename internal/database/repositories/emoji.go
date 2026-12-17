@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
@@ -120,4 +121,46 @@ func (r *EmojiRepository) TouchEmoji(ctx context.Context, emojiID string, now ti
 	_ = r.db.WithContext(ctx).Model(&models.CustomEmoji{}).
 		Where("emoji_id = ?", emojiID).
 		Update("last_accessed_at", now).Error
+}
+
+// GrantAccessIfUnderLimit concede acesso respeitando o teto por
+// usuário atomicamente: advisory lock por usuário + contagem +
+// inserção na mesma transação. O count-then-grant solto no
+// service estourava o teto sob concorrência (duas requisições
+// contavam 499 e ambas concediam). Acesso já existente devolve
+// true sem contar de novo; teto atingido devolve false.
+func (r *EmojiRepository) GrantAccessIfUnderLimit(ctx context.Context, userID int64, emojiID string, limit int) (bool, error) {
+	granted := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := AdvisoryLock(tx, fmt.Sprintf("emoji-access:user:%d", userID)); err != nil {
+			return err
+		}
+		var existing int64
+		if err := tx.Model(&models.UserEmojiAccess{}).
+			Where("user_id = ? AND emoji_id = ?", userID, emojiID).Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing > 0 {
+			granted = true
+			return nil
+		}
+		var count int64
+		if err := tx.Model(&models.UserEmojiAccess{}).
+			Where("user_id = ?", userID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count >= int64(limit) {
+			return nil
+		}
+		access := models.UserEmojiAccess{UserID: userID, EmojiID: emojiID}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}, {Name: "emoji_id"}},
+			DoNothing: true,
+		}).Create(&access).Error; err != nil {
+			return err
+		}
+		granted = true
+		return nil
+	})
+	return granted, err
 }

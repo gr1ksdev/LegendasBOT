@@ -102,23 +102,15 @@ func (s *EmojiService) TextContainsEmoji(text string) bool {
 // FetchForUser é o método principal para o endpoint público.
 // Concede acesso ao usuário, baixa via Bot API se não existir, e retorna o emoji.
 func (s *EmojiService) FetchForUser(ctx context.Context, userID int64, emojiID string) (*models.CustomEmoji, error) {
-	// 1. Teto por usuário: acesso novo acima do teto é recusado
-	// antes de conceder/baixar qualquer coisa.
-	hasAccess, err := s.repo.HasAccess(ctx, userID, emojiID)
+	// 1. Teto por usuário atômico (lock + contagem + concessão
+	// na mesma transação): count-then-grant solto estourava o
+	// teto sob concorrência.
+	granted, err := s.repo.GrantAccessIfUnderLimit(ctx, userID, emojiID, maxEmojiAccessPerUser)
 	if err != nil {
-		return nil, fmt.Errorf("has access: %w", err)
+		return nil, fmt.Errorf("grant access: %w", err)
 	}
-	if !hasAccess {
-		count, err := s.repo.CountUserEmojiAccess(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("count access: %w", err)
-		}
-		if count >= maxEmojiAccessPerUser {
-			return nil, fmt.Errorf("limite de emojis por usuário atingido (%d)", maxEmojiAccessPerUser)
-		}
-		if err := s.repo.GrantAccess(ctx, userID, emojiID); err != nil {
-			return nil, fmt.Errorf("grant access: %w", err)
-		}
+	if !granted {
+		return nil, fmt.Errorf("limite de emojis por usuário atingido (%d)", maxEmojiAccessPerUser)
 	}
 
 	// 2. Busca no banco
@@ -149,8 +141,15 @@ func (s *EmojiService) FetchForUser(ctx context.Context, userID int64, emojiID s
 	return download, nil
 }
 
+// emojiDownloadSem limita downloads em background simultâneos
+// (auditoria: EnsureEmojisForText disparava uma goroutine por emoji
+// sem teto, furando também o teto de acesso por usuário).
+var emojiDownloadSem = make(chan struct{}, 4)
+
 // EnsureEmojisForText garante que todos os emojis mencionados no texto
-// estejam baixados e que o usuário tenha acesso a eles.
+// estejam baixados e que o usuário tenha acesso a eles. Respeita o
+// mesmo teto de acesso do FetchForUser e limita os downloads em
+// background (semáforo + mutex por emoji, sem baixar o mesmo 2x).
 func (s *EmojiService) EnsureEmojisForText(ctx context.Context, userID int64, text string) error {
 	ids := s.ExtractEmojiIDs(text)
 	if len(ids) == 0 {
@@ -161,8 +160,14 @@ func (s *EmojiService) EnsureEmojisForText(ctx context.Context, userID int64, te
 	}
 
 	for _, id := range ids {
-		if err := s.repo.GrantAccess(ctx, userID, id); err != nil {
-			logger.WarnCtx(ctx, "EMOJI", "GrantAccess error (user=%d, emoji=%s): %v", userID, id, err)
+		// Concessão atômica com teto (mesmo caminho do
+		// FetchForUser); erro/teto só pula este emoji.
+		granted, gerr := s.repo.GrantAccessIfUnderLimit(ctx, userID, id, maxEmojiAccessPerUser)
+		if gerr != nil {
+			logger.WarnCtx(ctx, "EMOJI", "GrantAccess error (user=%d, emoji=%s): %v", userID, id, gerr)
+			continue
+		}
+		if !granted {
 			continue
 		}
 
@@ -175,12 +180,25 @@ func (s *EmojiService) EnsureEmojisForText(ctx context.Context, userID int64, te
 			continue
 		}
 
-		// Download em background
+		// Download em background, com teto de concorrência; se o
+		// semáforo estiver cheio, o emoji baixa sob demanda depois
+		// (FetchForUser) em vez de empilhar goroutines.
+		select {
+		case emojiDownloadSem <- struct{}{}:
+		default:
+			continue
+		}
 		go func(eid string) {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer func() { <-emojiDownloadSem }()
+			unlock := s.lockEmojiDownload(eid)
+			defer unlock()
+			bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 			defer cancel()
+			if existing, _ := s.repo.GetEmoji(bgCtx, eid); existing != nil {
+				return
+			}
 			if _, err := s.downloadAndSave(bgCtx, eid); err != nil {
-				logger.WarnCtx(ctx, "EMOJI", "Background download failed (emoji=%s): %v", eid, err)
+				logger.WarnCtx(ctx, "EMOJI", "Background download failed (emoji=%s): %s", eid, logger.RedactErr(err))
 			} else {
 				logger.InfoCtx(ctx, "EMOJI", "Downloaded emoji %s via Bot API", eid)
 			}
@@ -274,7 +292,7 @@ func (s *EmojiService) downloadFile(ctx context.Context, filePath string) ([]byt
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("montar download do Telegram: %s", logger.RedactErr(err))
 	}
 
 	// User-Agent realista para evitar bloqueios
@@ -282,7 +300,9 @@ func (s *EmojiService) downloadFile(ctx context.Context, filePath string) ([]byt
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, err
+		// A11: o erro de transporte carrega a URL com o token do
+		// bot; sanitiza na origem para nenhum log/resposta vazar.
+		return nil, fmt.Errorf("download do Telegram: %s", logger.RedactErr(err))
 	}
 	defer resp.Body.Close()
 

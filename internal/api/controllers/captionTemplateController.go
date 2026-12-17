@@ -46,10 +46,13 @@ func (ctrl *CaptionTemplateController) Save(ctx *gin.Context) {
 	for _, cc := range channel.CustomCaptions {
 		var buttons []types.CaptionButtonSnapshot
 		for _, b := range cc.Buttons {
+			posX, posY := b.PositionX, b.PositionY
 			buttons = append(buttons, types.CaptionButtonSnapshot{
 				NameButton: b.NameButton,
 				ButtonURL:  b.ButtonURL,
 				Style:      b.Style,
+				PositionX:  &posX,
+				PositionY:  &posY,
 			})
 		}
 		customCaptions = append(customCaptions, types.CustomCaptionSnapshot{
@@ -123,7 +126,7 @@ func (ctrl *CaptionTemplateController) Get(ctx *gin.Context) {
 	}
 
 	if tpl.OwnerID != userID.(int64) {
-		ctx.Error(errors.ErrForbidden)
+		ctx.Error(errors.ErrNotFound) // alheio = 404 (sem oráculo de existência)
 		return
 	}
 
@@ -146,7 +149,7 @@ func (ctrl *CaptionTemplateController) Apply(ctx *gin.Context) {
 	}
 
 	if tpl.OwnerID != userID {
-		ctx.Error(errors.ErrForbidden)
+		ctx.Error(errors.ErrNotFound) // alheio = 404 (sem oráculo de existência)
 		return
 	}
 

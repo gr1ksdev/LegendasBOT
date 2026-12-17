@@ -7,9 +7,11 @@ import (
 	"html"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
+	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
@@ -32,7 +34,29 @@ type AdminAlertWatcher struct {
 	appURL  string
 	nowFn   func() time.Time
 	tick    time.Duration
+
+	// Amostras do counter de falhas de envio de broadcast desta
+	// instância (delta na última hora). Outra instância tem as
+	// dela; o cooldown persistente dedupa o alerta entre elas.
+	mu               sync.Mutex
+	broadcastSamples []broadcastFailureSample
+	// broadcastFailuresFn é injetável em teste.
+	broadcastFailuresFn func() float64
 }
+
+type broadcastFailureSample struct {
+	at    time.Time
+	total float64
+}
+
+// minAlertCooldown é o piso do silêncio: config com 0 fazia cada
+// instância alertar a cada tick (claim com notBefore=now sempre
+// vencia). 5min mantém "sem silêncio" útil sem virar spam.
+const minAlertCooldown = 5 * time.Minute
+
+// alertLease é quanto a reserva do claim segura a chave enquanto
+// o envio acontece (confirmação grava o cooldown de verdade).
+const alertLease = 2 * time.Minute
 
 func NewAdminAlertWatcher(repo *repositories.AdminPanelRepository, panel *AdminPanelService, sender AlertSender, ownerID int64, appURL string) *AdminAlertWatcher {
 	return &AdminAlertWatcher{
@@ -80,6 +104,9 @@ func (w *AdminAlertWatcher) EvaluateOnce(ctx context.Context, now time.Time) {
 	}
 	cfg := alertConfigFromModel(cfgModel)
 	cooldown := time.Duration(cfg.SilencioMinutos) * time.Minute
+	if cooldown < minAlertCooldown {
+		cooldown = minAlertCooldown
+	}
 	window := time.Duration(cfg.LimiarMinutos) * time.Minute
 
 	var alerts []alert
@@ -109,6 +136,12 @@ func (w *AdminAlertWatcher) EvaluateOnce(ctx context.Context, now time.Time) {
 				continue
 			}
 			seen[ev.ChannelID] = true
+			// Último evento do canal é a volta do bot: a remoção
+			// antiga não re-alerta (e o fallback de permissão
+			// também fica quieto para esse canal).
+			if ev.EventType == "bot_restored" {
+				continue
+			}
 			what := "foi removido do canal"
 			if ev.EventType == "bot_lost_admin" {
 				what = "perdeu o admin do canal"
@@ -166,12 +199,13 @@ func (w *AdminAlertWatcher) EvaluateOnce(ctx context.Context, now time.Time) {
 		}
 	}
 	if cfg.EnabledBroadcastFalhas {
-		failed := w.recentBroadcastFailures(ctx, now.Add(-time.Hour))
-		if failed >= int64(cfg.LimiarErros) {
+		deleteFailed := w.recentBroadcastFailures(ctx, now.Add(-time.Hour))
+		sendFailed := w.recentBroadcastSendFailures(now)
+		if deleteFailed+sendFailed >= int64(cfg.LimiarErros) {
 			alerts = append(alerts, alert{
 				key: "broadcast_falhas:global",
-				text: fmt.Sprintf("📨 <b>Broadcast com muitas falhas</b>\n<b>%d exclusões automáticas falharam</b> na última hora. Veja o Monitoramento.",
-					failed),
+				text: fmt.Sprintf("📨 <b>Broadcast com muitas falhas</b>\nNa última hora: <b>%d envios falharam</b> e <b>%d exclusões automáticas falharam</b>. Veja o Monitoramento.",
+					sendFailed, deleteFailed),
 			})
 		}
 	}
@@ -202,6 +236,39 @@ func (w *AdminAlertWatcher) recentBroadcastFailures(ctx context.Context, since t
 	return total
 }
 
+// recentBroadcastSendFailures é o delta do counter
+// broadcast_send_attempts_total{result="failed"} desta instância
+// na última hora. A primeira amostra é a linha de base (falhas
+// anteriores à subida não contam; dead-letter cobre o resto).
+func (w *AdminAlertWatcher) recentBroadcastSendFailures(now time.Time) int64 {
+	totalFn := w.broadcastFailuresFn
+	if totalFn == nil {
+		totalFn = func() float64 {
+			return metrics.Value("broadcast_send_attempts_total", metrics.Labels{"result": "failed"})
+		}
+	}
+	total := totalFn()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.broadcastSamples = append(w.broadcastSamples, broadcastFailureSample{at: now, total: total})
+	cutoff := now.Add(-time.Hour)
+	kept := w.broadcastSamples[:0]
+	for _, sample := range w.broadcastSamples {
+		if !sample.at.Before(cutoff) {
+			kept = append(kept, sample)
+		}
+	}
+	w.broadcastSamples = kept
+	if len(kept) == 0 {
+		return 0
+	}
+	delta := total - kept[0].total
+	if delta < 0 {
+		delta = 0
+	}
+	return int64(delta)
+}
+
 // maybeDailySummary envia o resumo de ontem uma vez por dia, no
 // horário configurado (America/Sao_Paulo). A chave por data+horário
 // é o dedup: restart depois do horário não reenvia, mas mudar o
@@ -221,7 +288,8 @@ func (w *AdminAlertWatcher) maybeDailySummary(ctx context.Context, cfg AlertConf
 		return
 	}
 	key := "resumo:" + local.Format("2006-01-02") + ":" + cfg.ResumoHorario
-	claimed, err := w.repo.ClaimAlert(ctx, key, now, now.Add(-24*time.Hour))
+	notBefore := now.Add(-24 * time.Hour)
+	claimed, leaseUntil, err := w.repo.ReserveAlert(ctx, key, now, notBefore, alertLease)
 	if err != nil || !claimed {
 		return
 	}
@@ -229,20 +297,26 @@ func (w *AdminAlertWatcher) maybeDailySummary(ctx context.Context, cfg AlertConf
 	agg, err := w.repo.DayAggregates(ctx, yesterday, yesterday.AddDate(0, 0, 1))
 	if err != nil {
 		logger.WarnCtx(ctx, "ALERTS", "Resumo diário: %v", err)
+		_ = w.repo.ReleaseAlert(ctx, key, leaseUntil, notBefore)
 		return
 	}
 	newChannels, _ := w.repo.NewChannelsBetween(ctx, yesterday, yesterday.AddDate(0, 0, 1))
 	text := fmt.Sprintf("📊 <b>Resumo de ontem</b> (%s)\nPosts: <b>%d</b> · Erros: <b>%d</b> · Canais ativos: <b>%d</b> · Canais novos: <b>%d</b>",
 		yesterday.Format("02/01"), agg.Posts, agg.Errors, agg.ActiveChannels, newChannels)
-	w.send(ctx, alert{key: key, text: text})
+	if err := w.send(ctx, alert{key: key, text: text}); err != nil {
+		_ = w.repo.ReleaseAlert(ctx, key, leaseUntil, notBefore)
+		return
+	}
+	_ = w.repo.ConfirmAlert(ctx, key, leaseUntil, now)
 }
 
-// sendWithCooldown reivindica a chave antes de enviar: quem perde
-// o claim (cooldown ativo ou outra instância) não envia. Se o
-// envio falhar, o cooldown já foi consumido — preferimos perder um
-// alerta a spammar o owner em loop de erro do Telegram.
+// sendWithCooldown reserva a chave com lease, envia e só então
+// confirma o cooldown; falha de envio libera a chave para a
+// próxima rodada (antes o claim consumia o silêncio e o alerta
+// se perdia). Quem perde a reserva não envia.
 func (w *AdminAlertWatcher) sendWithCooldown(ctx context.Context, a alert, now time.Time, cooldown time.Duration) {
-	claimed, err := w.repo.ClaimAlert(ctx, a.key, now, now.Add(-cooldown))
+	notBefore := now.Add(-cooldown)
+	claimed, leaseUntil, err := w.repo.ReserveAlert(ctx, a.key, now, notBefore, alertLease)
 	if err != nil {
 		logger.WarnCtx(ctx, "ALERTS", "Claim %s: %v", a.key, err)
 		return
@@ -250,10 +324,14 @@ func (w *AdminAlertWatcher) sendWithCooldown(ctx context.Context, a alert, now t
 	if !claimed {
 		return
 	}
-	w.send(ctx, a)
+	if err := w.send(ctx, a); err != nil {
+		_ = w.repo.ReleaseAlert(ctx, a.key, leaseUntil, notBefore)
+		return
+	}
+	_ = w.repo.ConfirmAlert(ctx, a.key, leaseUntil, now)
 }
 
-func (w *AdminAlertWatcher) send(ctx context.Context, a alert) {
+func (w *AdminAlertWatcher) send(ctx context.Context, a alert) error {
 	params := &telego.SendMessageParams{
 		ChatID:    telego.ChatID{ID: w.ownerID},
 		Text:      a.text,
@@ -277,7 +355,9 @@ func (w *AdminAlertWatcher) send(ctx context.Context, a alert) {
 	defer cancel()
 	if _, err := w.sender.SendMessage(sendCtx, params); err != nil {
 		logger.WarnCtx(ctx, "ALERTS", "Falha ao alertar owner (%s): %v", a.key, err)
+		return err
 	}
+	return nil
 }
 
 // telegramChannelURL monta o link interno de canal/supergroup

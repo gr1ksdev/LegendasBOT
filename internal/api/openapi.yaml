@@ -495,6 +495,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
       parameters:
       - $ref: '#/components/parameters/TemplateId'
     put:
@@ -877,8 +879,13 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-      description: O conteúdo do post vem da sessão atual do PostBuilder no cache (400 se expirada). Retorna
-        200, não 201. `scheduledAt`/`repeatUntil` em RFC 3339.
+        '409':
+          $ref: '#/components/responses/Conflict'
+      description: 'O conteúdo do post vem da sessão atual do PostBuilder no cache (400 se expirada). Retorna
+        200, não 201. `scheduledAt`/`repeatUntil` em RFC 3339. Tipo `queue`: fila estável do
+        dono+canal, um post por dia no `scheduleTime` na ordem das posições (só a cabeça dispara);
+        `queuePosition` 0/omitida entra no fim, posição ocupada é 409 e `queueGroupId` do cliente
+        é ignorado (o servidor força o grupo do dono+canal). `autoDeleteMin` entre 0 e 43200.'
       requestBody:
         required: true
         content:
@@ -938,8 +945,11 @@ paths:
                     type: string
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+      description: 'Excluir agendamento em processamento é 409.'
       parameters:
       - $ref: '#/components/parameters/ScheduleId'
     patch:
@@ -966,9 +976,13 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
-      description: Aplica apenas os campos presentes. `nextRunAt` em RFC 3339.
+      description: Aplica apenas os campos presentes. `nextRunAt` em RFC 3339. Editar agendamento
+        em processamento/encerrado é 409. `scheduleType` aceita também `queue` (entra no fim da
+        fila do dono+canal); sair de `queue` libera a posição.
       parameters:
       - $ref: '#/components/parameters/ScheduleId'
       requestBody:
@@ -1034,8 +1048,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+      description: 'Transição inválida no estado atual (ex.: retomar enviado/cancelado, pausar em
+        processamento) é 409; status fora do enum é 400.'
       parameters:
       - $ref: '#/components/parameters/ScheduleId'
       requestBody:
@@ -1772,8 +1790,11 @@ paths:
         '401': *id003
         '403': *id004
         '404': *id005
+        '409':
+          $ref: '#/components/responses/Conflict'
       description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
-        Rota literal `layout`; não confundir com `{buttonId}`.
+        Rota literal `layout`; não confundir com `{buttonId}`. Layout parcial colidindo com botão
+        omitido ou referenciando botão inexistente é 409 (nada é gravado).
       parameters:
       - $ref: '#/components/parameters/ChannelId'
       requestBody:
@@ -1832,7 +1853,10 @@ paths:
         '401': *id003
         '403': *id004
         '404': *id005
+        '409':
+          $ref: '#/components/responses/Conflict'
       description: Exige JWT e ser dono do canal ou ter role admin/owner (middleware AuthorizeChannel).
+        Layout conflitante com os botões atuais é 409.
       parameters:
       - $ref: '#/components/parameters/ChannelId'
       - $ref: '#/components/parameters/CaptionId'
@@ -2434,8 +2458,11 @@ paths:
         (responde duplicate=true). Aceita JSON puro ou multipart (campo payload com o JSON de
         NoticeRequest + campo media com foto até 10 MB ou vídeo/arquivo até 50 MB; o arquivo vira
         file_id via staging no chat privado do admin, exigindo /start prévio no bot).
-        deleteAfterMinutes > 0 agenda a exclusão automática de cada mensagem enviada; acima de
-        2880 (48h) só com target channels/channel_ids (limite do Telegram no chat privado).'
+        deleteAfterMinutes > 0 agenda a exclusão automática de cada mensagem enviada; com usuários
+        no alcance o teto é 2820 (47h, margem das 48h do Telegram no chat privado) e acima disso
+        só target channels/channel_ids com canais registrados. A mensagem é validada já montada
+        (prefixo de suporte nos alvos privados + formatação) nos tetos de 4096/1024 visíveis.
+        Falha antes de enfileirar libera a Idempotency-Key para o retry.'
       parameters:
       - name: Idempotency-Key
         in: header
@@ -3041,9 +3068,13 @@ paths:
                         format: date-time
         '401': *id009
         '403': *id010
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
-      description: 'Pacote JSON só com usuários, canais, templates, config, auditoria
+      description: 'Backup já em andamento é 409. Pacote JSON (version/sha256 no arquivo) com
+        usuários, canais, templates, config, permissões, agendamentos, auto-deletes, votos,
+        auditoria
         (channel_events source=admin_audit), resumo diário agregado e retrato das dead-letters.
         Eventos brutos e métricas do Prometheus ficam fora.'
       x-required-role: *id011
@@ -3291,6 +3322,12 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     Forbidden:
       description: Sem permissão (role, dono do canal ou blacklist)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Conflito com o estado atual (transição inválida, posição de fila ocupada, layout desatualizado ou backup em andamento)
       content:
         application/json:
           schema:
@@ -3619,9 +3656,19 @@ components:
         intervalMin: *id014
         windowStart: *id012
         windowEnd: *id012
+        queueGroupId:
+          type: string
+          description: Ignorado no servidor (grupo forçado para o estável do dono+canal); aceito por compatibilidade.
+        queuePosition:
+          type: integer
+          minimum: 0
+          description: Posição na fila (tipo queue); 0/omitida entra no fim, ocupada é 409.
         loopQueue: *id015
         pinMessage: *id015
-        autoDeleteMin: *id014
+        autoDeleteMin:
+          type: integer
+          minimum: 0
+          maximum: 43200
     UpdateScheduleStatusRequest:
       type: object
       required:
@@ -3646,6 +3693,7 @@ components:
           - once
           - daily
           - weekly
+          - queue
           - interval
         scheduledAt: *id012
         weekday:
@@ -3890,8 +3938,9 @@ components:
           type: integer
           minimum: 0
           maximum: 43200
-          description: 'Exclusão automática após o envio (0 = não excluir). Acima de 2880 (48h) só
-            com target channels/channel_ids; com usuários no alcance é 400.'
+          description: 'Exclusão automática após o envio (0 = não excluir). Com usuários no alcance
+            o teto é 2820 (47h, margem das 48h do Telegram no privado); acima disso só
+            target channels/channel_ids com canais registrados, senão 400.'
         buttons:
           type: array
           items:

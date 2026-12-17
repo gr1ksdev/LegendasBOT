@@ -6,6 +6,7 @@ import (
 	"encoding/base32"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -169,8 +170,8 @@ func BuildPostBuilderState(channel *dbmodels.Channel, req coretypes.PublishPostR
 // DeterministicPostBuilderSessionID deriva o id da sessão do
 // conteúdo: mesmo post (payload normalizado + usuário + canal +
 // mídia) gera o mesmo código; qualquer alteração gera código novo.
-// O prefixo "d" + 10 chars base32 (11 no total) não colide com os
-// ids aleatórios de 8 chars do SavePostBuilderSession. mediaKey é
+// O prefixo "d" + 16 chars base32 (80 bits; os 10 antigos eram 50
+// e o código é bearer no inline). mediaKey é
 // o hash do arquivo enviado (upload) ou o file_id, nunca o
 // file_id de um upload novo — ele muda a cada envio e quebraria a
 // estabilidade do código.
@@ -185,7 +186,7 @@ func DeterministicPostBuilderSessionID(userID, channelID int64, req coretypes.Pu
 	}{userID, channelID, req.Normalized(), mediaType, mediaKey, channelMaterial})
 	sum := sha256.Sum256(canonical)
 	encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:])
-	return "d" + strings.ToLower(encoded[:10])
+	return "d" + strings.ToLower(encoded[:16])
 }
 
 // ChannelMaterialForPostBuilder é a parte do canal que entra
@@ -309,4 +310,41 @@ func PublishDashboardSnapshot(ctx context.Context, sender PostSender, channel *d
 	input.MediaFileID = snap.MediaFileID
 	input.MediaKind = snap.MediaType
 	return Publish(ctx, sender, channel, input)
+}
+
+// PostBuilderStateMatches confere se a sessão existente é mesmo o
+// post esperado antes de renovar o TTL e devolver o código: sem
+// isso, colisão/adulteração da chave fazia o código apontar para
+// outro post. MediaFileID é ignorado quando há mídia (o file_id
+// do staging anterior é reaproveitado), mas precisa existir.
+func PostBuilderStateMatches(existing *cache.PostBuilderState, expected cache.PostBuilderState) bool {
+	if existing == nil {
+		return false
+	}
+	if expected.OwnerID != 0 && existing.OwnerID != expected.OwnerID {
+		return false
+	}
+	if expected.ChannelID != 0 && existing.ChannelID != expected.ChannelID {
+		return false
+	}
+	if existing.MediaType != expected.MediaType {
+		return false
+	}
+	if expected.MediaType != "" && existing.MediaFileID == "" {
+		return false
+	}
+	if expected.MediaType == "" && existing.MediaFileID != "" {
+		return false
+	}
+	if existing.Title != expected.Title || existing.Body != expected.Body ||
+		existing.Footer != expected.Footer || existing.Reactions != expected.Reactions {
+		return false
+	}
+	if (existing.ReactionRow == nil) != (expected.ReactionRow == nil) {
+		return false
+	}
+	if existing.ReactionRow != nil && *existing.ReactionRow != *expected.ReactionRow {
+		return false
+	}
+	return reflect.DeepEqual(existing.Buttons, expected.Buttons)
 }

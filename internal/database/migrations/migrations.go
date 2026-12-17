@@ -26,6 +26,7 @@
 package migrations
 
 import (
+	"context"
 	"embed"
 	"fmt"
 	"io/fs"
@@ -33,6 +34,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
@@ -175,10 +177,63 @@ func loadFrom(fsys fs.FS, dialect string) ([]migration, error) {
 	return migrations, nil
 }
 
+// runMu serializa Run dentro do processo; entre instâncias, o
+// Postgres usa advisory lock de sessão (abaixo). SQLite é
+// single-instance por desenho (arquivo local).
+var runMu sync.Mutex
+
+// migrationLockKey é a chave do pg_advisory_lock das migrações.
+const migrationLockKey = 727272
+
+// acquireMigrationLock trava a aplicação de migrações entre
+// instâncias subindo juntas (antes as duas liam "não aplicada" e
+// aplicavam a mesma migração, uma morrendo no meio do boot).
+// Postgres: advisory lock numa conexão dedicada, com espera de até
+// 2min. Outros dialetos: só o mutex do processo.
+func acquireMigrationLock(db *gorm.DB) (release func(), err error) {
+	runMu.Lock()
+	if db.Dialector.Name() != "postgres" {
+		return runMu.Unlock, nil
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		runMu.Unlock()
+		return nil, fmt.Errorf("lock de migração: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		runMu.Unlock()
+		return nil, fmt.Errorf("lock de migração (conexão): %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", migrationLockKey); err != nil {
+		_ = conn.Close()
+		runMu.Unlock()
+		return nil, fmt.Errorf("lock de migração (advisory): %w", err)
+	}
+	return func() {
+		unlockCtx, cancelUnlock := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancelUnlock()
+		_, _ = conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock($1)", migrationLockKey)
+		_ = conn.Close()
+		runMu.Unlock()
+	}, nil
+}
+
 // Run garante schema_migrations, aplica a baseline se ainda não
 // registrada e depois as migrações SQL pendentes, em ordem.
 // Retorna os IDs aplicados nesta chamada (vazio = banco já atualizado).
 func Run(db *gorm.DB) ([]string, error) {
+	release, err := acquireMigrationLock(db)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return runLocked(db)
+}
+
+func runLocked(db *gorm.DB) ([]string, error) {
 	if err := db.AutoMigrate(&models.SchemaMigration{}); err != nil {
 		return nil, fmt.Errorf("auto-migrate schema_migrations: %w", err)
 	}

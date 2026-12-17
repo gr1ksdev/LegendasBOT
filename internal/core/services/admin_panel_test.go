@@ -33,6 +33,8 @@ func setupAdminPanelTest(t *testing.T) (*gorm.DB, *repositories.AdminPanelReposi
 		&models.UserPostTemplate{}, &models.UserCaptionTemplate{}, &models.UserCaptionTemplateButton{},
 		&models.ServerConfig{}, &models.AdminAlertConfig{}, &models.AdminAlertState{},
 		&models.AdminBackupRecord{}, &models.BroadcastBatch{}, &models.AutoDeletePost{},
+		&models.ScheduledPost{}, &models.Vote{}, &models.UserEmojiAccess{}, &models.CustomEmoji{},
+		&models.ChannelEventDailySummary{},
 	)
 	if err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -107,10 +109,11 @@ func TestEssentialBackupExcludesRawEvents(t *testing.T) {
 	seedEvent(t, db, "raw2", -1001, "channel_post", "post_failed", "error", now)
 	seedEvent(t, db, "audit1", 0, "admin_audit", "broadcast_notice", "info", now)
 
-	filename, content, err := svc.BuildEssentialBackup(ctx)
+	filename, content, releaseBackup, err := svc.BuildEssentialBackup(ctx)
 	if err != nil {
 		t.Fatalf("backup: %v", err)
 	}
+	defer releaseBackup()
 	if !strings.HasPrefix(filename, "legendasbot-essencial-") || !strings.HasSuffix(filename, ".json") {
 		t.Fatalf("filename = %s", filename)
 	}
@@ -357,5 +360,42 @@ func TestBroadcastAutoDeleteJob(t *testing.T) {
 	db.Model(&models.ChannelEvent{}).Where("event_type = ?", "broadcast_auto_delete").Count(&count)
 	if count != 1 {
 		t.Fatalf("evento duplicado: %d", count)
+	}
+}
+
+// Guard entre instâncias: lock ocupado em outra instância recusa
+// com ErrBackupInProgress; teto de memória recusa pacote gigante.
+func TestEssentialBackupGuardETeto(t *testing.T) {
+	_, _, svc := setupAdminPanelTest(t)
+	ctx := context.Background()
+	svc.essentialLockFn = func(ctx context.Context) (func(), bool, error) {
+		return nil, false, nil // outra instância é dona
+	}
+	if _, _, _, err := svc.BuildEssentialBackup(ctx); err != ErrBackupInProgress {
+		t.Fatalf("lock de outra instância: err=%v, quer ErrBackupInProgress", err)
+	}
+	// Guard local foi liberado na recusa: com lock livre, monta.
+	released := false
+	svc.essentialLockFn = func(ctx context.Context) (func(), bool, error) {
+		return func() { released = true }, true, nil
+	}
+	_, content, release, err := svc.BuildEssentialBackup(ctx)
+	if err != nil {
+		t.Fatalf("build com lock livre: %v", err)
+	}
+	if len(content) == 0 || release == nil {
+		t.Fatal("pacote vazio ou sem release")
+	}
+	release()
+	if !released {
+		t.Fatal("release não liberou o lock distribuído")
+	}
+	// Teto de memória.
+	oldMax := maxEssentialBackupBytes
+	maxEssentialBackupBytes = 10
+	defer func() { maxEssentialBackupBytes = oldMax }()
+	if _, _, _, err := svc.BuildEssentialBackup(ctx); err == nil ||
+		!errors.Is(err, ErrEssentialBackupTooLarge) {
+		t.Fatalf("acima do teto: err=%v, quer ErrEssentialBackupTooLarge", err)
 	}
 }

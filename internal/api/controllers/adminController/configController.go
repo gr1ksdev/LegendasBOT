@@ -56,7 +56,10 @@ func (ctrl *ConfigController) UpdateConfig(ctx *gin.Context) {
 		return
 	}
 
-	logger.BotCtx(ctx.Request.Context(), "Recebendo atualização de configuração: %+v", body)
+	// Nunca logar o body inteiro: carrega payload do PostBuilder
+	// fixo e legendas globais (conteúdo do owner) para o log.
+	logger.BotCtx(ctx.Request.Context(), "Recebendo atualização de configuração (maintenance=%v forceJoin=%v logRetentionDays=%d)",
+		body.Maintenance, body.ForceJoin, body.LogRetentionDays)
 
 	fixedKey := strings.TrimSpace(body.FixedPostBuilderKey)
 	if fixedKey == "" {

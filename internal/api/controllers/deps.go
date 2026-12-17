@@ -25,6 +25,7 @@ type Deps struct {
 	PostTemplateService        *services.UserPostTemplateService
 	UserCaptionTemplateService *services.UserCaptionTemplateService
 	CacheService               *cache.Service
+	ChannelEventService        *services.ChannelEventService
 }
 
 // NewDeps monta as dependências do pacote a partir do container (composition root).
@@ -44,5 +45,6 @@ func NewDeps(c *container.AppContainer) Deps {
 		PostTemplateService:        c.PostTemplateService,
 		UserCaptionTemplateService: c.UserCaptionTemplateService,
 		CacheService:               c.CacheService,
+		ChannelEventService:        c.ChannelEventService,
 	}
 }

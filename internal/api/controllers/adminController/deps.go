@@ -23,6 +23,9 @@ type Deps struct {
 	CacheService        *cache.Service
 	AdminPanelService   *services.AdminPanelService
 	BackupService       *services.BackupService
+	// AutoDeleteService fecha o lote de exclusão do broadcast
+	// quando o dispatch termina depois das exclusões (A5).
+	AutoDeleteService *services.AutoDeleteService
 	// AdminPanelRepo cria o lote de broadcast com exclusão
 	// automática (broadcast_batches) no dispatch do notice.
 	AdminPanelRepo interface {
@@ -43,6 +46,7 @@ func NewDeps(c *container.AppContainer) Deps {
 		CacheService:        c.CacheService,
 		AdminPanelService:   c.AdminPanelService,
 		BackupService:       c.BackupService,
+		AutoDeleteService:   c.AutoDeleteService,
 		AdminPanelRepo:      repositories.NewAdminPanelRepository(c.DB),
 	}
 }

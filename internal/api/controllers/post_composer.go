@@ -87,9 +87,14 @@ func (ctrl *PostController) PostBuilderCodeController(ctx *gin.Context) {
 		channelpost.ChannelMaterialForPostBuilder(channel, normalized))
 	code := "@" + botUsername + " pb " + sessionID
 
-	// Sessão já existe (post sem alteração): renova o TTL de 24h e
-	// devolve o mesmo código, sem tocar na mídia de novo.
-	if existing, err := ctrl.container.CacheService.GetPostBuilderSession(ctx.Request.Context(), sessionID); err == nil && existing != nil {
+	// Sessão já existe (post sem alteração): confere se o conteúdo
+	// gravado é mesmo este post antes de renovar o TTL e devolver
+	// o código; divergiu (colisão/adulteração), regrava por cima.
+	expected := channelpost.BuildPostBuilderState(channel, normalized, mediaType, "")
+	expected.OwnerID = userID
+	expected.ChannelID = channelID
+	if existing, err := ctrl.container.CacheService.GetPostBuilderSession(ctx.Request.Context(), sessionID); err == nil && existing != nil &&
+		channelpost.PostBuilderStateMatches(existing, expected) {
 		if err := ctrl.container.CacheService.SetPostBuilderSession(ctx.Request.Context(), sessionID, *existing, 24*time.Hour); err != nil {
 			ctx.Error(errors.Internal(err))
 			return
@@ -113,7 +118,8 @@ func (ctrl *PostController) PostBuilderCodeController(ctx *gin.Context) {
 		}
 	}
 
-	state := channelpost.BuildPostBuilderState(channel, normalized, mediaType, mediaFileID)
+	state := expected
+	state.MediaFileID = mediaFileID
 	if err := ctrl.container.CacheService.SetPostBuilderSession(ctx.Request.Context(), sessionID, state, 24*time.Hour); err != nil {
 		ctx.Error(errors.Internal(err))
 		return

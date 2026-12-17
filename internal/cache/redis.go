@@ -164,10 +164,35 @@ func CloseRedis() error {
 	return err
 }
 
+// HealthCheck é o ping do /readyz: usa PeekRedisClient (não disca
+// nem segura o mutex de conexão por até 5s — readyz pendurado em
+// lock era o achado) e cacheia o resultado por 2s para rajada de
+// probes não virar rajada de ping.
+var (
+	healthMu      sync.Mutex
+	healthLastAt  time.Time
+	healthLastErr error
+)
+
 func HealthCheck(ctx context.Context) error {
-	client := GetRedisClient()
-	if client == nil {
-		return redis.Nil
+	healthMu.Lock()
+	if time.Since(healthLastAt) < 2*time.Second && !healthLastAt.IsZero() {
+		err := healthLastErr
+		healthMu.Unlock()
+		return err
 	}
-	return client.Ping(ctx).Err()
+	healthMu.Unlock()
+
+	client := PeekRedisClient()
+	var err error
+	if client == nil {
+		err = redis.Nil
+	} else {
+		err = client.Ping(ctx).Err()
+	}
+	healthMu.Lock()
+	healthLastAt = time.Now()
+	healthLastErr = err
+	healthMu.Unlock()
+	return err
 }

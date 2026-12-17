@@ -43,6 +43,11 @@ type PostBuilderState struct {
 	Step              string              `json:"step"`
 	TemplateSessionID string              `json:"template_session_id,omitempty"`
 	AutoDeleteMin     int                 `json:"auto_delete_min,omitempty"`
+	// OwnerID/ChannelID vinculam a sessão a quem gerou o código:
+	// inline de outro usuário com o código não envia o post
+	// (bearer sem dono). Zero = sessão legada/fixa, sem vínculo.
+	OwnerID   int64 `json:"owner_id,omitempty"`
+	ChannelID int64 `json:"channel_id,omitempty"`
 }
 
 type ScheduleState struct {

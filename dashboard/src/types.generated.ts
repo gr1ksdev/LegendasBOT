@@ -148,6 +148,10 @@ export interface CreateScheduleRequest {
   intervalMin?: number;
   windowStart?: string;
   windowEnd?: string;
+  /** Ignorado no servidor (grupo forçado para o estável do dono+canal); aceito por compatibilidade. */
+  queueGroupId?: string;
+  /** Posição na fila (tipo queue); 0/omitida entra no fim, ocupada é 409. */
+  queuePosition?: number;
   loopQueue?: boolean;
   pinMessage?: boolean;
   autoDeleteMin?: number;
@@ -159,7 +163,7 @@ export interface UpdateScheduleStatusRequest {
 
 /** Edição parcial: scheduleType once/daily/weekly/interval com scheduledAt, scheduleTime, weekday/scheduleDays ou intervalMin/windowStart/windowEnd recalcula o próximo disparo; nextRunAt sozinho só move o próximo disparo (histórico). Responde o ScheduledPost atualizado em data. */
 export interface EditScheduleRequest {
-  scheduleType?: 'once' | 'daily' | 'weekly' | 'interval';
+  scheduleType?: 'once' | 'daily' | 'weekly' | 'queue' | 'interval';
   scheduledAt?: string;
   weekday?: number;
   scheduleDays?: number[];
@@ -271,7 +275,7 @@ export interface NoticeRequest {
   imageUrl?: string;
   /** Com upload multipart o tipo real vem do arquivo e este campo é ignorado. */
   mediaType?: 'photo' | 'video' | 'animation' | 'document';
-  /** Exclusão automática após o envio (0 = não excluir). Acima de 2880 (48h) só com target channels/channel_ids; com usuários no alcance é 400. */
+  /** Exclusão automática após o envio (0 = não excluir). Com usuários no alcance o teto é 2820 (47h, margem das 48h do Telegram no privado); acima disso só target channels/channel_ids com canais registrados, senão 400. */
   deleteAfterMinutes?: number;
   buttons?: NoticeButton[];
 }

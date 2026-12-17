@@ -2,10 +2,12 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/glebarez/sqlite"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
@@ -20,7 +22,7 @@ func TestChannelEventService_DeleteAll(t *testing.T) {
 		t.Fatalf("failed to connect database: %v", err)
 	}
 
-	if err := db.AutoMigrate(&models.ChannelEvent{}); err != nil {
+	if err := db.AutoMigrate(&models.ChannelEvent{}, &models.ChannelEventDailySummary{}); err != nil {
 		t.Fatalf("failed to migrate: %v", err)
 	}
 
@@ -78,7 +80,7 @@ func TestChannelEventService_CleanupOld(t *testing.T) {
 		t.Fatalf("failed to connect database: %v", err)
 	}
 
-	if err := db.AutoMigrate(&models.ChannelEvent{}); err != nil {
+	if err := db.AutoMigrate(&models.ChannelEvent{}, &models.ChannelEventDailySummary{}); err != nil {
 		t.Fatalf("failed to migrate: %v", err)
 	}
 
@@ -283,5 +285,29 @@ func TestChannelEventService_AuditSyncAndShutdownDrains(t *testing.T) {
 	list, _ = svc.ListAdmin(ctx, ChannelEventListFilters{})
 	if list.Total != 2 {
 		t.Fatalf("Record pós-shutdown não deveria gravar, total=%d", list.Total)
+	}
+}
+
+func TestTruncateMetadataJSONValid(t *testing.T) {
+	big := `{"texto":"` + strings.Repeat("áé🎉", 5000) + `"}`
+	out := truncateMetadataJSON(big, maxChannelEventMetadataLen)
+	if len(out) > maxChannelEventMetadataLen {
+		t.Fatalf("metadata acima do teto: %d bytes", len(out))
+	}
+	if !json.Valid([]byte(out)) {
+		t.Fatalf("metadata truncada não é JSON válido: %.80q", out)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["truncated"] != true {
+		t.Fatalf("sem marca de truncamento: %v", decoded["truncated"])
+	}
+	if got := truncateMetadataJSON(`{"a":1}`, 100); got != `{"a":1}` {
+		t.Fatalf("metadata curta alterada: %s", got)
+	}
+	if got := truncateUTF8(strings.Repeat("á", 10), 5); len(got) > 5 || !utf8.ValidString(got) {
+		t.Fatalf("truncateUTF8 partiu rune: %q", got)
 	}
 }

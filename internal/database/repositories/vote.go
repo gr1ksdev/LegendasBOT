@@ -2,6 +2,8 @@ package repositories
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"gorm.io/gorm"
@@ -15,44 +17,52 @@ func NewVoteRepository(db *gorm.DB) *VoteRepository {
 	return &VoteRepository{db: db}
 }
 
-// ToggleVote adds a vote if it doesn't exist, or removes it if it does.
-// Only one emoji can be voted per user per message.
-// Returns true if added, false if removed, and error if any.
-func (r *VoteRepository) ToggleVote(ctx context.Context, chatID int64, messageID int, inlineMessageID string, userID int64, emoji string) (bool, int64, error) {
+func voteMessageKey(chatID int64, messageID int, inlineMessageID string) string {
+	if inlineMessageID != "" {
+		return "vote:inline:" + inlineMessageID
+	}
+	return fmt.Sprintf("vote:%d:%d", chatID, messageID)
+}
+
+func voteScope(query *gorm.DB, chatID int64, messageID int, inlineMessageID string) *gorm.DB {
+	if inlineMessageID != "" {
+		return query.Where("inline_message_id = ?", inlineMessageID)
+	}
+	return query.Where("chat_id = ? AND message_id = ?", chatID, messageID)
+}
+
+// ToggleVote alterna o voto do usuário na mensagem (um emoji por
+// usuário) e devolve as contagens de TODOS os emojis lidas na
+// mesma transação. A transação é serializada por mensagem
+// (advisory lock no Postgres): votos concorrentes do mesmo usuário
+// não colidem mais no índice único nem leem contagem velha para
+// regravar no teclado por cima de voto mais novo.
+func (r *VoteRepository) ToggleVote(ctx context.Context, chatID int64, messageID int, inlineMessageID string, userID int64, emoji string) (bool, int64, map[string]int64, error) {
 	var added bool
-	var count int64
+	var counts map[string]int64
 
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var existingVote models.Vote
-
-		// 1. Procurar qualquer voto deste usuário nesta mensagem
-		query := tx.Where("user_id = ?", userID)
-		if inlineMessageID != "" {
-			query = query.Where("inline_message_id = ?", inlineMessageID)
-		} else {
-			query = query.Where("chat_id = ? AND message_id = ?", chatID, messageID)
+		if err := AdvisoryLock(tx, voteMessageKey(chatID, messageID, inlineMessageID)); err != nil {
+			return err
 		}
-
+		var existingVote models.Vote
+		query := voteScope(tx.Where("user_id = ?", userID), chatID, messageID, inlineMessageID)
 		err := query.First(&existingVote).Error
-
-		if err == nil {
-			// Usuário já tem um voto nesta mensagem
+		switch {
+		case err == nil:
 			if existingVote.Emoji == emoji {
-				// Clicou no mesmo emoji -> Remover (Toggle OFF)
 				if err := tx.Delete(&existingVote).Error; err != nil {
 					return err
 				}
 				added = false
 			} else {
-				// Clicou em emoji diferente -> Atualizar (Transferência)
 				existingVote.Emoji = emoji
 				if err := tx.Save(&existingVote).Error; err != nil {
 					return err
 				}
 				added = true
 			}
-		} else if err == gorm.ErrRecordNotFound {
-			// Não tem voto ainda -> Criar novo
+		case errors.Is(err, gorm.ErrRecordNotFound):
 			newVote := models.Vote{
 				ChatID:          chatID,
 				MessageID:       messageID,
@@ -64,26 +74,30 @@ func (r *VoteRepository) ToggleVote(ctx context.Context, chatID int64, messageID
 				return err
 			}
 			added = true
-		} else {
+		default:
 			return err
 		}
 
-		// 2. Contar votos para o emoji alvo
-		countQuery := tx.Model(&models.Vote{}).Where("emoji = ?", emoji)
-		if inlineMessageID != "" {
-			countQuery = countQuery.Where("inline_message_id = ?", inlineMessageID)
-		} else {
-			countQuery = countQuery.Where("chat_id = ? AND message_id = ?", chatID, messageID)
+		var results []struct {
+			Emoji string
+			Count int64
 		}
-
-		if err := countQuery.Count(&count).Error; err != nil {
+		countQuery := voteScope(
+			tx.Model(&models.Vote{}).Select("emoji, count(*) as count"),
+			chatID, messageID, inlineMessageID)
+		if err := countQuery.Group("emoji").Scan(&results).Error; err != nil {
 			return err
 		}
-
+		counts = make(map[string]int64, len(results))
+		for _, res := range results {
+			counts[res.Emoji] = res.Count
+		}
 		return nil
 	})
-
-	return added, count, err
+	if err != nil {
+		return false, 0, nil, err
+	}
+	return added, counts[emoji], counts, nil
 }
 
 func (r *VoteRepository) GetVoteCounts(ctx context.Context, chatID int64, messageID int, inlineMessageID string) (map[string]int64, error) {
@@ -92,17 +106,11 @@ func (r *VoteRepository) GetVoteCounts(ctx context.Context, chatID int64, messag
 		Count int64
 	}
 	var results []Result
-	query := r.db.WithContext(ctx).Model(&models.Vote{}).Select("emoji, count(*) as count")
+	query := voteScope(
+		r.db.WithContext(ctx).Model(&models.Vote{}).Select("emoji, count(*) as count"),
+		chatID, messageID, inlineMessageID)
 
-	if inlineMessageID != "" {
-		query = query.Where("inline_message_id = ?", inlineMessageID)
-	} else {
-		query = query.Where("chat_id = ? AND message_id = ?", chatID, messageID)
-	}
-
-	err := query.Group("emoji").Scan(&results).Error
-
-	if err != nil {
+	if err := query.Group("emoji").Scan(&results).Error; err != nil {
 		return nil, err
 	}
 

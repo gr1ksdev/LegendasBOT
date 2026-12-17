@@ -117,7 +117,7 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	defer cancel()
 	file, err := bot.GetFile(tgCtx, &telego.GetFileParams{FileID: fileID})
 	if err != nil {
-		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao obter file do Telegram: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao obter file do Telegram: %s", logger.RedactErr(err))
 		ctx.JSON(http.StatusInternalServerError, dto.MediaErrorDTO{Error: "Failed to get file info from Telegram"})
 		return
 	}
@@ -128,7 +128,7 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Get(telegramURL)
 	if err != nil {
-		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao baixar arquivo do Telegram: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao baixar arquivo do Telegram: %s", logger.RedactErr(err))
 		ctx.JSON(http.StatusInternalServerError, dto.MediaErrorDTO{Error: "Failed to download file from Telegram"})
 		return
 	}
@@ -146,7 +146,7 @@ func (c *MediaController) GetMediaPreview(ctx *gin.Context) {
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMediaPreviewBytes+1))
 	if err != nil {
-		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao ler arquivo do Telegram: %v", err)
+		logger.ErrorCtx(ctx.Request.Context(), "API", "Erro ao ler arquivo do Telegram: %s", logger.RedactErr(err))
 		ctx.JSON(http.StatusBadGateway, dto.MediaErrorDTO{Error: "Failed to read media from Telegram"})
 		return
 	}

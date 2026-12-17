@@ -14,10 +14,13 @@ import "time"
 // AutoDeleteRecordedAt é o claim atômico desse registro (só quem
 // gravar primeiro registra, mesmo com 2+ instâncias).
 type BroadcastBatch struct {
-	ID                   string `gorm:"type:text;primaryKey"`
-	ActorID              int64  `gorm:"index"`
-	Target               string
-	DeleteAfterMinutes   int
+	ID                 string `gorm:"type:text;primaryKey"`
+	ActorID            int64  `gorm:"index"`
+	Target             string
+	DeleteAfterMinutes int
+	// Enqueued é quantos jobs entraram na fila; -1 enquanto o
+	// dispatch ainda não terminou (o lote só fecha quando
+	// deleted+failed == enqueued com enqueued >= 0).
 	Enqueued             int
 	AutoDeleteRecordedAt *time.Time
 	CreatedAt            time.Time `gorm:"autoCreateTime"`
@@ -51,6 +54,10 @@ type AdminAlertConfig struct {
 type AdminAlertState struct {
 	Key        string    `gorm:"type:text;primaryKey"`
 	LastSentAt time.Time `gorm:"index"`
+	// LeaseUntil é a reserva em andamento do claim em duas fases
+	// (migration 0017): separado de LastSentAt para crash entre
+	// reserva e envio não perder o alerta/resumo.
+	LeaseUntil *time.Time
 	CreatedAt  time.Time `gorm:"autoCreateTime"`
 	UpdatedAt  time.Time `gorm:"autoUpdateTime"`
 }
@@ -64,4 +71,18 @@ type AdminBackupRecord struct {
 	Filename  string `gorm:"type:text"`
 	SizeBytes int64
 	CreatedAt time.Time `gorm:"autoCreateTime;index"`
+}
+
+// ChannelEventDailySummary é o agregado diário persistido de
+// channel_events (migration 0015): a limpeza por retenção faz o
+// rollup dos dias completos antes de apagar os eventos brutos,
+// então o resumo de 90 dias do backup essencial não depende da
+// retenção configurada dos logs (default 30 dias).
+type ChannelEventDailySummary struct {
+	Day            string `gorm:"type:text;primaryKey"`
+	Posts          int64
+	Errors         int64
+	ActiveChannels int64
+	CreatedAt      time.Time `gorm:"autoCreateTime"`
+	UpdatedAt      time.Time `gorm:"autoUpdateTime"`
 }

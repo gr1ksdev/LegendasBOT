@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
+	"gorm.io/gorm"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
@@ -13,15 +17,47 @@ import (
 
 // CRUD methods
 
+// MaxAutoDeleteMin é o teto da auto-destruição de post agendado
+// (30 dias, mesmo teto do broadcast): sem teto, valor gigante
+// transbordava o time.Duration e virava exclusão imediata.
+const MaxAutoDeleteMin = 43200
+
+func validateAutoDeleteMin(min int) error {
+	if min < 0 || min > MaxAutoDeleteMin {
+		return apperrors.BadRequest(fmt.Sprintf("autoDeleteMin deve estar entre 0 e %d minutos (30 dias)", MaxAutoDeleteMin))
+	}
+	return nil
+}
+
+// conflictTransition é o 409 de transição inválida no estado atual
+// (auditoria A2).
+func conflictTransition(action, status string) error {
+	return apperrors.New(409, fmt.Sprintf("não é possível %s agendamento em status %q", action, status))
+}
+
+// stableQueueGroupID é o grupo da fila de um dono+canal: estável
+// entre criações (antes o PostBuilder gerava grupo novo por segundo
+// e cada post de fila era uma fila de um item só — disparava na hora).
+func stableQueueGroupID(ownerID, channelID int64) string {
+	return fmt.Sprintf("queue_%d_%d", ownerID, channelID)
+}
+
 func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, channelID int64, postData string, opts ScheduleOptions) (*models.ScheduledPost, error) {
 	channel, err := s.channelRepo.GetChannelByIDLight(ctx, channelID)
-	if err != nil || channel.OwnerID != ownerID {
-		return nil, apperrors.ErrForbidden
+	if err != nil {
+		return nil, notFoundOrInternal(err)
+	}
+	if channel.OwnerID != ownerID {
+		// Canal alheio = 404, igual a inexistente (sem oráculo).
+		return nil, apperrors.ErrNotFound
 	}
 	switch opts.ScheduleType {
 	case "once", "daily", "weekly", "queue", "interval":
 	default:
 		return nil, apperrors.BadRequest("tipo de agendamento inválido")
+	}
+	if err := validateAutoDeleteMin(opts.AutoDeleteMin); err != nil {
+		return nil, err
 	}
 	if opts.ScheduleType == "once" {
 		if opts.ScheduledAt == nil {
@@ -75,6 +111,25 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 		}
 	}
 
+	if opts.ScheduleType == "queue" {
+		if opts.QueuePosition < 0 {
+			return nil, apperrors.BadRequest("posição na fila inválida")
+		}
+		if opts.ScheduleTime != "" {
+			h, m, err := validateScheduleTime(opts.ScheduleTime)
+			if err != nil {
+				return nil, apperrors.BadRequest(err.Error())
+			}
+			opts.ScheduleTime = fmt.Sprintf("%02d:%02d", h, m)
+		}
+		if opts.ScheduledAt != nil && !opts.ScheduledAt.After(time.Now()) {
+			return nil, apperrors.BadRequest("horário no passado: escolha uma data e hora futuras")
+		}
+		// Grupo sempre o estável do dono+canal: QueueGroupID vindo
+		// do cliente não entra na fila de outro dono/canal.
+		opts.QueueGroupID = stableQueueGroupID(ownerID, channelID)
+	}
+
 	limit, _ := s.repo.CountByOwner(ctx, ownerID)
 	if limit >= 50 {
 		return nil, fmt.Errorf("limite de 50 agendamentos ativos atingido")
@@ -83,13 +138,14 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 	id := fmt.Sprintf("sch_%d_%d", time.Now().UnixNano(), ownerID)
 
 	nextRunAt := time.Now().UTC()
-	if opts.ScheduleType == "once" && opts.ScheduledAt != nil {
+	switch {
+	case opts.ScheduleType == "once" && opts.ScheduledAt != nil:
 		nextRunAt = *opts.ScheduledAt
-	} else if opts.ScheduleType == "daily" {
+	case opts.ScheduleType == "daily":
 		nextRunAt = nextDailyWeeklyRun(opts.ScheduleTime, nil, time.Now())
-	} else if opts.ScheduleType == "weekly" {
+	case opts.ScheduleType == "weekly":
 		nextRunAt = nextDailyWeeklyRun(opts.ScheduleTime, opts.ScheduleDays, time.Now())
-	} else if opts.ScheduleType == "interval" {
+	case opts.ScheduleType == "interval":
 		nextRunAt = time.Now().Add(time.Duration(opts.IntervalMin) * time.Minute).UTC()
 		if opts.WindowStart != "" {
 			// Primeira execução também respeita a janela (inclusive
@@ -104,32 +160,121 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 		scheduleDaysStr = string(b)
 	}
 
-	post := &models.ScheduledPost{
-		ID:            id,
-		OwnerID:       ownerID,
-		ChannelID:     channelID,
-		ChannelTitle:  channel.Title,
-		PostData:      postData,
-		ScheduleType:  opts.ScheduleType,
-		ScheduleTime:  opts.ScheduleTime,
-		ScheduledAt:   opts.ScheduledAt,
-		ScheduleDays:  scheduleDaysStr,
-		NextRunAt:     nextRunAt,
-		RepeatUntil:   opts.RepeatUntil,
-		IntervalMin:   opts.IntervalMin,
-		WindowStart:   opts.WindowStart,
-		WindowEnd:     opts.WindowEnd,
-		QueueGroupID:  opts.QueueGroupID,
-		QueuePosition: opts.QueuePosition,
-		LoopQueue:     opts.LoopQueue,
-		PinMessage:    opts.PinMessage,
-		AutoDeleteMin: opts.AutoDeleteMin,
-		Status:        "pending",
-		SentCount:     0,
+	buildPost := func() *models.ScheduledPost {
+		return &models.ScheduledPost{
+			ID:            id,
+			OwnerID:       ownerID,
+			ChannelID:     channelID,
+			ChannelTitle:  channel.Title,
+			PostData:      postData,
+			ScheduleType:  opts.ScheduleType,
+			ScheduleTime:  opts.ScheduleTime,
+			ScheduledAt:   opts.ScheduledAt,
+			ScheduleDays:  scheduleDaysStr,
+			NextRunAt:     nextRunAt,
+			RepeatUntil:   opts.RepeatUntil,
+			IntervalMin:   opts.IntervalMin,
+			WindowStart:   opts.WindowStart,
+			WindowEnd:     opts.WindowEnd,
+			QueueGroupID:  opts.QueueGroupID,
+			QueuePosition: opts.QueuePosition,
+			LoopQueue:     opts.LoopQueue,
+			PinMessage:    opts.PinMessage,
+			AutoDeleteMin: opts.AutoDeleteMin,
+			Status:        "pending",
+			SentCount:     0,
+		}
+	}
+	checkRepeatUntil := func() error {
+		// RepeatUntil não barrava nem o primeiro envio (médio):
+		// limite antes/no primeiro disparo é pedido inválido, não
+		// agendamento que nasce morto ou dispara fora do limite.
+		if opts.RepeatUntil != nil && !opts.RepeatUntil.After(nextRunAt) {
+			return apperrors.BadRequest("repeatUntil deve ser depois do primeiro envio")
+		}
+		return nil
 	}
 
-	if err := s.repo.Create(ctx, post); err != nil {
-		return nil, err
+	var post *models.ScheduledPost
+	if opts.ScheduleType != "queue" {
+		if err := checkRepeatUntil(); err != nil {
+			return nil, err
+		}
+		post = buildPost()
+		if err := s.repo.Create(ctx, post); err != nil {
+			return nil, err
+		}
+	} else {
+		// Fila: grupo estável, posição única entre os vivos e cada
+		// item com o horário agendado dele — ScheduledAt explícito
+		// vale para qualquer posição, ScheduleTime é a próxima
+		// ocorrência daquele HH:MM. Pausado é pulado no disparo.
+		// Nunca "agora" sem horário explícito.
+		// Leitura do grupo + posição + criação na mesma transação
+		// com advisory lock por grupo (e mutex local p/ SQLite):
+		// duas criações concorrentes não pegam a mesma posição.
+		// O índice único parcial (migration 0018) é o backstop.
+		s.queueCreateMu.Lock()
+		defer s.queueCreateMu.Unlock()
+		err := s.repo.WithTransaction(ctx, func(tx *gorm.DB) error {
+			if err := repositories.AdvisoryLock(tx, "queue:"+opts.QueueGroupID); err != nil {
+				return err
+			}
+			var group []models.ScheduledPost
+			if err := tx.Where("schedule_type = 'queue' AND status IN ('pending', 'paused', 'processing', 'sent') AND (queue_group_id = ? OR (queue_group_id = '' AND owner_id = ? AND channel_id = ?))",
+				opts.QueueGroupID, ownerID, channelID).
+				Order("queue_position ASC, created_at ASC, id ASC").
+				Find(&group).Error; err != nil {
+				return err
+			}
+			maxPos := 0
+			for i := range group {
+				item := &group[i]
+				if item.Status != "pending" && item.Status != "paused" && item.Status != "processing" {
+					continue
+				}
+				if item.QueuePosition > maxPos {
+					maxPos = item.QueuePosition
+				}
+				if opts.QueuePosition > 0 && item.QueuePosition == opts.QueuePosition {
+					return apperrors.New(409, fmt.Sprintf("posição %d já ocupada na fila", opts.QueuePosition))
+				}
+			}
+			if opts.QueuePosition == 0 {
+				opts.QueuePosition = maxPos + 1
+			}
+			slot := opts.ScheduleTime
+			if slot == "" && opts.ScheduledAt != nil {
+				slot = opts.ScheduledAt.In(utils.BrazilTZ()).Format("15:04")
+			}
+			if slot == "" {
+				// Sem horário explícito (PostBuilder): slot no
+				// horário da criação, próxima ocorrência (amanhã
+				// neste horário), nunca na hora.
+				slot = time.Now().In(utils.BrazilTZ()).Format("15:04")
+			}
+			opts.ScheduleTime = slot
+			if opts.ScheduledAt != nil {
+				// Horário explícito do item, em qualquer posição:
+				// envia nele, sem estimativa por posição.
+				nextRunAt = opts.ScheduledAt.UTC()
+				scheduledAt := nextRunAt
+				opts.ScheduledAt = &scheduledAt
+			} else {
+				nextRunAt = nextDailyWeeklyRun(slot, nil, time.Now())
+			}
+			if err := checkRepeatUntil(); err != nil {
+				return err
+			}
+			post = buildPost()
+			return tx.Create(post).Error
+		})
+		if err != nil {
+			if isUniqueViolation(err) {
+				return nil, apperrors.New(409, "posição já ocupada na fila")
+			}
+			return nil, appErrorOrInternal(err)
+		}
 	}
 
 	if s.queue != nil {
@@ -140,36 +285,55 @@ func (s *SchedulerService) CreateScheduledPost(ctx context.Context, ownerID, cha
 	return post, nil
 }
 
+// isUniqueViolation reconhece violação de índice único nos dois
+// dialetos (backstop da posição de fila).
+func isUniqueViolation(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate key")
+}
+
 func (s *SchedulerService) CancelScheduledPost(ctx context.Context, id string, ownerID int64) error {
-	_, err := s.getOwnedSchedule(ctx, id, ownerID)
+	post, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
 	}
-	if err := s.repo.UpdateStatus(ctx, id, "cancelled"); err != nil {
+	ok, err := s.repo.TransitionStatus(ctx, id, []string{"pending", "paused", "cancelled"}, "cancelled")
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return conflictTransition("cancelar", post.Status)
 	}
 
 	if s.queue != nil {
 		_ = s.queue.Remove(ctx, id)
 	}
 	s.Wake()
+	if post.ScheduleType == "queue" {
+		s.promoteQueueHead(ctx, post, false)
+	}
 
 	return nil
 }
 
 func (s *SchedulerService) PauseScheduledPost(ctx context.Context, id string, ownerID int64) error {
-	_, err := s.getOwnedSchedule(ctx, id, ownerID)
+	post, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
 	}
-	if err := s.repo.UpdateStatus(ctx, id, "paused"); err != nil {
+	ok, err := s.repo.TransitionStatus(ctx, id, []string{"pending", "paused"}, "paused")
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return conflictTransition("pausar", post.Status)
 	}
 
 	if s.queue != nil {
 		_ = s.queue.Remove(ctx, id)
 	}
 	s.Wake()
+	// Pausado é pulado: os seguintes seguem nos horários deles.
 
 	return nil
 }
@@ -179,12 +343,44 @@ func (s *SchedulerService) ResumeScheduledPost(ctx context.Context, id string, o
 	if err != nil {
 		return err
 	}
-	if err := s.repo.UpdateStatus(ctx, id, "pending"); err != nil {
+	ok, err := s.repo.TransitionStatus(ctx, id, []string{"paused", "pending"}, "pending")
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return conflictTransition("retomar", post.Status)
+	}
+
+	nextRunAt := post.NextRunAt
+	// Retomar depois do horário: recorrente vai para a próxima
+	// ocorrência futura em vez de disparar atrasado na hora (once
+	// e fila vencidos disparam ao retomar: o horário deles já
+	// passou enquanto estavam pausados/pulados).
+	if post.Status == "paused" && !nextRunAt.After(time.Now()) {
+		switch post.ScheduleType {
+		case "daily":
+			nextRunAt = nextDailyWeeklyRun(post.ScheduleTime, nil, time.Now())
+		case "weekly":
+			nextRunAt = nextDailyWeeklyRun(post.ScheduleTime, parseScheduleDays(post.ScheduleDays), time.Now())
+		case "interval":
+			intervalMin := post.IntervalMin
+			if intervalMin < 5 {
+				intervalMin = 5
+			}
+			nextRunAt = time.Now().Add(time.Duration(intervalMin) * time.Minute).UTC()
+			if post.WindowStart != "" && post.WindowEnd != "" {
+				nextRunAt = adjustToWindow(nextRunAt, post.WindowStart, post.WindowEnd).UTC()
+			}
+		}
+		if !nextRunAt.Equal(post.NextRunAt) {
+			if _, err := s.repo.UpdateNextRunAtIfPending(ctx, id, nextRunAt); err != nil {
+				return err
+			}
+		}
 	}
 
 	if s.queue != nil {
-		_ = s.queue.Add(ctx, post.ID, post.NextRunAt)
+		_ = s.queue.Add(ctx, post.ID, nextRunAt)
 	}
 	s.Wake()
 
@@ -196,18 +392,25 @@ func (s *SchedulerService) GetUserSchedules(ctx context.Context, ownerID int64) 
 }
 
 func (s *SchedulerService) DeleteScheduledPost(ctx context.Context, id string, ownerID int64) error {
-	_, err := s.getOwnedSchedule(ctx, id, ownerID)
+	post, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
 	}
-	if err := s.repo.Delete(ctx, id); err != nil {
+	ok, err := s.repo.Delete(ctx, id)
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return conflictTransition("excluir", post.Status)
 	}
 
 	if s.queue != nil {
 		_ = s.queue.Remove(ctx, id)
 	}
 	s.Wake()
+	if post.ScheduleType == "queue" {
+		s.promoteQueueHead(ctx, post, false)
+	}
 
 	return nil
 }
@@ -232,8 +435,12 @@ func (s *SchedulerService) UpdateScheduleTime(ctx context.Context, id string, ow
 			}
 		}
 	}
-	if err := s.repo.UpdateScheduleTime(ctx, id, nextRunAt, scheduleTime); err != nil {
+	ok, err := s.repo.UpdateScheduleTime(ctx, id, nextRunAt, scheduleTime)
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return conflictTransition("editar", post.Status)
 	}
 
 	if nextRunAt != nil && s.queue != nil {
@@ -245,7 +452,7 @@ func (s *SchedulerService) UpdateScheduleTime(ctx context.Context, id string, ow
 }
 
 func (s *SchedulerService) UpdateScheduleInterval(ctx context.Context, id string, ownerID int64, intervalMin int, windowStart, windowEnd string) error {
-	_, err := s.getOwnedSchedule(ctx, id, ownerID)
+	post, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
 	}
@@ -272,25 +479,52 @@ func (s *SchedulerService) UpdateScheduleInterval(ctx context.Context, id string
 		}
 		normStart = fmt.Sprintf("%02d:%02d", sh, sm)
 		normEnd = fmt.Sprintf("%02d:%02d", eh, em)
+		if normStart == normEnd {
+			return apperrors.BadRequest("início e fim da janela não podem ser iguais")
+		}
 	}
 
-	return s.repo.UpdateScheduleInterval(ctx, id, intervalMin, normStart, normEnd)
+	ok, err := s.repo.UpdateScheduleInterval(ctx, id, intervalMin, normStart, normEnd)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return conflictTransition("editar", post.Status)
+	}
+	return nil
 }
 
 func (s *SchedulerService) UpdateSchedulePinMessage(ctx context.Context, id string, ownerID int64, pinMessage bool) error {
-	_, err := s.getOwnedSchedule(ctx, id, ownerID)
+	post, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
 	}
-	return s.repo.UpdatePinMessage(ctx, id, pinMessage)
+	ok, err := s.repo.UpdatePinMessage(ctx, id, pinMessage)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return conflictTransition("editar", post.Status)
+	}
+	return nil
 }
 
 func (s *SchedulerService) UpdateScheduleAutoDelete(ctx context.Context, id string, ownerID int64, autoDeleteMin int) error {
-	_, err := s.getOwnedSchedule(ctx, id, ownerID)
+	post, err := s.getOwnedSchedule(ctx, id, ownerID)
 	if err != nil {
 		return err
 	}
-	return s.repo.UpdateAutoDelete(ctx, id, autoDeleteMin)
+	if err := validateAutoDeleteMin(autoDeleteMin); err != nil {
+		return err
+	}
+	ok, err := s.repo.UpdateAutoDelete(ctx, id, autoDeleteMin)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return conflictTransition("editar", post.Status)
+	}
+	return nil
 }
 
 func (s *SchedulerService) GetScheduleByID(ctx context.Context, id string) (*models.ScheduledPost, error) {
@@ -298,14 +532,15 @@ func (s *SchedulerService) GetScheduleByID(ctx context.Context, id string) (*mod
 }
 
 // getOwnedSchedule carrega o agendamento conferindo a posse:
-// inexistente é 404, de outro dono é 403 (nunca 500 genérico).
+// inexistente e de outro dono são o mesmo 404 (sem oráculo de
+// existência); erro de banco é 500, não 404.
 func (s *SchedulerService) getOwnedSchedule(ctx context.Context, id string, ownerID int64) (*models.ScheduledPost, error) {
 	post, err := s.repo.GetByID(ctx, id)
-	if err != nil || post == nil {
-		return nil, apperrors.ErrNotFound
+	if err != nil {
+		return nil, notFoundOrInternal(err)
 	}
-	if post.OwnerID != ownerID {
-		return nil, apperrors.ErrForbidden
+	if post == nil || post.OwnerID != ownerID {
+		return nil, apperrors.ErrNotFound
 	}
 	return post, nil
 }
@@ -433,13 +668,60 @@ func (s *SchedulerService) UpdateScheduleTiming(ctx context.Context, id string, 
 		if windowStart != "" {
 			nextRunAt = adjustToWindow(nextRunAt, windowStart, windowEnd).UTC()
 		}
+	case "queue":
+		// Edição de item de fila (dashboard manda nextRunAt): o
+		// horário vira o slot do item; grupo/posição existentes são
+		// mantidos, conversão para fila entra no fim do grupo
+		// estável do canal. A guarda de cabeça do claim continua
+		// valendo: horário editado não fura a ordem.
+		scheduledAt := edit.ScheduledAt
+		if scheduledAt == nil {
+			return apperrors.BadRequest("informe a data e hora do agendamento")
+		}
+		if !scheduledAt.After(time.Now()) {
+			return apperrors.BadRequest("horário no passado: escolha uma data e hora futuras")
+		}
+		nextRunAt = scheduledAt.UTC()
+		// Horário explícito gravado: promoção não antecipa.
+		updates["scheduled_at"] = nextRunAt
+		updates["schedule_time"] = nextRunAt.In(utils.BrazilTZ()).Format("15:04")
+		updates["schedule_days"] = ""
+		groupID := post.QueueGroupID
+		if groupID == "" {
+			groupID = stableQueueGroupID(ownerID, post.ChannelID)
+		}
+		updates["queue_group_id"] = groupID
+		if post.ScheduleType != "queue" || post.QueuePosition <= 0 {
+			group, err := s.repo.GetQueueGroup(ctx, groupID)
+			if err != nil {
+				return err
+			}
+			maxPos := 0
+			for i := range group {
+				if group[i].ID != id && group[i].QueuePosition > maxPos &&
+					(group[i].Status == "pending" || group[i].Status == "paused" || group[i].Status == "processing") {
+					maxPos = group[i].QueuePosition
+				}
+			}
+			updates["queue_position"] = maxPos + 1
+		}
 	default:
 		return apperrors.BadRequest("tipo de agendamento inválido para edição")
 	}
 
+	// Sair do tipo queue libera a vez no grupo antigo.
+	if post.ScheduleType == "queue" && scheduleType != "queue" {
+		updates["queue_group_id"] = ""
+		updates["queue_position"] = 0
+	}
+
 	updates["next_run_at"] = nextRunAt
-	if err := s.repo.UpdateFields(ctx, id, updates); err != nil {
+	ok, err := s.repo.UpdateFields(ctx, id, updates)
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return conflictTransition("editar", post.Status)
 	}
 	if s.queue != nil {
 		if post.Status == "pending" {
@@ -449,6 +731,9 @@ func (s *SchedulerService) UpdateScheduleTiming(ctx context.Context, id string, 
 		}
 	}
 	s.Wake()
+	if post.ScheduleType == "queue" && scheduleType != "queue" {
+		s.promoteQueueHead(ctx, post, false)
+	}
 	return nil
 }
 

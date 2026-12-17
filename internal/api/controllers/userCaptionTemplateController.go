@@ -77,7 +77,7 @@ func (ctrl *UserCaptionTemplateController) Get(ctx *gin.Context) {
 	}
 
 	if tpl.UserID != userID.(int64) {
-		ctx.Error(errors.ErrForbidden)
+		ctx.Error(errors.ErrNotFound) // alheio = 404 (sem oráculo de existência)
 		return
 	}
 
@@ -122,7 +122,7 @@ func (ctrl *UserCaptionTemplateController) CreateButton(ctx *gin.Context) {
 		return
 	}
 	if tpl.UserID != userID.(int64) {
-		ctx.Error(errors.ErrForbidden)
+		ctx.Error(errors.ErrNotFound) // alheio = 404 (sem oráculo de existência)
 		return
 	}
 
@@ -176,7 +176,7 @@ func (ctrl *UserCaptionTemplateController) UpdateButton(ctx *gin.Context) {
 	}
 
 	if tpl.UserID != userID.(int64) {
-		ctx.Error(errors.ErrForbidden)
+		ctx.Error(errors.ErrNotFound) // alheio = 404 (sem oráculo de existência)
 		return
 	}
 
@@ -211,7 +211,7 @@ func (ctrl *UserCaptionTemplateController) DeleteButton(ctx *gin.Context) {
 		return
 	}
 	if tpl.UserID != userID.(int64) {
-		ctx.Error(errors.ErrForbidden)
+		ctx.Error(errors.ErrNotFound) // alheio = 404 (sem oráculo de existência)
 		return
 	}
 
@@ -236,7 +236,7 @@ func (ctrl *UserCaptionTemplateController) UpdateLayout(ctx *gin.Context) {
 		return
 	}
 	if tpl.UserID != userID.(int64) {
-		ctx.Error(errors.ErrForbidden)
+		ctx.Error(errors.ErrNotFound) // alheio = 404 (sem oráculo de existência)
 		return
 	}
 

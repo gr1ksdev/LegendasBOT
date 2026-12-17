@@ -484,3 +484,53 @@ func TestBackupMetricsRecorded(t *testing.T) {
 		}
 	}
 }
+
+func TestPgDumpConnNoPasswordInArgv(t *testing.T) {
+	// Query params além de sslmode são preservados na conninfo
+	// (sslrootcert/connect_timeout/application_name do Aiven etc.).
+	args, env, err := pgDumpConn("postgres://user:senha-secreta@host:5433/banco?sslmode=require&sslrootcert=/etc/ca.pem&connect_timeout=10&application_name=freddy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "senha-secreta") || strings.Contains(joined, "password") {
+		t.Fatalf("senha em argv: %v", args)
+	}
+	for _, want := range []string{
+		"host=host", "port=5433", "user=user", "dbname=banco",
+		"sslmode=require", "sslrootcert=/etc/ca.pem",
+		"connect_timeout=10", "application_name=freddy",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args sem %s: %v", want, args)
+		}
+	}
+	if !strings.Contains(strings.Join(env, " "), "PGPASSWORD=senha-secreta") {
+		t.Errorf("env inesperado: %v", env)
+	}
+	// DSN chave=valor com aspas: senha com espaço/aspas escapadas
+	// não quebra o parse nem vaza para argv; demais params ficam.
+	args, env, err = pgDumpConn(`host=h port=5432 user='u s' password='a b\'c' dbname=db sslmode=verify-full options='-c statement_timeout=5s'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(args, " ")
+	if strings.Contains(joined, "a b") || strings.Contains(joined, "password") {
+		t.Fatalf("kv: senha em argv: %v", args)
+	}
+	for _, want := range []string{"host=h", "user='u s'", "dbname=db", "sslmode=verify-full", "options='-c statement_timeout=5s'"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("kv: args sem %s: %v", want, args)
+		}
+	}
+	if len(env) != 1 || env[0] != "PGPASSWORD=a b'c" {
+		t.Errorf("kv: env = %v", env)
+	}
+	// Aspas não fechadas = DSN inválida, não parse parcial.
+	if _, _, err := pgDumpConn("host=h password='sem-fecho"); err == nil {
+		t.Error("aspas não fechadas deveriam falhar")
+	}
+	if got := cappedBackupExpiration(72 * time.Hour); got != time.Hour {
+		t.Errorf("teto de expiração: %v", got)
+	}
+}

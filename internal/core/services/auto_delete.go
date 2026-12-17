@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
+	"github.com/leirbagxis/FreddyBot/pkg/tgerr"
 	"github.com/mymmrac/telego"
 )
 
@@ -21,11 +23,21 @@ type MessageDeleter interface {
 	DeleteMessage(ctx context.Context, params *telego.DeleteMessageParams) error
 }
 
+// maxAutoDeleteRetries é o teto de tentativas de exclusão
+// (auditoria A4): transitório/429 reagenda com backoff/retry_after
+// até aqui; permanente e "já apagada" fecham na hora.
+const maxAutoDeleteRetries = 10
+
+// autoDeleteConcurrency é o teto de exclusões simultâneas: antes
+// até 50 deletes concorrentes geravam o próprio flood control.
+const autoDeleteConcurrency = 5
+
 type AutoDeleteService struct {
 	repo   *repositories.AutoDeleteRepository
 	bot    MessageDeleter
 	queue  cache.SchedulerQueue
 	wakeCh chan struct{}
+	sem    chan struct{}
 
 	// events registra o broadcast_auto_delete agregado quando o
 	// lote de um broadcast fecha (nil = sem registro, testes legados).
@@ -43,6 +55,7 @@ func NewAutoDeleteService(repo *repositories.AutoDeleteRepository, bot *telego.B
 		bot:            bot,
 		queue:          queue,
 		wakeCh:         make(chan struct{}, 1),
+		sem:            make(chan struct{}, autoDeleteConcurrency),
 		reconcileEvery: time.Minute,
 		maxSleep:       time.Minute,
 	}
@@ -113,6 +126,9 @@ func (s *AutoDeleteService) ScheduleAutoDelete(ctx context.Context, channelID in
 	if autoDeleteMin <= 0 || channelID == 0 || messageID == 0 {
 		return nil
 	}
+	if autoDeleteMin > MaxAutoDeleteMin {
+		return fmt.Errorf("autoDeleteMin acima do teto de %d minutos", MaxAutoDeleteMin)
+	}
 	return s.schedule(ctx, &models.AutoDeletePost{
 		ChannelID: channelID,
 		MessageID: messageID,
@@ -129,6 +145,9 @@ func (s *AutoDeleteService) ScheduleBroadcastAutoDelete(ctx context.Context, bro
 	if deleteAfterMinutes <= 0 || chatID == 0 || messageID == 0 {
 		return nil
 	}
+	if deleteAfterMinutes > MaxAutoDeleteMin {
+		return fmt.Errorf("deleteAfterMinutes acima do teto de %d minutos", MaxAutoDeleteMin)
+	}
 	return s.schedule(ctx, &models.AutoDeletePost{
 		ChannelID:   chatID,
 		MessageID:   messageID,
@@ -137,6 +156,30 @@ func (s *AutoDeleteService) ScheduleBroadcastAutoDelete(ctx context.Context, bro
 		BroadcastID: broadcastID,
 		ActorID:     actorID,
 	})
+}
+
+// RecordBroadcastAutoDeleteFailure entra na conta do lote uma
+// exclusão que nunca foi agendada (falha ao agendar após o envio, ou
+// envio que morreu na dead-letter): sem a linha failed, o lote nunca
+// fecharia em deleted+failed == enqueued (auditoria A5).
+func (s *AutoDeleteService) RecordBroadcastAutoDeleteFailure(ctx context.Context, broadcastID string, actorID, chatID int64, messageID int, reason string) error {
+	if broadcastID == "" {
+		return nil
+	}
+	item := &models.AutoDeletePost{
+		ChannelID:   chatID,
+		MessageID:   messageID,
+		DeleteAt:    time.Now(),
+		Status:      "failed",
+		BroadcastID: broadcastID,
+		ActorID:     actorID,
+		LastError:   reason,
+	}
+	if err := s.repo.Create(ctx, item); err != nil {
+		return err
+	}
+	s.maybeRecordBroadcastAutoDelete(ctx, item)
+	return nil
 }
 
 func (s *AutoDeleteService) schedule(ctx context.Context, item *models.AutoDeletePost) error {
@@ -257,6 +300,14 @@ func (s *AutoDeleteService) Start(ctx context.Context) {
 
 		var wg sync.WaitGroup
 		for _, item := range dueItems {
+			// Teto de concorrência antes de claim/remover da fila:
+			// quem espera continua na fila Redis, sem claim preso.
+			select {
+			case <-ctx.Done():
+				wg.Wait()
+				return
+			case s.sem <- struct{}{}:
+			}
 			itemIDStr := item.ScheduleID
 			if s.queue != nil {
 				_ = s.queue.Remove(ctx, itemIDStr)
@@ -265,6 +316,7 @@ func (s *AutoDeleteService) Start(ctx context.Context) {
 			id64, err := strconv.ParseUint(itemIDStr, 10, 64)
 			if err != nil {
 				logger.ErrorCtx(ctx, "AUTODELETE", "ID inválido no item da fila %s: %v", itemIDStr, err)
+				<-s.sem
 				continue
 			}
 
@@ -275,15 +327,18 @@ func (s *AutoDeleteService) Start(ctx context.Context) {
 			if claimErr != nil {
 				metrics.Inc("autodelete_loop_errors_total", "Erros do loop de auto-delete por etapa.", metrics.Labels{"stage": "claim"})
 				logger.ErrorCtx(ctx, "AUTODELETE", "Erro ao tentar claim do post %d: %v", id64, claimErr)
+				<-s.sem
 				continue
 			}
 			if !claimed {
+				<-s.sem
 				continue
 			}
 
 			post, getErr := s.repo.GetByID(ctx, uint(id64))
 			if getErr != nil || post == nil {
 				logger.ErrorCtx(ctx, "AUTODELETE", "Erro ao buscar post %d do banco: %v", id64, getErr)
+				<-s.sem
 				continue
 			}
 
@@ -291,6 +346,7 @@ func (s *AutoDeleteService) Start(ctx context.Context) {
 			p := post
 			go func() {
 				defer wg.Done()
+				defer func() { <-s.sem }()
 				s.deleteSinglePost(ctx, p)
 			}()
 		}
@@ -320,44 +376,155 @@ func (s *AutoDeleteService) deleteSinglePost(ctx context.Context, item *models.A
 	})
 
 	if err != nil {
+		if isMessageAlreadyGone(err) {
+			// Já apagada (manual ou tentativa anterior): objetivo
+			// cumprido, não é falha.
+			logger.BotCtx(ctx, "🗑️ Mensagem %d no canal %d já não existia", item.MessageID, item.ChannelID)
+			result = "deleted"
+			_, _ = s.repo.MarkDeleted(ctx, item.ID, now)
+			s.maybeRecordBroadcastAutoDelete(ctx, item)
+			return
+		}
+		retry := item.RetryCount + 1
+		if !isPermanentDeleteError(err) && retry <= maxAutoDeleteRetries {
+			wait, ok := capAutoDeleteRetryWait(item, autoDeleteRetryWait(err, retry), time.Now())
+			if !ok {
+				// Prazo de 48h do privado estouraria: retry só
+				// adiaria a recusa do Telegram. Fecha failed já
+				// (e o lote fecha junto).
+				logger.ErrorCtx(ctx, "AUTODELETE", "Exclusão da mensagem %d no chat privado %d sem prazo de retry dentro das 48h: %v", item.MessageID, item.ChannelID, err)
+				_, _ = s.repo.MarkFailed(ctx, item.ID, err.Error())
+				s.maybeRecordBroadcastAutoDelete(ctx, item)
+				return
+			}
+			deleteAt := time.Now().Add(wait)
+			updated, rerr := s.repo.ScheduleRetry(ctx, item.ID, err.Error(), retry, deleteAt)
+			if rerr == nil && updated {
+				result = "retry"
+				if s.queue != nil {
+					_ = s.queue.Add(ctx, strconv.FormatUint(uint64(item.ID), 10), deleteAt)
+				}
+				s.Wake()
+				logger.WarnCtx(ctx, "AUTODELETE", "Exclusão da mensagem %d no canal %d reagendada (tentativa %d/%d, em %s): %v",
+					item.MessageID, item.ChannelID, retry, maxAutoDeleteRetries, wait, err)
+				return
+			}
+			logger.ErrorCtx(ctx, "AUTODELETE", "Erro ao reagendar exclusão %d: %v", item.ID, rerr)
+		}
 		logger.ErrorCtx(ctx, "AUTODELETE", "❌ Falha ao excluir mensagem %d no canal %d: %v", item.MessageID, item.ChannelID, err)
-		_ = s.repo.MarkFailed(ctx, item.ID, err.Error())
+		_, _ = s.repo.MarkFailed(ctx, item.ID, err.Error())
 		s.maybeRecordBroadcastAutoDelete(ctx, item)
 		return
 	}
 
 	logger.BotCtx(ctx, "🗑️ Mensagem %d excluída automaticamente no canal %d", item.MessageID, item.ChannelID)
 	result = "deleted"
-	_ = s.repo.MarkDeleted(ctx, item.ID, now)
+	_, _ = s.repo.MarkDeleted(ctx, item.ID, now)
 	s.maybeRecordBroadcastAutoDelete(ctx, item)
 }
 
-// maybeRecordBroadcastAutoDelete fecha o lote de um broadcast:
-// quando não resta exclusão pendente/processando do lote, registra
-// UM evento channel_events source=admin_audit
-// eventType=broadcast_auto_delete com sucesso/falhas. O claim
-// atômico no lote garante um registro só entre instâncias. Lote
-// sem nenhuma exclusão agendada (todos os envios falharam) não gera
+// isMessageAlreadyGone: Telegram responde "message to delete not
+// found" quando a mensagem já sumiu — sucesso para o auto-delete.
+func isMessageAlreadyGone(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "message to delete not found") ||
+		strings.Contains(msg, "message not found") ||
+		strings.Contains(msg, "message_id_invalid")
+}
+
+// isPermanentDeleteError: erro que retry não conserta (sem direito,
+// chat sumiu, mensagem velha demais para apagar no privado).
+func isPermanentDeleteError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, phrase := range []string{
+		"message can't be deleted",
+		"message cannot be deleted",
+		"chat not found",
+		"bot was kicked",
+		"bot was blocked",
+		"user is deactivated",
+		"not enough rights",
+		"have no rights",
+		"need administrator rights",
+	} {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// autoDeleteRetryWait é a espera do retry n: retry_after do 429
+// quando o Telegram manda (com teto), senão backoff crescente.
+func autoDeleteRetryWait(err error, retry int) time.Duration {
+	if wait, ok := tgerr.RetryAfter(err); ok {
+		if wait < time.Second {
+			wait = time.Second
+		}
+		if wait > 6*time.Hour {
+			wait = 6 * time.Hour
+		}
+		return wait
+	}
+	switch {
+	case retry <= 1:
+		return time.Minute
+	case retry == 2:
+		return 5 * time.Minute
+	case retry == 3:
+		return 15 * time.Minute
+	case retry == 4:
+		return 30 * time.Minute
+	default:
+		return time.Hour
+	}
+}
+
+// maybeRecordBroadcastAutoDelete fecha o lote de um broadcast
+// quando deleted+failed == enqueued (auditoria A5): antes fechava
+// ao zerar os pendentes, mesmo com jobs ainda na fila de envio ou
+// exclusões que falharam ao agendar fora da conta — evento agregado
+// parcial. O claim atômico no lote garante um registro só entre
+// instâncias. Lote sem nenhuma exclusão (enqueued=0) não gera
 // evento — não houve o que excluir.
 func (s *AutoDeleteService) maybeRecordBroadcastAutoDelete(ctx context.Context, item *models.AutoDeletePost) {
-	if item.BroadcastID == "" || s.events == nil {
+	s.MaybeRecordBroadcastAutoDelete(ctx, item.BroadcastID, item.ActorID)
+}
+
+// MaybeRecordBroadcastAutoDelete é o fechamento do lote, chamável
+// também por quem termina o dispatch (enqueued final gravado depois
+// das exclusões) e pelo registro de falha ao agendar/enviar.
+func (s *AutoDeleteService) MaybeRecordBroadcastAutoDelete(ctx context.Context, broadcastID string, actorID int64) {
+	if broadcastID == "" || s.events == nil {
 		return
 	}
-	counts, err := s.repo.BroadcastAutoDeleteCounts(ctx, item.BroadcastID)
+	counts, err := s.repo.BroadcastAutoDeleteCounts(ctx, broadcastID)
 	if err != nil {
-		logger.WarnCtx(ctx, "AUTODELETE", "Contagem do lote %s: %v", item.BroadcastID, err)
+		logger.WarnCtx(ctx, "AUTODELETE", "Contagem do lote %s: %v", broadcastID, err)
 		return
 	}
 	if counts.Pending > 0 {
 		return
 	}
-	claimed, err := s.repo.ClaimBroadcastAutoDeleteEvent(ctx, item.BroadcastID, time.Now().UTC())
+	batch, _ := s.repo.GetBroadcastBatch(ctx, broadcastID)
+	if batch != nil {
+		if batch.Enqueued < 0 {
+			return // dispatch ainda não terminou
+		}
+		if batch.Enqueued == 0 || counts.Deleted+counts.Failed != int64(batch.Enqueued) {
+			return
+		}
+	} else if counts.Deleted+counts.Failed == 0 {
+		// Lote legado sem linha em broadcast_batches: fecha ao
+		// zerar os pendentes, como antes.
+		return
+	}
+	claimed, err := s.repo.ClaimBroadcastAutoDeleteEvent(ctx, broadcastID, time.Now().UTC())
 	if err != nil || !claimed {
 		return
 	}
-	batch, _ := s.repo.GetBroadcastBatch(ctx, item.BroadcastID)
 	metadata := map[string]any{
-		"broadcast_id": item.BroadcastID,
+		"broadcast_id": broadcastID,
 		"deleted":      counts.Deleted,
 		"failed":       counts.Failed,
 	}
@@ -366,6 +533,31 @@ func (s *AutoDeleteService) maybeRecordBroadcastAutoDelete(ctx context.Context, 
 		metadata["delete_after_minutes"] = batch.DeleteAfterMinutes
 		metadata["enqueued"] = batch.Enqueued
 	}
-	s.events.RecordAdminAudit(ctx, item.ActorID, "broadcast_auto_delete",
-		"broadcast:"+item.BroadcastID, metadata)
+	s.events.RecordAdminAudit(ctx, actorID, "broadcast_auto_delete",
+		"broadcast:"+broadcastID, metadata)
+}
+
+// capAutoDeleteRetryWait limita a espera do retry ao prazo em que
+// o Telegram ainda apaga no chat privado: 48h da mensagem
+// (CreatedAt da linha ≈ envio; margem de 5min). retry_after de
+// 6h ou backoff longo não pode empurrar a exclusão para depois
+// das 48h — aí o Telegram recusa para sempre. Canal/grupo
+// (ChannelID negativo) não tem esse prazo. ok=false = não cabe
+// retry útil antes do prazo.
+func capAutoDeleteRetryWait(item *models.AutoDeletePost, wait time.Duration, now time.Time) (time.Duration, bool) {
+	if item.ChannelID <= 0 || item.CreatedAt.IsZero() {
+		return wait, true
+	}
+	deadline := item.CreatedAt.Add(48*time.Hour - 5*time.Minute)
+	remaining := deadline.Sub(now)
+	if remaining < time.Second {
+		return 0, false
+	}
+	if wait > remaining {
+		wait = remaining
+	}
+	if wait < time.Second {
+		wait = time.Second
+	}
+	return wait, true
 }

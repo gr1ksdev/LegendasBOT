@@ -1,4 +1,40 @@
 import { useEffect, useState } from "react";
+import { fetchWithTimeout } from "../api/client";
+
+/* Mesmo emoji aparece várias vezes na tela: uma busca só por id,
+ * compartilhada (blob em cache, object URL por componente). */
+const emojiCache = new Map<string, Promise<{ blob: Blob; contentType: string }>>();
+/** Teto LRU: cada entrada guarda o blob do emoji; sem teto, uma
+ * sessão longa com muitos emojis customizados crescia sem limite. */
+const EMOJI_CACHE_MAX_ENTRIES = 128;
+
+function loadEmoji(emojiId: string): Promise<{ blob: Blob; contentType: string }> {
+  let pending = emojiCache.get(emojiId);
+  if (pending) {
+    // LRU: hit renova a posição (Map preserva ordem de inserção).
+    emojiCache.delete(emojiId);
+    emojiCache.set(emojiId, pending);
+    return pending;
+  }
+  if (!pending) {
+    pending = fetchWithTimeout(`/api/emoji/${emojiId}`, { credentials: "same-origin" }).then(
+      async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const contentType = res.headers.get("Content-Type") || "";
+        return { blob: await res.blob(), contentType };
+      },
+    );
+    if (emojiCache.size >= EMOJI_CACHE_MAX_ENTRIES) {
+      const oldest = emojiCache.keys().next().value;
+      if (oldest !== undefined) emojiCache.delete(oldest);
+    }
+    emojiCache.set(emojiId, pending);
+    pending.catch(() => {
+      if (emojiCache.get(emojiId) === pending) emojiCache.delete(emojiId);
+    });
+  }
+  return pending;
+}
 
 interface Props {
   emojiId: string;
@@ -25,21 +61,18 @@ export function EmojiRenderer({ emojiId, size = 22, fallbackChar }: Props) {
     let cancelled = false;
     let objectUrl: string | null = null;
 
-    fetch(`/api/emoji/${emojiId}`, { credentials: "same-origin" })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const contentType = res.headers.get("Content-Type") || "";
-        const buf = await res.arrayBuffer();
+    loadEmoji(emojiId)
+      .then(({ blob, contentType }) => {
         if (cancelled) return;
         if (contentType.includes("tgsticker")) {
           setKind("fallback");
         } else if (contentType.startsWith("image/")) {
-          objectUrl = URL.createObjectURL(new Blob([buf], { type: contentType }));
+          objectUrl = URL.createObjectURL(blob);
           setBlobUrl(objectUrl);
           setKind("image");
         } else {
           objectUrl = URL.createObjectURL(
-            new Blob([buf], { type: contentType.startsWith("video/") ? contentType : "video/webm" }),
+            contentType.startsWith("video/") ? blob : new Blob([blob], { type: "video/webm" }),
           );
           setBlobUrl(objectUrl);
           setKind("video");

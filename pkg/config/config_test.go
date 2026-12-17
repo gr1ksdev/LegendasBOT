@@ -10,7 +10,9 @@ var configEnvKeys = []string{
 	"TELEGRAM_BOT_TOKEN", "OWNER_ID", "SECRET_KEY", "REDIS_HOST",
 	"APP_ENV", "APP_PORT", "DATABASE_FILE", "DATABASE_URL",
 	"APP_URL", "WEBAPP_URL", "MODE", "TELEGRAM_WEBHOOK_SECRET",
-	"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS",
+	"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS", "TRUSTED_PROXIES",
+	"BACKUP_URL_EXPIRATION", "TEMPLATE_ENCRYPTION_KEY",
+	"BACKUP_DAILY_TIME", "BACKUP_DAILY_KIND", "BACKUP_DAILY_ENABLED",
 }
 
 // preserveConfigEnv salva os valores atuais das chaves de ambiente usadas
@@ -297,4 +299,39 @@ func TestTrustedProxiesConfig(t *testing.T) {
 	}
 	os.Unsetenv("TRUSTED_PROXIES")
 	Load()
+}
+
+// Default de trusted proxies é só loopback (rede privada inteira
+// permitia forjar XFF de qualquer host interno).
+func TestTrustedProxiesDefaultLoopbackOnly(t *testing.T) {
+	preserveConfigEnv(t)
+	os.Unsetenv("TRUSTED_PROXIES")
+	Load()
+	for _, p := range TrustedProxies {
+		if p != "127.0.0.0/8" && p != "::1/128" {
+			t.Fatalf("default fora do loopback: %v", TrustedProxies)
+		}
+	}
+}
+
+func TestBackupAndTemplateConfigValidation(t *testing.T) {
+	preserveConfigEnv(t)
+	setEnv(t, map[string]string{
+		"BACKUP_URL_EXPIRATION":   "720h",
+		"TEMPLATE_ENCRYPTION_KEY": "curta",
+		"BACKUP_DAILY_TIME":       "25:99",
+		"BACKUP_DAILY_KIND":       "tudo",
+	})
+	err := Validate()
+	if err == nil {
+		t.Fatal("Validate deveria rejeitar expiração/chave/horário/kind inválidos")
+	}
+	for _, want := range []string{"BACKUP_URL_EXPIRATION", "TEMPLATE_ENCRYPTION_KEY", "BACKUP_DAILY_TIME", "BACKUP_DAILY_KIND"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("erro sem %s: %v", want, err)
+		}
+	}
+	if got := BackupURLExpirationDuration(); got.Hours() != 1 {
+		t.Errorf("expiração com teto = %v, quer 1h", got)
+	}
 }

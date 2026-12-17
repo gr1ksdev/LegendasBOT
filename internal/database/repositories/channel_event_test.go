@@ -166,3 +166,85 @@ func TestChannelEventRepository_AdminFilters(t *testing.T) {
 		}
 	}
 }
+
+// Rollup persiste o dia completo; depois do delete dos brutos, o
+// resumo continua vindo do agregado (independente da retenção).
+func TestDailySummaryRollupSurvivesRetention(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:rollup-"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&models.ChannelEvent{}, &models.ChannelEventDailySummary{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	old := time.Now().UTC().AddDate(0, 0, -45)
+	events := []models.ChannelEvent{
+		{ID: "r1", ChannelID: -1001, Source: "channel_post", EventType: "post_processed", Status: "success"},
+		{ID: "r2", ChannelID: -1002, Source: "channel_post", EventType: "post_processed", Status: "success"},
+		{ID: "r3", ChannelID: -1001, Source: "channel_post", EventType: "post_failed", Status: "error"},
+		{ID: "r4", ChannelID: 0, Source: "admin_audit", EventType: "backup", Status: "info"},
+	}
+	for i := range events {
+		if err := db.Create(&events[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&models.ChannelEvent{}).Where("id = ?", events[i].ID).
+			Update("created_at", old).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := NewChannelEventRepository(db)
+	cutoff := time.Now().AddDate(0, 0, -30)
+	if _, err := repo.RollupDailySummaries(ctx, cutoff); err != nil {
+		t.Fatalf("rollup: %v", err)
+	}
+	// Segunda passada não sobrescreve com parcial.
+	if _, err := repo.DeleteOlderThan(ctx, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.RollupDailySummaries(ctx, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	adminRepo := NewAdminPanelRepository(db)
+	rows, err := adminRepo.DailySummaries(ctx, time.Now().AddDate(0, 0, -90))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Posts != 2 || rows[0].Errors != 1 || rows[0].ActiveChannels != 2 {
+		t.Fatalf("resumo após retenção = %+v, quer posts=2 errors=1 canais=2", rows)
+	}
+}
+
+// Busca textual trata %/_ como literal, não curinga.
+func TestChannelEventSearchEscapesLike(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:like-"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&models.ChannelEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, ev := range []models.ChannelEvent{
+		{ID: "l1", ChannelID: -1, ChannelTitle: "Promo 100% real", Source: "channel_post", EventType: "x", Status: "success"},
+		{ID: "l2", ChannelID: -2, ChannelTitle: "Promo 1000 real", Source: "channel_post", EventType: "x", Status: "success"},
+	} {
+		ev := ev
+		if err := db.Create(&ev).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := NewChannelEventRepository(db)
+	events, total, err := repo.List(ctx, ChannelEventFilters{Query: "100%"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(events) != 1 || events[0].ID != "l1" {
+		t.Fatalf("busca 100%% = %d/%+v, quer só l1", total, events)
+	}
+}

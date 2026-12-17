@@ -32,9 +32,6 @@ declare global {
           onClick: (callback: () => void) => void;
           offClick: (callback: () => void) => void;
         };
-        CloudStorage?: {
-          setItem: (key: string, value: string, callback?: (error: Error | null, success?: boolean) => void) => void;
-        };
       };
     };
   }

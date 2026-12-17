@@ -64,11 +64,14 @@ function permValue(perms: PermissionDTO | undefined, key: PermKey | "reactions")
 export function ChannelConfig({
   channel,
   loading,
+  isOwner = true,
   onChannelUpdated,
   onTransferred,
 }: {
   channel: ChannelDTO;
   loading: boolean;
+  /** Falso em canal de outro dono (admin): sem transferir posse. */
+  isOwner?: boolean;
   onChannelUpdated: (updated: ChannelDTO) => void;
   onTransferred: () => void;
 }) {
@@ -219,8 +222,10 @@ export function ChannelConfig({
 
   return (
     <div className="flex flex-col gap-3.5">
-      {/* ── Transferir posse ── */}
-      <TransferCard channel={channel} disabled={loading} onTransferred={onTransferred} />
+      {/* ── Transferir posse (só o dono; admin em canal alheio não vê) ── */}
+      {isOwner && (
+        <TransferCard channel={channel} disabled={loading} onTransferred={onTransferred} />
+      )}
 
       {/* ── Reações ── */}
       <div className="rounded-[var(--radius)] bg-[var(--surface)] p-4 shadow-sm">

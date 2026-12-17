@@ -53,17 +53,13 @@ function excerpt(caption: string): string {
 export function TemplatesEntryCard({ onOpen }: { onOpen: () => void }) {
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
-    let alive = true;
-    fetchTemplates()
-      .then((list) => {
-        if (alive) setCount(list.length);
-      })
+    const controller = new AbortController();
+    fetchTemplates(controller.signal)
+      .then((list) => setCount(list.length))
       .catch(() => {
         // Contagem é complementar: mantém "…" se a API falhar.
       });
-    return () => {
-      alive = false;
-    };
+    return () => controller.abort();
   }, []);
   return (
     <button

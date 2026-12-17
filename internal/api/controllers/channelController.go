@@ -70,7 +70,7 @@ func (c *ChannelController) GetChannelByIDController(ctx *gin.Context) {
 	// Se não for Admin/Owner, o UserID do token deve ser igual ao OwnerID do canal
 	if role != auth.RoleAdmin && role != auth.RoleOwner {
 		if channel.OwnerID != userID {
-			ctx.Error(errors.ErrForbidden)
+			ctx.Error(errors.ErrNotFound) // alheio = 404 (sem oráculo de existência)
 			return
 		}
 	}
@@ -108,6 +108,13 @@ func (c *ChannelController) DisconectChannel(ctx *gin.Context) {
 	if err != nil {
 		ctx.Error(err)
 		return
+	}
+	// Desconectar canal alheio (só owner do bot chega aqui, ver
+	// AuthorizeChannel) fica na auditoria admin.
+	if actor := auth.GetUserID(ctx); c.container.ChannelEventService != nil && actor != 0 && actor != channel.OwnerID {
+		c.container.ChannelEventService.RecordAdminAudit(ctx.Request.Context(), actor,
+			"disconnect_channel", fmt.Sprintf("channel:%d", channelID),
+			map[string]any{"owner_id": channel.OwnerID})
 	}
 
 	ctx.Status(http.StatusNoContent)
@@ -305,6 +312,9 @@ func (c *ChannelController) GetSeparator(ctx *gin.Context) {
 
 	// Adiciona headers explícitos
 	ctx.Header("Content-Type", contentType)
+	ctx.Header("X-Content-Type-Options", "nosniff")
+	ctx.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	ctx.Header("Cache-Control", "private, max-age=86400")
 	ctx.Header("Content-Disposition", "inline; filename=sticker"+ext)
 	ctx.Data(http.StatusOK, contentType, content)
 }

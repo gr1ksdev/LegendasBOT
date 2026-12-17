@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -67,9 +68,12 @@ var (
 	CORSAllowOrigins     []string
 	// TrustedProxies são os IPs/CIDRs de proxy reverso cujo
 	// X-Forwarded-For o Gin pode confiar (TRUSTED_PROXIES, separados
-	// por vírgula). Default: loopback + redes privadas (o nginx do
-	// compose e um eventual proxy na mesma rede). Sem isso o Gin
-	// confia em qualquer XFF e o rate limit por IP é anulável (S2).
+	// por vírgula). Default: SOMENTE loopback. Confiar nas redes
+	// privadas inteiras (default antigo) permitia forjar XFF de
+	// qualquer host da rede interna se a porta do app vazasse.
+	// Deploy com nginx em outro container: defina TRUSTED_PROXIES
+	// com o CIDR da rede do proxy (o docker-compose deste repo já
+	// faz isso com a sub-rede fixa do app-network).
 	TrustedProxies []string
 	DBMaxOpenConns int // pool do banco (DB_MAX_OPEN_CONNS, default 10)
 	DBMaxIdleConns int // pool do banco (DB_MAX_IDLE_CONNS, default 3)
@@ -86,6 +90,25 @@ var (
 	R2BackupPrefix      string
 	BackupURLExpiration string
 	BackupTimeout       string
+	// TemplateEncryptionKey cifra os rascunhos (user_post_templates).
+	// TEMPLATE_ENCRYPTION_KEY (mín. 32 chars) tem prioridade; vazio =
+	// deriva de SECRET_KEY (como o .env-example já documentava).
+	// A leitura tenta a chave atual, SECRET_KEY e a chave legada
+	// hardcoded, então ligar a env não quebra rascunho antigo.
+	TemplateEncryptionKey string
+	// Backup diário agendado (A13): BACKUP_DAILY_ENABLED
+	// (default: ligado quando o R2 está configurado; "false"
+	// desliga), BACKUP_DAILY_TIME "HH:MM" em America/Sao_Paulo
+	// (default 03:00) e BACKUP_DAILY_KIND essencial|full|both
+	// (default both: pacote essencial + pg_dump quando houver
+	// PostgreSQL).
+	BackupDailyEnabled bool
+	backupDailySet     bool
+	BackupDailyTime    string
+	BackupDailyKind    string
+	// AuditRetentionDays: retenção da auditoria admin (admin_audit),
+	// separada da retenção do log comum. Default 365 dias.
+	AuditRetentionDays int
 )
 
 func init() {
@@ -202,6 +225,16 @@ func Load() {
 	R2BackupPrefix = getEnvDefault("R2_BACKUP_PREFIX", "postgres/backups")
 	BackupURLExpiration = getEnvDefault("BACKUP_URL_EXPIRATION", "15m")
 	BackupTimeout = getEnvDefault("BACKUP_TIMEOUT", "5m")
+	TemplateEncryptionKey = strings.TrimSpace(os.Getenv("TEMPLATE_ENCRYPTION_KEY"))
+	BackupDailyTime = getEnvDefault("BACKUP_DAILY_TIME", "03:00")
+	BackupDailyKind = strings.ToLower(strings.TrimSpace(getEnvDefault("BACKUP_DAILY_KIND", "both")))
+	backupDailySet = false
+	BackupDailyEnabled = true
+	if raw := strings.TrimSpace(os.Getenv("BACKUP_DAILY_ENABLED")); raw != "" {
+		backupDailySet = true
+		BackupDailyEnabled = raw == "true" || raw == "1" || strings.EqualFold(raw, "yes")
+	}
+	AuditRetentionDays = parsePositiveIntEnv("AUDIT_RETENTION_DAYS", 365)
 }
 
 // parsePositiveIntEnv lê um inteiro positivo da env; vazio, inválido ou
@@ -219,16 +252,12 @@ func parsePositiveIntEnv(key string, fallback int) int {
 	return n
 }
 
-// defaultTrustedProxies cobre o deploy atual (nginx no compose, na
-// rede privada do Docker, e acesso local em dev) sem confiar em XFF
-// vindo direto da internet.
+// defaultTrustedProxies: só loopback (proxy na mesma máquina/rede
+// do host). Proxy em container/rede separada exige TRUSTED_PROXIES
+// explícito com o CIDR dele — nunca a rede privada inteira.
 var defaultTrustedProxies = []string{
 	"127.0.0.0/8",
 	"::1/128",
-	"10.0.0.0/8",
-	"172.16.0.0/12",
-	"192.168.0.0/16",
-	"fc00::/7",
 }
 
 func parseTrustedProxies(raw string) []string {
@@ -359,6 +388,25 @@ func Validate() error {
 			missing = append(missing, "CORS_ALLOW_ORIGINS (não pode conter '*' com credenciais; liste as origens)")
 		}
 	}
+	if TemplateEncryptionKey != "" && len(TemplateEncryptionKey) < 32 {
+		missing = append(missing, "TEMPLATE_ENCRYPTION_KEY (deve ter pelo menos 32 caracteres — gere com: openssl rand -hex 32)")
+	}
+	if TemplateEncryptionKey == placeholderSecret {
+		missing = append(missing, "TEMPLATE_ENCRYPTION_KEY (o valor de exemplo nao pode ser usado)")
+	}
+	if !validDailyTime(BackupDailyTime) {
+		missing = append(missing, "BACKUP_DAILY_TIME (esperado HH:MM, ex.: 03:00)")
+	}
+	switch BackupDailyKind {
+	case "essencial", "full", "both":
+	default:
+		missing = append(missing, "BACKUP_DAILY_KIND (use essencial, full ou both)")
+	}
+	if exp, err := parseBackupExpiration(BackupURLExpiration); err != nil {
+		missing = append(missing, "BACKUP_URL_EXPIRATION (duração inválida, ex.: 15m)")
+	} else if exp > maxBackupURLExpiration {
+		missing = append(missing, "BACKUP_URL_EXPIRATION (máximo de 1h: URL assinada de backup não pode viver mais que isso)")
+	}
 	if MetricsScrapeToken != "" && len(MetricsScrapeToken) < 16 {
 		missing = append(missing, "METRICS_SCRAPE_TOKEN (deve ter pelo menos 16 caracteres — gere com: openssl rand -hex 32)")
 	}
@@ -367,4 +415,50 @@ func Validate() error {
 		return fmt.Errorf("configuração de ambiente inválida: %s", strings.Join(missing, "; "))
 	}
 	return nil
+}
+
+// maxBackupURLExpiration é o teto da URL assinada de download do
+// backup (auditoria: sem teto, um BACKUP_URL_EXPIRATION=720h deixava
+// o link do dump válido por um mês).
+const maxBackupURLExpiration = time.Hour
+
+func parseBackupExpiration(raw string) (time.Duration, error) {
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("duração inválida: %q", raw)
+	}
+	return d, nil
+}
+
+// BackupURLExpirationDuration devolve a expiração já com teto de 1h
+// aplicado (defesa mesmo se Validate não rodou).
+func BackupURLExpirationDuration() time.Duration {
+	d, err := parseBackupExpiration(BackupURLExpiration)
+	if err != nil {
+		return 15 * time.Minute
+	}
+	if d > maxBackupURLExpiration {
+		return maxBackupURLExpiration
+	}
+	return d
+}
+
+func validDailyTime(raw string) bool {
+	parts := strings.Split(strings.TrimSpace(raw), ":")
+	if len(parts) != 2 {
+		return false
+	}
+	h, errH := strconv.Atoi(parts[0])
+	m, errM := strconv.Atoi(parts[1])
+	return errH == nil && errM == nil && h >= 0 && h <= 23 && m >= 0 && m <= 59
+}
+
+// DailyBackupEnabled resolve o liga/desliga do backup agendado:
+// env explícita manda; sem env, liga só com R2 configurado (sem
+// destino, o agendamento não teria para onde subir).
+func DailyBackupEnabled() bool {
+	if backupDailySet {
+		return BackupDailyEnabled
+	}
+	return R2AccountID != "" && R2AccessKeyID != "" && R2SecretAccessKey != "" && R2BackupBucket != ""
 }

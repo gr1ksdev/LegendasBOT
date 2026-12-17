@@ -1,4 +1,4 @@
-import { ApiError } from './client';
+import { ApiError, csrfToken, fetchWithTimeout, invalidateApiCache } from './client';
 import type { ScheduleDTO } from './schedules';
 import type { ButtonCreateRequest, PublishPost, PublishPostRequest } from '../types.generated';
 
@@ -36,11 +36,6 @@ export interface PostBuilderSession {
     code: string;
 }
 
-const csrfToken = (): string => {
-    const match = document.cookie.match(/(?:^|; )csrf_token=([^;]*)/);
-    return match ? decodeURIComponent(match[1]) : '';
-};
-
 async function postMultipart<T>(
     url: string,
     payload: PostPayload,
@@ -51,12 +46,14 @@ async function postMultipart<T>(
     form.append('payload', JSON.stringify(payload));
     if (media) form.append('media', media, media.name);
 
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
         method: 'POST',
         credentials: 'include',
         headers: { 'X-CSRF-Token': csrfToken() },
         body: form,
-    });
+        // Upload de mídia + staging no Telegram pode demorar.
+        timeoutMs: 120_000,
+    }).finally(invalidateApiCache);
 
     const body = (await response.json().catch(() => null)) as {
         success: boolean;

@@ -34,6 +34,13 @@ interface Props {
   children?: React.ReactNode;
 }
 
+/* Pilha de janelas abertas: Esc e Tab só valem na do topo —
+ * janela de confirmação sobre outra não fecha as duas. */
+const sheetStack: symbol[] = [];
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 interface DragState {
   pointerId: number;
   startY: number;
@@ -52,6 +59,9 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, reset
   const contentRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<number | undefined>(undefined);
   const closingRef = useRef(false);
+  const sheetIdRef = useRef<symbol | null>(null);
+  if (!sheetIdRef.current) sheetIdRef.current = Symbol("bottom-sheet");
+  const previouslyFocusedRef = useRef<Element | null>(null);
 
   const close = () => {
     if (closingRef.current) return;
@@ -60,18 +70,59 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, reset
     closeTimer.current = window.setTimeout(onClose, CLOSE_ANIMATION_MS);
   };
 
-  // Animação de entrada + Esc fecha. Nenhum foco automático aqui:
-  // abrir a janela não pode abrir o teclado no celular.
+  // Animação de entrada, Esc só na janela do topo e foco preso
+  // nela (Tab circula). O foco vai pro contêiner da janela, nunca
+  // pra um campo: abrir não pode puxar o teclado no celular. Ao
+  // fechar, o foco volta pra quem abriu.
   useEffect(() => {
-    const frame = requestAnimationFrame(() => setEntered(true));
+    const id = sheetIdRef.current!;
+    sheetStack.push(id);
+    previouslyFocusedRef.current = document.activeElement;
+    const frame = requestAnimationFrame(() => {
+      setEntered(true);
+      rootRef.current?.focus({ preventScroll: true });
+    });
+    const isTop = () => sheetStack[sheetStack.length - 1] === id;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
+      if (!isTop()) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const root = rootRef.current;
+      if (!root) return;
+      const focusable = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        root.focus({ preventScroll: true });
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (event.shiftKey && (active === first || !root.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !root.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("keydown", onKey);
       window.clearTimeout(closeTimer.current);
+      const index = sheetStack.indexOf(id);
+      if (index >= 0) sheetStack.splice(index, 1);
+      const previous = previouslyFocusedRef.current;
+      if (previous instanceof HTMLElement && document.contains(previous)) {
+        previous.focus({ preventScroll: true });
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -81,7 +132,8 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, reset
   }, [resetScrollKey]);
 
   const onDragPointerDown = (event: React.PointerEvent) => {
-    if (closingRef.current || compact) return;
+    if (closingRef.current || compact || dragRef.current) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     dragRef.current = {
       pointerId: event.pointerId,
       startY: event.clientY,
@@ -142,7 +194,8 @@ export function BottomSheet({ ariaLabel, title, subtitle, onClose, footer, reset
   return (
     <div
       ref={rootRef}
-      className="absolute inset-0 z-50 flex items-end justify-center"
+      tabIndex={-1}
+      className="absolute inset-0 z-50 flex items-end justify-center outline-none"
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}

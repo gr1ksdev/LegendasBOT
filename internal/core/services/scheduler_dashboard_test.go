@@ -125,11 +125,11 @@ func TestUpdateScheduleTimingTipos(t *testing.T) {
 	// Posse: outro dono não edita nem exclui.
 	if err := svc.UpdateScheduleTiming(ctx, post.ID, 7, ScheduleTimingEdit{
 		ScheduleType: &daily, ScheduleTime: &scheduleTime,
-	}); err != apperrors.ErrForbidden {
-		t.Fatalf("não-dono editando deveria dar 403, veio %v", err)
+	}); err != apperrors.ErrNotFound {
+		t.Fatalf("não-dono editando deveria dar 404 (sem oráculo), veio %v", err)
 	}
-	if err := svc.DeleteScheduledPost(ctx, post.ID, 7); err != apperrors.ErrForbidden {
-		t.Fatalf("não-dono excluindo deveria dar 403, veio %v", err)
+	if err := svc.DeleteScheduledPost(ctx, post.ID, 7); err != apperrors.ErrNotFound {
+		t.Fatalf("não-dono excluindo deveria dar 404 (sem oráculo), veio %v", err)
 	}
 	if err := svc.PauseScheduledPost(ctx, "inexistente", 42); err != apperrors.ErrNotFound {
 		t.Fatalf("inexistente deveria dar 404, veio %v", err)

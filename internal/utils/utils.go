@@ -25,25 +25,53 @@ func GenerateRSAKey() (*rsa.PrivateKey, error) {
 	return rsa.GenerateKey(rand.Reader, 2048)
 }
 
+// urlSchemeRegex reconhece esquema explícito no início da URL.
+var urlSchemeRegex = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*):`)
+
+// NormalizeTelegramURL normaliza destino de link/botão: @username,
+// t.me/telegram.me e domínio pelado viram https://t.me ou https.
+// Só http/https/tg sobrevivem — javascript:, data:, ftp: etc.
+// devolvem "" (antes passavam crus para o href do post/botão).
 func NormalizeTelegramURL(raw string) string {
 	u := strings.TrimSpace(raw)
-	if u == "" {
+	if u == "" || strings.ContainsAny(u, " \t\r\n<>\"") {
 		return ""
 	}
 
 	lower := strings.ToLower(u)
 	switch {
 	case strings.HasPrefix(u, "@"):
-		return "https://t.me/" + strings.TrimLeft(strings.TrimSpace(u[1:]), "/")
+		username := strings.TrimLeft(strings.TrimSpace(u[1:]), "/")
+		if username == "" {
+			return ""
+		}
+		return "https://t.me/" + username
 	case strings.HasPrefix(lower, "t.me/"):
 		return "https://t.me/" + strings.TrimLeft(strings.TrimSpace(u[5:]), "/")
 	case strings.HasPrefix(lower, "telegram.me/"):
 		return "https://t.me/" + strings.TrimLeft(strings.TrimSpace(u[len("telegram.me/"):]), "/")
-	case !strings.Contains(u, "://") && strings.Contains(u, "."):
-		return "https://" + u
-	default:
-		return u
 	}
+	if m := urlSchemeRegex.FindStringSubmatch(u); m != nil {
+		switch strings.ToLower(m[1]) {
+		case "http", "https":
+			// http://host / https://host: sem // não é URL web.
+			if !strings.HasPrefix(lower, strings.ToLower(m[1])+"://") || len(u) <= len(m[1])+3 {
+				return ""
+			}
+			return u
+		case "tg":
+			if !strings.HasPrefix(lower, "tg://") || len(u) <= len("tg://") {
+				return ""
+			}
+			return u
+		default:
+			return ""
+		}
+	}
+	if strings.Contains(u, ".") {
+		return "https://" + u
+	}
+	return ""
 }
 
 // IsValidButtonURL é a checagem booleana de NormalizeButtonURL
@@ -53,17 +81,19 @@ func IsValidButtonURL(raw string) bool {
 	return ok
 }
 
-var (
-	htmlTagRegex      = regexp.MustCompile(`<[^>]*>`)
-	markdownLinkRegex = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
-)
+var htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
 
 func RemoveHTMLTags(input string) string {
 	return htmlTagRegex.ReplaceAllString(input, "")
 }
 
 func HasMarkdownLink(text string) bool {
-	return markdownLinkRegex.MatchString(text)
+	found := false
+	replaceMarkdownLinks(text, func(label, rawURL string) (string, bool) {
+		found = true
+		return "", false
+	})
+	return found
 }
 
 func markdownLinkHTML(label, rawURL, source string) string {
@@ -73,50 +103,51 @@ func markdownLinkHTML(label, rawURL, source string) string {
 	}
 
 	normalizedURL := NormalizeTelegramURL(rawURL)
-	return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(normalizedURL), label)
+	// Rótulo escapado: link Markdown cru dentro de texto já HTML
+	// (PostBuilder) não injeta tag pelo rótulo.
+	return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(normalizedURL), html.EscapeString(label))
 }
 
+// NormalizeMarkdownLinks converte [texto](url) em <a href>,
+// inclusive URL com parênteses balanceados (scanner em
+// telegram_format.go; a regex antiga truncava no primeiro ')').
 func NormalizeMarkdownLinks(text, source string) string {
 	if text == "" {
 		return ""
 	}
-
-	return markdownLinkRegex.ReplaceAllStringFunc(text, func(match string) string {
-		matches := markdownLinkRegex.FindStringSubmatch(match)
-		if len(matches) != 3 {
-			return match
-		}
-
-		linkHTML := markdownLinkHTML(matches[1], matches[2], source)
+	return replaceMarkdownLinks(text, func(label, rawURL string) (string, bool) {
+		linkHTML := markdownLinkHTML(label, rawURL, source)
 		if linkHTML == "" {
-			return match
+			return "", false
 		}
-		return linkHTML
+		return linkHTML, true
 	})
 }
 
+// ProtectMarkdownLinks troca links por placeholders que o texto do
+// usuário não consegue forjar (área privada Unicode + prefixo
+// ausente do texto; o token previsível antigo permitia digitar o
+// placeholder e receber o HTML do link na restauração).
 func ProtectMarkdownLinks(text, source string) (string, map[string]string) {
 	links := make(map[string]string)
 	if text == "" {
 		return text, links
 	}
 
+	prefix := "\uE000FBLINK"
+	for strings.Contains(text, prefix) {
+		prefix += "X"
+	}
 	idx := 0
-	protected := markdownLinkRegex.ReplaceAllStringFunc(text, func(match string) string {
-		matches := markdownLinkRegex.FindStringSubmatch(match)
-		if len(matches) != 3 {
-			return match
-		}
-
-		linkHTML := markdownLinkHTML(matches[1], matches[2], source)
+	protected := replaceMarkdownLinks(text, func(label, rawURL string) (string, bool) {
+		linkHTML := markdownLinkHTML(label, rawURL, source)
 		if linkHTML == "" {
-			return match
+			return "", false
 		}
-
-		placeholder := fmt.Sprintf("FBMDLINKTOKEN%dTOKEN", idx)
+		placeholder := fmt.Sprintf("%s%d\uE001", prefix, idx)
 		idx++
 		links[placeholder] = linkHTML
-		return placeholder
+		return placeholder, true
 	})
 
 	return protected, links
@@ -146,37 +177,13 @@ func MinInt(a, b int) int {
 	return b
 }
 
+// MarkdownToTelegramHTML é o caminho do broadcast: mesmo parser
+// do canal/dashboard (FormatTelegramText) — escapa HTML cru,
+// aceita **bold**/*bold*, __itálico__/_itálico_, multiline e URL
+// com parênteses. Antes era uma regex própria sem escape: '<' no
+// texto virava parse error por destinatário até dead-letter.
 func MarkdownToTelegramHTML(text string) string {
-	// Bloco de código ``` \n texto \n ``` (processado primeiro para evitar conflitos)
-	blockRegex := regexp.MustCompile("```([\\s\\S]*?)```")
-	text = blockRegex.ReplaceAllString(text, "<pre><code>$1</code></pre>")
-
-	// Código monoespaçado `texto`
-	codeRegex := regexp.MustCompile("`([^`]+)`")
-	text = codeRegex.ReplaceAllString(text, "<code>$1</code>")
-
-	// Negrito **texto**
-	boldRegex := regexp.MustCompile(`\*\*(.*?)\*\*`)
-	text = boldRegex.ReplaceAllString(text, "<b>$1</b>")
-
-	// Itálico __texto__
-	italicRegex := regexp.MustCompile(`__(.*?)__`)
-	text = italicRegex.ReplaceAllString(text, "<i>$1</i>")
-
-	// Tachado ~~texto~~
-	strikeRegex := regexp.MustCompile(`~~(.*?)~~`)
-	text = strikeRegex.ReplaceAllString(text, "<s>$1</s>")
-
-	// Spoiler ||texto||
-	spoilerRegex := regexp.MustCompile(`\|\|(.*?)\|\|`)
-	text = spoilerRegex.ReplaceAllString(text, "<tg-spoiler>$1</tg-spoiler>")
-
-	// Sublinhado <u>texto</u> já é HTML, mantemos
-
-	// Links [texto](url)
-	text = NormalizeMarkdownLinks(text, "utils.MarkdownToTelegramHTML")
-
-	return text
+	return FormatTelegramText(text)
 }
 
 func MaskPhone(phone string) string {

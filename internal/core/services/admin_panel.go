@@ -1,15 +1,20 @@
 package services
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
+	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
 // AdminPanelService serve o Painel Admin: retrato de monitoramento,
@@ -21,7 +26,26 @@ type AdminPanelService struct {
 	queues      QueueSnapshotFn
 	deadLetters DeadLetterSnapshotFn
 	nowFn       func() time.Time
+	// backupRunning: guard de concorrência do pacote essencial
+	// (dois POST simultâneos carregavam o banco inteiro 2x em
+	// memória). O segundo recebe ErrBackupInProgress.
+	backupRunning atomic.Bool
+	// essentialLockFn é o guard entre instâncias (Redis); nil em
+	// teste sem injeção = só guard local. Erro do Redis = fail-open.
+	essentialLockFn func(ctx context.Context) (release func(), acquired bool, err error)
 }
+
+// ErrEssentialBackupTooLarge: pacote acima do teto de memória.
+var ErrEssentialBackupTooLarge = fmt.Errorf("pacote essencial acima do teto de memória")
+
+// maxEssentialBackupBytes é o teto do pacote essencial serializado.
+// O pacote NÃO é streaming: tabelas carregadas + JSON em memória,
+// pico estimado em ~3x o tamanho final. O teto (256MiB) + o guard
+// de um-por-vez (local + Redis) limitam o pico a ~768MiB no pior
+// caso; acima disso o backup falha com erro claro em vez de OOM —
+// use o full (pg_dump em arquivo) para bases desse tamanho.
+// Variável para teste poder baixar o teto.
+var maxEssentialBackupBytes = 256 << 20
 
 // QueueSnapshotFn devolve jobs pendentes (broadcast + channelPost,
 // fila + processamento + fallback) e o tamanho das dead-letters.
@@ -32,7 +56,7 @@ type QueueSnapshotFn func(ctx context.Context) (pending, deadBroadcast, deadChan
 type DeadLetterSnapshotFn func(ctx context.Context) (items map[string][]json.RawMessage, totals map[string]int64, err error)
 
 func NewAdminPanelService(repo *repositories.AdminPanelRepository, queues QueueSnapshotFn, deadLetters DeadLetterSnapshotFn) *AdminPanelService {
-	return &AdminPanelService{repo: repo, queues: queues, deadLetters: deadLetters, nowFn: time.Now}
+	return &AdminPanelService{repo: repo, queues: queues, deadLetters: deadLetters, nowFn: time.Now, essentialLockFn: acquireEssentialBackupLock}
 }
 
 // adminPanelLocation é o fuso do "hoje" do painel e do resumo
@@ -188,9 +212,12 @@ func (s *AdminPanelService) BackupStatus(ctx context.Context) (BackupStatus, err
 // que estourava a importação no Aiven) e métricas vivas do
 // Prometheus seguem fora, no /metrics intacto.
 type essentialBackupPackage struct {
-	Kind                   string                             `json:"kind"`
-	Version                int                                `json:"version"`
-	CreatedAt              time.Time                          `json:"createdAt"`
+	Kind      string    `json:"kind"`
+	Version   int       `json:"version"`
+	CreatedAt time.Time `json:"createdAt"`
+	// SHA256 do pacote com este campo vazio (JSON canônico do
+	// struct): restore confere integridade antes de importar.
+	SHA256                 string                             `json:"sha256"`
 	Users                  []models.User                      `json:"users"`
 	Channels               []models.Channel                   `json:"channels"`
 	Buttons                []models.Button                    `json:"buttons"`
@@ -198,6 +225,13 @@ type essentialBackupPackage struct {
 	Separators             []models.Separator                 `json:"separators"`
 	CustomCaptions         []models.CustomCaption             `json:"customCaptions"`
 	CustomCaptionButtons   []models.CustomCaptionButton       `json:"customCaptionButtons"`
+	MessagePermissions     []models.MessagePermission         `json:"messagePermissions"`
+	ButtonsPermissions     []models.ButtonsPermission         `json:"buttonsPermissions"`
+	ScheduledPosts         []models.ScheduledPost             `json:"scheduledPosts"`
+	AutoDeletePosts        []models.AutoDeletePost            `json:"autoDeletePosts"`
+	Votes                  []models.Vote                      `json:"votes"`
+	BroadcastBatches       []models.BroadcastBatch            `json:"broadcastBatches"`
+	UserEmojiAccess        []models.UserEmojiAccess           `json:"userEmojiAccess"`
 	PostTemplates          []models.UserPostTemplate          `json:"postTemplates"`
 	CaptionTemplates       []models.UserCaptionTemplate       `json:"captionTemplates"`
 	CaptionTemplateButtons []models.UserCaptionTemplateButton `json:"captionTemplateButtons"`
@@ -222,20 +256,45 @@ type deadLetterSnapshot struct {
 }
 
 // BuildEssentialBackup monta o pacote JSON e devolve
-// (filename, conteúdo). Não grava registro nem sobe para o R2:
-// quem chama decide o destino e registra com RecordBackup.
-func (s *AdminPanelService) BuildEssentialBackup(ctx context.Context) (string, []byte, error) {
-	data, err := s.repo.LoadEssentialBackupData(ctx)
-	if err != nil {
-		return "", nil, err
+// (filename, conteúdo, release). Não grava registro nem sobe para
+// o R2: quem chama decide o destino, registra com RecordBackup e
+// chama release() ao terminar (upload/download) — o guard cobre
+// build+upload, não só a montagem. Concorrência: um por vez na
+// instância (atomic) e entre instâncias (lock Redis, fail-open se
+// o Redis cair); o segundo recebe ErrBackupInProgress.
+func (s *AdminPanelService) BuildEssentialBackup(ctx context.Context) (string, []byte, func(), error) {
+	if !s.backupRunning.CompareAndSwap(false, true) {
+		return "", nil, nil, ErrBackupInProgress
 	}
+	releaseLocal := func() { s.backupRunning.Store(false) }
+	release := releaseLocal
+	if s.essentialLockFn != nil {
+		distRelease, acquired, lerr := s.essentialLockFn(ctx)
+		switch {
+		case lerr != nil:
+			logger.WarnCtx(ctx, "BACKUP", "Lock distribuído do backup essencial indisponível (%v), seguindo com guard local (fail-open)", lerr)
+		case !acquired:
+			releaseLocal()
+			return "", nil, nil, ErrBackupInProgress
+		default:
+			release = func() {
+				distRelease()
+				releaseLocal()
+			}
+		}
+	}
+	fail := func(err error) (string, []byte, func(), error) {
+		release()
+		return "", nil, nil, err
+	}
+
 	now := s.nowFn().UTC()
-	summaries, err := s.repo.DailySummaries(ctx, now.AddDate(0, 0, -90))
+	data, err := s.repo.LoadEssentialBackupData(ctx, now.AddDate(0, 0, -90))
 	if err != nil {
-		return "", nil, err
+		return fail(err)
 	}
-	daily := make([]dailySummaryEntry, 0, len(summaries))
-	for _, row := range summaries {
+	daily := make([]dailySummaryEntry, 0, len(data.DailySummaries))
+	for _, row := range data.DailySummaries {
 		daily = append(daily, dailySummaryEntry{
 			Day: row.Day, Posts: row.Posts, Errors: row.Errors, ActiveChannels: row.ActiveChannels,
 		})
@@ -255,7 +314,7 @@ func (s *AdminPanelService) BuildEssentialBackup(ctx context.Context) (string, [
 
 	pkg := essentialBackupPackage{
 		Kind:                   "legendasbot-backup-essencial",
-		Version:                1,
+		Version:                2,
 		CreatedAt:              now,
 		Users:                  data.Users,
 		Channels:               data.Channels,
@@ -264,21 +323,74 @@ func (s *AdminPanelService) BuildEssentialBackup(ctx context.Context) (string, [
 		Separators:             data.Separators,
 		CustomCaptions:         data.CustomCaptions,
 		CustomCaptionButtons:   data.CustomCaptionButtons,
+		MessagePermissions:     data.MessagePermissions,
+		ButtonsPermissions:     data.ButtonsPermissions,
 		PostTemplates:          data.PostTemplates,
 		CaptionTemplates:       data.CaptionTemplates,
 		CaptionTemplateButtons: data.CaptionTemplateButtons,
+		ScheduledPosts:         data.ScheduledPosts,
+		AutoDeletePosts:        data.AutoDeletePosts,
+		Votes:                  data.Votes,
+		BroadcastBatches:       data.BroadcastBatches,
+		UserEmojiAccess:        data.UserEmojiAccess,
 		ServerConfig:           data.ServerConfig,
 		AlertConfig:            data.AlertConfig,
 		AuditEvents:            data.AuditEvents,
 		DailySummary:           daily,
 		DeadLetters:            snapshot,
 	}
-	content, err := json.MarshalIndent(pkg, "", "  ")
+	// Marshal único compacto (sem indent: metade do tamanho/memória):
+	// checksum sobre o JSON com sha256 vazio e o hash entra por
+	// substituição, sem serializar o pacote duas vezes.
+	raw, err := json.Marshal(pkg)
 	if err != nil {
-		return "", nil, err
+		return fail(err)
 	}
+	if len(raw) > maxEssentialBackupBytes {
+		return fail(fmt.Errorf("%w: %d bytes (teto %d); use o backup full", ErrEssentialBackupTooLarge, len(raw), maxEssentialBackupBytes))
+	}
+	sum := sha256.Sum256(raw)
+	content := bytes.Replace(raw, []byte(`"sha256":""`),
+		[]byte(`"sha256":"`+hex.EncodeToString(sum[:])+`"`), 1)
 	filename := fmt.Sprintf("legendasbot-essencial-%s.json", now.Format("2006-01-02_15-04-05"))
-	return filename, content, nil
+	return filename, content, release, nil
+}
+
+func essentialBackupChecksum(pkg *essentialBackupPackage) (string, error) {
+	clone := *pkg
+	clone.SHA256 = ""
+	raw, err := json.Marshal(clone)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// VerifyEssentialBackup confere kind/versão e o checksum do pacote
+// (ensaio de restore e importador usam antes de tocar no banco).
+// Pacote v1 (sem checksum) é aceito com aviso via versão retornada.
+func VerifyEssentialBackup(content []byte) (version int, err error) {
+	var pkg essentialBackupPackage
+	if err := json.Unmarshal(content, &pkg); err != nil {
+		return 0, fmt.Errorf("pacote ilegível: %w", err)
+	}
+	if pkg.Kind != "legendasbot-backup-essencial" {
+		return 0, fmt.Errorf("kind inesperado: %q", pkg.Kind)
+	}
+	if pkg.Version < 1 || pkg.Version > 2 {
+		return pkg.Version, fmt.Errorf("versão de pacote não suportada: %d", pkg.Version)
+	}
+	if pkg.SHA256 != "" {
+		want, cerr := essentialBackupChecksum(&pkg)
+		if cerr != nil {
+			return pkg.Version, cerr
+		}
+		if want != pkg.SHA256 {
+			return pkg.Version, fmt.Errorf("checksum não confere (pacote corrompido ou adulterado)")
+		}
+	}
+	return pkg.Version, nil
 }
 
 // RecordBackup grava o registro que alimenta o status.

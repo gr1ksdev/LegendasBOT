@@ -92,17 +92,22 @@ func (r *CustomCaptionRepository) UpdateCustomCaptionLayout(ctx context.Context,
 	Y  int
 }) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, b := range buttons {
-			if err := tx.Model(&models.CustomCaptionButton{}).
-				Where("button_id = ? AND owner_caption_id = ?", b.ID, captionID).
-				Updates(map[string]interface{}{
-					"position_x": b.X,
-					"position_y": b.Y,
-				}).Error; err != nil {
-				return err
-			}
+		if err := AdvisoryLock(tx, layoutLockKey("caption", captionID)); err != nil {
+			return err
 		}
-		return nil
+		var existing []models.CustomCaptionButton
+		if err := tx.Where("owner_caption_id = ?", captionID).Find(&existing).Error; err != nil {
+			return err
+		}
+		cells := make(map[string][2]int, len(existing))
+		for _, b := range existing {
+			cells[b.ButtonID] = [2]int{b.PositionX, b.PositionY}
+		}
+		positions := make([]LayoutPosition, len(buttons))
+		for i, b := range buttons {
+			positions[i] = LayoutPosition{ID: b.ID, X: b.X, Y: b.Y}
+		}
+		return ApplyLayout(tx, &models.CustomCaptionButton{}, "owner_caption_id", captionID, positions, cells)
 	})
 }
 

@@ -48,9 +48,9 @@ services:
     container_name: grafana_freddybot
     restart: unless-stopped
     environment:
-      # Defina GRAFANA_ADMIN_PASSWORD no ambiente/.env antes de subir;
-      # sem isso o Grafana usa a senha padrão "admin" (troque no 1º login).
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # Obrigatória: sem GRAFANA_ADMIN_PASSWORD o compose nem sobe
+      # (antes caía na senha padrão "admin").
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?defina GRAFANA_ADMIN_PASSWORD no .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
     ports:

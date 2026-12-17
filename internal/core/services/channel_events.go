@@ -6,11 +6,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
+	"github.com/leirbagxis/FreddyBot/pkg/config"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
@@ -281,19 +283,14 @@ func (s *ChannelEventService) record(ctx context.Context, input ChannelEventReco
 		if err != nil {
 			payload, _ = json.Marshal(map[string]any{"metadata_error": err.Error()})
 		}
-		metadata = string(payload)
-		if len(metadata) > maxChannelEventMetadataLen {
-			metadata = metadata[:maxChannelEventMetadataLen]
-		}
+		metadata = truncateMetadataJSON(string(payload), maxChannelEventMetadataLen)
 	}
 
 	errorMessage := input.ErrorMessage
 	if input.Error != nil {
 		errorMessage = input.Error.Error()
 	}
-	if len(errorMessage) > 4000 {
-		errorMessage = errorMessage[:4000]
-	}
+	errorMessage = truncateUTF8(errorMessage, 4000)
 
 	event := &models.ChannelEvent{
 		ID:                uuid.NewString(),
@@ -322,6 +319,51 @@ func (s *ChannelEventService) record(ctx context.Context, input ChannelEventReco
 	}
 }
 
+// truncateMetadataJSON garante JSON válido dentro do teto: cortar
+// a string no meio gerava metadata ilegível (e a coluna jsonb do
+// Postgres rejeitava o INSERT, perdendo o evento inteiro). Acima
+// do teto, vira {"truncated":true,"original_bytes":N,"preview":...}
+// com o preview dimensionado para o total caber no limite.
+func truncateMetadataJSON(metadata string, maxLen int) string {
+	if len(metadata) <= maxLen {
+		return metadata
+	}
+	preview := metadata
+	for {
+		payload, err := json.Marshal(map[string]any{
+			"truncated":      true,
+			"original_bytes": len(metadata),
+			"preview":        preview,
+		})
+		if err != nil {
+			return `{"truncated":true}`
+		}
+		if len(payload) <= maxLen {
+			return string(payload)
+		}
+		// Encolhe o preview pelo excesso (escape do JSON pode
+		// inflar; o loop converge em poucas voltas).
+		excess := len(payload) - maxLen
+		if excess >= len(preview) {
+			return `{"truncated":true}`
+		}
+		preview = truncateUTF8(preview, len(preview)-excess)
+	}
+}
+
+// truncateUTF8 corta em no máximo maxLen bytes sem partir um rune
+// no meio (byte inválido em text/jsonb também derruba o INSERT).
+func truncateUTF8(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	cut := maxLen
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 func (s *ChannelEventService) ListAdmin(ctx context.Context, filters ChannelEventListFilters) (*ChannelEventListResult, error) {
 	events, total, err := s.repo.List(ctx, filters)
 	if err != nil {
@@ -346,6 +388,19 @@ func (s *ChannelEventService) CleanupOld(ctx context.Context, retentionDays int)
 		retentionDays = ChannelEventRetentionDays
 	}
 	cutoff := time.Now().AddDate(0, 0, -retentionDays)
+	// Rollup do agregado diário ANTES de apagar: o resumo de 90
+	// dias do backup essencial sobrevive à retenção dos logs.
+	// Falha no rollup adia a exclusão (não perde o resumo);
+	// tabela ausente (banco pré-0015) não trava a limpeza.
+	if _, rerr := s.repo.RollupDailySummaries(ctx, cutoff); rerr != nil {
+		if isMissingTableErr(rerr) {
+			logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Tabela de resumo diário ausente, limpando sem rollup: %v", rerr)
+		} else {
+			logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Rollup do resumo diário falhou, exclusão adiada: %v", rerr)
+			return
+		}
+	}
+	_, _ = s.repo.PruneDailySummaries(ctx, time.Now().AddDate(0, 0, -400).Format("2006-01-02"))
 	deleted, err := s.repo.DeleteOlderThan(ctx, cutoff)
 	if err != nil {
 		logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Falha ao limpar eventos antigos: %v", err)
@@ -353,6 +408,19 @@ func (s *ChannelEventService) CleanupOld(ctx context.Context, retentionDays int)
 	}
 	if deleted > 0 {
 		logger.InfoCtx(ctx, "CHANNEL_EVENTS", "Eventos antigos removidos: %d", deleted)
+	}
+	// Auditoria admin: retenção separada e longa (default 365d).
+	auditDays := config.AuditRetentionDays
+	if auditDays <= 0 {
+		auditDays = 365
+	}
+	auditDeleted, err := s.repo.DeleteAuditOlderThan(ctx, time.Now().AddDate(0, 0, -auditDays))
+	if err != nil {
+		logger.WarnCtx(ctx, "CHANNEL_EVENTS", "Falha ao limpar auditoria antiga: %v", err)
+		return
+	}
+	if auditDeleted > 0 {
+		logger.InfoCtx(ctx, "CHANNEL_EVENTS", "Auditoria antiga removida: %d", auditDeleted)
 	}
 }
 
@@ -405,4 +473,12 @@ func (s *ChannelEventService) StartCleanupScheduler(ctx context.Context, getRete
 			cleanup()
 		}
 	}
+}
+
+// isMissingTableErr reconhece tabela inexistente nos dois dialetos.
+func isMissingTableErr(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "no such table") ||
+		strings.Contains(msg, "does not exist") ||
+		strings.Contains(msg, "undefined_table")
 }

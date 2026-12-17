@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -92,6 +93,9 @@ type AppContainer struct {
 	SessionManager *cache.SessionManager
 
 	startOnce sync.Once
+	// bgWg rastreia os workers de fundo p/ o shutdown esperar
+	// (A14) antes de fechar Redis/DB.
+	bgWg sync.WaitGroup
 }
 
 func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
@@ -134,6 +138,12 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 	scheduledPostRepo := repositories.NewScheduledPostRepository(db)
 	schedulerService := services.NewSchedulerService(scheduledPostRepo, channelRepo, cacheService, telegoClient, schedulerQueue)
 	schedulerService.SetAutoDeleteService(autoDeleteService)
+	schedulerService.SetOwnerValidator(func(ctx context.Context, ownerID int64) error {
+		if owner, err := userService.GetUserByID(ctx, ownerID); err == nil && owner.IsBlacklisted {
+			return fmt.Errorf("agendamento cancelado na execução: dono %d na blacklist", ownerID)
+		}
+		return nil
+	})
 
 	postTemplateRepo := repositories.NewUserPostTemplateRepository(db)
 	postTemplateService := services.NewUserPostTemplateService(postTemplateRepo)
@@ -143,10 +153,7 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 	userCaptionTemplateService := services.NewUserCaptionTemplateService(userCaptionTemplateRepo)
 
 	// Backup Service
-	urlExp, err := time.ParseDuration(config.BackupURLExpiration)
-	if err != nil || urlExp <= 0 {
-		urlExp = 15 * time.Minute
-	}
+	urlExp := config.BackupURLExpirationDuration()
 	bTimeout, err := time.ParseDuration(config.BackupTimeout)
 	if err != nil || bTimeout <= 0 {
 		bTimeout = 5 * time.Minute
@@ -169,6 +176,19 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 	// de volta); os nomes espelham channelpost.ChannelPost*Key.
 	adminPanelRepo := repositories.NewAdminPanelRepository(db)
 	broadcastQueue := NewBroadcastQueue()
+	// Job de broadcast com auto-delete que morre na dead-letter entra
+	// como failed na conta do lote: sem isso deleted+failed nunca
+	// alcança enqueued e o evento agregado nunca fecha (A5).
+	broadcastQueue.SetDeadLetterHook(func(job BroadcastJob) {
+		if job.DeleteAfterMinutes <= 0 || job.BroadcastID == "" {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := autoDeleteService.RecordBroadcastAutoDeleteFailure(ctx, job.BroadcastID, job.ActorID, job.ChatID, 0, "envio falhou definitivamente (dead-letter)"); err != nil {
+			logger.ErrorCtx(ctx, "APP", "Broadcast: falha ao registrar exclusão perdida do lote %s: %v", job.BroadcastID, err)
+		}
+	})
 	adminPanelService := services.NewAdminPanelService(adminPanelRepo,
 		func(ctx context.Context) (int64, int64, int64, error) {
 			depths, _, err := broadcastQueue.Snapshot(ctx)
@@ -273,12 +293,14 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 
 // StartBackground inicia os workers que devem existir uma unica vez por processo.
 // O container e compartilhado pela API e pelo bot para que dois schedulers nao
-// processem a mesma postagem.
+// processem a mesma postagem. Todos os workers entram no bgWg: o
+// shutdown (WaitBackground) espera o job em andamento terminar
+// antes de fechar Redis/DB (A14).
 func (c *AppContainer) StartBackground(ctx context.Context) {
 	c.startOnce.Do(func() {
 		c.syncFixedPostBuilderSession(ctx)
-		go c.ChannelEventService.StartCleanupScheduler(ctx, c.ServerService.GetLogRetentionDays)
-		go c.RetentionService.StartCleanupScheduler(ctx)
+		c.spawn(ctx, func() { c.ChannelEventService.StartCleanupScheduler(ctx, c.ServerService.GetLogRetentionDays) })
+		c.spawn(ctx, func() { c.RetentionService.StartCleanupScheduler(ctx) })
 		c.startBroadcastWorkers(ctx, 5)
 
 		// Reconstruir filas Redis no startup a partir dos registros pendentes no PostgreSQL
@@ -290,10 +312,41 @@ func (c *AppContainer) StartBackground(ctx context.Context) {
 			logger.ErrorCtx(ctx, "APP", "Erro ao reconstruir fila do autodelete: %v", err)
 		}
 
-		go c.SchedulerService.Start(ctx)
-		go c.AutoDeleteService.Start(ctx)
-		go c.AdminAlertWatcher.Start(ctx)
+		c.spawn(ctx, func() { c.SchedulerService.Start(ctx) })
+		c.spawn(ctx, func() { c.AutoDeleteService.Start(ctx) })
+		c.spawn(ctx, func() { c.AdminAlertWatcher.Start(ctx) })
+		c.spawn(ctx, func() { c.startDailyBackup(ctx) })
 	})
+}
+
+func (c *AppContainer) spawn(ctx context.Context, fn func()) {
+	c.bgWg.Add(1)
+	go func() {
+		defer c.bgWg.Done()
+		fn()
+	}()
+}
+
+// WaitBackground espera os workers de fundo encerrarem (o ctx de
+// shutdown já foi cancelado) até o prazo. Retorna false se estourou
+// — job em andamento segue pelo claim expirado no próximo boot
+// (at-least-once), mas Redis/DB não fecham embaixo dele no caminho
+// normal.
+func (c *AppContainer) WaitBackground(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		c.bgWg.Wait()
+		if c.BroadcastQueue != nil {
+			c.BroadcastQueue.Wait()
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 func (c *AppContainer) syncFixedPostBuilderSession(ctx context.Context) {
@@ -336,8 +389,90 @@ func (c *AppContainer) startBroadcastWorkers(ctx context.Context, workerCount in
 	c.BroadcastQueue.Start(ctx, workerCount, c.sendBroadcast)
 }
 
+// validateBroadcastJob revalida na execução (não só no enqueue):
+// usuário/canal pode ter sido blacklistado, desconectado ou o ator
+// rebaixado entre o enqueue e o envio — inclusive em replay de
+// dead-letter. Retorna (false, nil) para descartar o job sem retry
+// SOMENTE em fato definitivo (não existe, blacklist, sem tier,
+// imageUrl inválida); erro transitório (banco/DNS fora) volta como
+// erro para a fila tentar de novo — antes qualquer erro de banco
+// descartava o job definitivamente.
+func (c *AppContainer) validateBroadcastJob(ctx context.Context, job BroadcastJob) (bool, error) {
+	if job.ActorID != 0 && job.ActorID != config.OwnerID {
+		actor, err := c.UserService.GetUserByID(ctx, job.ActorID)
+		if err != nil {
+			if services.IsNotFound(err) {
+				return false, nil // ator não existe mais: descarta
+			}
+			return false, err
+		}
+		if actor.IsBlacklisted || !actor.IsAdmin {
+			logger.WarnCtx(ctx, "APP", "Broadcast descartado: ator %d sem tier admin/blacklistado", job.ActorID)
+			return false, nil
+		}
+	}
+	// imageUrl é revalidada na execução (job legado/replay pode ter
+	// URL que nunca passou pela validação do enqueue, e o DNS pode
+	// ter mudado para IP interno desde então).
+	if strings.HasPrefix(job.ImageUrl, "http://") || strings.HasPrefix(job.ImageUrl, "https://") {
+		if err := utils.ValidatePublicHTTPSImageURL(ctx, job.ImageUrl); err != nil {
+			if errors.Is(err, utils.ErrImageURLInvalid) {
+				logger.WarnCtx(ctx, "APP", "Broadcast descartado: imageUrl inválida/interna")
+				return false, nil
+			}
+			return false, err // DNS transitório: retry
+		}
+	}
+	if job.ChatID > 0 {
+		user, err := c.UserService.GetUserByID(ctx, job.ChatID)
+		if err != nil {
+			if services.IsNotFound(err) {
+				logger.WarnCtx(ctx, "APP", "Broadcast descartado: usuário %d não registrado", job.ChatID)
+				return false, nil
+			}
+			return false, err
+		}
+		if user.IsBlacklisted {
+			logger.WarnCtx(ctx, "APP", "Broadcast descartado: usuário %d na blacklist", job.ChatID)
+			return false, nil
+		}
+		return true, nil
+	}
+	ownerID, err := c.ChannelService.GetChannelOwnerID(ctx, job.ChatID)
+	if err != nil {
+		if services.IsNotFound(err) {
+			logger.WarnCtx(ctx, "APP", "Broadcast descartado: canal %d não registrado/desconectado", job.ChatID)
+			return false, nil
+		}
+		return false, err
+	}
+	owner, err := c.UserService.GetUserByID(ctx, ownerID)
+	if err != nil && !services.IsNotFound(err) {
+		return false, err
+	}
+	if err == nil && owner.IsBlacklisted {
+		logger.WarnCtx(ctx, "APP", "Broadcast descartado: dono do canal %d na blacklist", job.ChatID)
+		return false, nil
+	}
+	return true, nil
+}
+
 // sendBroadcast envia um job de broadcast pelo Telegram (texto ou mídia com botões).
 func (c *AppContainer) sendBroadcast(ctx context.Context, job BroadcastJob) error {
+	if ok, err := c.validateBroadcastJob(ctx, job); err != nil {
+		return err
+	} else if !ok {
+		// Descartado na revalidação: ack sem enviar, mas entra
+		// como failed na conta do lote — sem a linha,
+		// deleted+failed nunca alcança enqueued e o evento
+		// agregado de exclusão nunca fecha.
+		if job.DeleteAfterMinutes > 0 && job.BroadcastID != "" && c.AutoDeleteService != nil {
+			if rerr := c.AutoDeleteService.RecordBroadcastAutoDeleteFailure(ctx, job.BroadcastID, job.ActorID, job.ChatID, 0, "descartado na revalidação do envio"); rerr != nil {
+				logger.ErrorCtx(ctx, "APP", "Broadcast: falha ao registrar descarte do lote %s: %v", job.BroadcastID, rerr)
+			}
+		}
+		return nil
+	}
 	var keyboard [][]telego.InlineKeyboardButton
 	var replyMarkup *telego.InlineKeyboardMarkup
 
@@ -403,6 +538,11 @@ func (c *AppContainer) sendBroadcast(ctx context.Context, job BroadcastJob) erro
 	if job.DeleteAfterMinutes > 0 && msg != nil && c.AutoDeleteService != nil {
 		if serr := c.AutoDeleteService.ScheduleBroadcastAutoDelete(ctx, job.BroadcastID, job.ActorID, job.ChatID, msg.MessageID, job.DeleteAfterMinutes); serr != nil {
 			logger.ErrorCtx(ctx, "APP", "Broadcast: falha ao agendar exclusão da mensagem %d no chat %d: %v", msg.MessageID, job.ChatID, serr)
+			// Entra na conta do lote como failed (A5): a mensagem
+			// fica, mas o evento agregado fecha com a falha visível.
+			if rerr := c.AutoDeleteService.RecordBroadcastAutoDeleteFailure(ctx, job.BroadcastID, job.ActorID, job.ChatID, msg.MessageID, "falha ao agendar exclusão: "+serr.Error()); rerr != nil {
+				logger.ErrorCtx(ctx, "APP", "Broadcast: falha ao registrar exclusão perdida do lote %s: %v", job.BroadcastID, rerr)
+			}
 		}
 	}
 	return nil

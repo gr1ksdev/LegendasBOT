@@ -17,6 +17,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
+	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 )
 
@@ -219,11 +220,12 @@ func (c *CaptionController) UpdateNativeReactionsEnabledController(ctx *gin.Cont
 func downloadTelegramFile(ctx context.Context, client *http.Client, downloadURL string, maxBytes int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("montar download do Telegram: %s", logger.RedactErr(err))
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		// URL de download carrega o token do bot (A11).
+		return nil, fmt.Errorf("download do Telegram: %s", logger.RedactErr(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

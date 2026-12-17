@@ -6,6 +6,7 @@ import (
 	"time"
 
 	channelpost "github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
+	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegohandler"
@@ -42,6 +43,11 @@ func InlineHandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 		}
 
 		state, err := c.CacheService.GetPostBuilderSession(ctx, id)
+		// Sessão com dono só envia pelo inline de quem gerou o
+		// código; para outro usuário é como se não existisse.
+		if err == nil && state != nil && state.OwnerID != 0 && state.OwnerID != inlineQuery.From.ID {
+			state = nil
+		}
 		if err != nil || state == nil {
 			logger.WarnCtx(ctx.Context(), "BOT", "InlineHandler: Sessão %s não encontrada ou expirada", id)
 			_ = bot.AnswerInlineQuery(ctx, &telego.AnswerInlineQueryParams{
@@ -76,51 +82,17 @@ func InlineHandlerTelego(c Deps) telegohandler.InlineQueryHandler {
 		// Safeguard: HTML já pronto fica; formatação do editor
 		// (incl. <u>/<tg-emoji>) passa pelo DetectParseMode.
 		caption = channelpost.FormatPostBuilderText(caption)
+		// Inline acima do teto é recusado pelo Telegram e o
+		// resultado some; trunca preservando as tags.
+		hasMedia := state.MediaType != "" && state.MediaType != "sticker"
+		caption = utils.FitTelegramHTML(caption, utils.TelegramLimitRunes(hasMedia))
 
 		displayCaption := caption
 		if displayCaption == "" {
 			displayCaption = "Postagem sem texto."
 		}
 
-		var kb *telego.InlineKeyboardMarkup
-		if len(state.Buttons) > 0 || state.Reactions != "" {
-			kb = &telego.InlineKeyboardMarkup{}
-			var reactionRow []telego.InlineKeyboardButton
-			if state.Reactions != "" {
-				reactions := strings.Split(state.Reactions, ",")
-				for _, r := range reactions {
-					val := strings.TrimSpace(r)
-					if val != "" {
-						btn := telego.InlineKeyboardButton{
-							CallbackData: "vote:" + val,
-						}
-						if strings.HasPrefix(val, "eid:") {
-							btn.IconCustomEmojiID = strings.TrimPrefix(val, "eid:")
-							btn.Text = " "
-						} else {
-							btn.Text = val
-						}
-						reactionRow = append(reactionRow, btn)
-					}
-				}
-			}
-			buttonRows := state.ButtonRows()
-			reactionInsert := state.ReactionInsertIndex(len(buttonRows))
-			for rowIndex, row := range buttonRows {
-				line := make([]telego.InlineKeyboardButton, 0, len(row))
-				for _, btn := range row {
-					line = append(line, buildPostBuilderURLButton(btn, false))
-				}
-				if len(reactionRow) > 0 && rowIndex == reactionInsert {
-					kb.InlineKeyboard = append(kb.InlineKeyboard, reactionRow)
-				}
-				kb.InlineKeyboard = append(kb.InlineKeyboard, line)
-			}
-			if len(reactionRow) > 0 && reactionInsert >= len(buttonRows) {
-				kb.InlineKeyboard = append(kb.InlineKeyboard, reactionRow)
-			}
-
-		}
+		kb := channelpost.PostBuilderKeyboard(state)
 
 		var result telego.InlineQueryResult
 		switch state.MediaType {

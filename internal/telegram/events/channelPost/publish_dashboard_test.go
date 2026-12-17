@@ -90,7 +90,7 @@ func TestDeterministicPostBuilderSessionID(t *testing.T) {
 	if id1 != id2 {
 		t.Fatalf("mesmo post deveria gerar o mesmo código: %s vs %s", id1, id2)
 	}
-	if len(id1) != 11 || !strings.HasPrefix(id1, "d") {
+	if len(id1) != 17 || !strings.HasPrefix(id1, "d") {
 		t.Fatalf("formato do id inesperado: %q", id1)
 	}
 
@@ -227,5 +227,36 @@ func TestBuildPostBuilderStateReactionRow(t *testing.T) {
 	channel.ReactionPosition = 0
 	if state := BuildPostBuilderState(channel, req, "", ""); state.ReactionRow != nil {
 		t.Fatalf("sem botões do canal ReactionRow deveria ser nil: %v", *state.ReactionRow)
+	}
+}
+
+// Sessão existente só é renovada se o conteúdo confere com o post
+// esperado (colisão/adulteração não devolve código de outro post).
+func TestPostBuilderStateMatches(t *testing.T) {
+	channel := publishTestChannel()
+	req := coretypes.PublishPostRequest{Text: "Oi", UseChannelCaptionButtons: true}
+	expected := BuildPostBuilderState(channel, req, "photo", "")
+	expected.OwnerID = 42
+	expected.ChannelID = channel.ID
+
+	existing := expected
+	existing.MediaFileID = "file-id-do-staging"
+	if !PostBuilderStateMatches(&existing, expected) {
+		t.Fatal("sessão igual com file_id deveria conferir")
+	}
+	adulterada := existing
+	adulterada.Body = "outro post"
+	if PostBuilderStateMatches(&adulterada, expected) {
+		t.Fatal("sessão com corpo diferente conferiu")
+	}
+	semMidia := existing
+	semMidia.MediaFileID = ""
+	if PostBuilderStateMatches(&semMidia, expected) {
+		t.Fatal("sessão sem file_id de mídia conferiu")
+	}
+	outroDono := existing
+	outroDono.OwnerID = 99
+	if PostBuilderStateMatches(&outroDono, expected) {
+		t.Fatal("sessão de outro dono conferiu")
 	}
 }

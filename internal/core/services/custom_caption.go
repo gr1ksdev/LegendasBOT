@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,28 +37,38 @@ func (s *CustomCaptionService) CreateCustomCaption(ctx context.Context, channelI
 	if err := validateCaptionText(body.Caption); err != nil {
 		return nil, err
 	}
-	_, err := s.channelRepo.GetChannelByIDLight(ctx, channelID)
-	if err != nil {
+	if _, err := s.channelRepo.GetChannelByIDLight(ctx, channelID); err != nil {
 		return nil, errors.ErrNotFound
 	}
-	count, err := s.customCaptionRepo.CountCustomCaptionsByChannel(ctx, channelID)
-	if err != nil {
-		return nil, errors.Internal(err)
-	}
-	if count >= maxCustomCaptionsPerChannel {
-		return nil, errors.BadRequest("Limite de legendas customizadas por canal atingido")
-	}
-
 	newCaption := &models.CustomCaption{
 		CaptionID:      uuid.NewString(),
-		Code:           body.Code,
+		Code:           normalizeTriggerCode(body.Code),
 		Caption:        body.Caption,
 		LinkPreview:    body.LinkPreview,
 		OwnerChannelID: channelID,
 	}
-
-	if err := s.customCaptionRepo.CreateCustomCaption(ctx, newCaption); err != nil {
-		return nil, errors.Internal(err)
+	// Teto + código duplicado (case-insensitive) + criação na
+	// mesma transação com lock por canal.
+	err := s.customCaptionRepo.WithTransaction(ctx, func(tx *gorm.DB) error {
+		if err := repositories.AdvisoryLock(tx, fmt.Sprintf("custom-captions:channel:%d", channelID)); err != nil {
+			return err
+		}
+		var existing []models.CustomCaption
+		if err := tx.Where("owner_channel_id = ?", channelID).Find(&existing).Error; err != nil {
+			return err
+		}
+		if len(existing) >= maxCustomCaptionsPerChannel {
+			return errors.BadRequest("Limite de legendas customizadas por canal atingido")
+		}
+		for _, cc := range existing {
+			if strings.EqualFold(cc.Code, newCaption.Code) {
+				return errors.BadRequest("Já existe legenda customizada com esse código neste canal")
+			}
+		}
+		return tx.Create(newCaption).Error
+	})
+	if err != nil {
+		return nil, appErrorOrInternal(err)
 	}
 
 	s.cache.InvalidateChannel(ctx, channelID)
@@ -70,16 +82,36 @@ func (s *CustomCaptionService) UpdateCustomCaption(ctx context.Context, channelI
 	if err := validateCaptionText(body.Caption); err != nil {
 		return 0, err
 	}
+	code := normalizeTriggerCode(body.Code)
 	updates := map[string]interface{}{
-		"code":         body.Code,
+		"code":         code,
 		"caption":      body.Caption,
 		"link_preview": body.LinkPreview,
 		"updated_at":   time.Now(),
 	}
 
-	rowsAffected, err := s.customCaptionRepo.UpdateCustomCaption(ctx, channelID, captionID, updates)
+	var rowsAffected int64
+	err := s.customCaptionRepo.WithTransaction(ctx, func(tx *gorm.DB) error {
+		if err := repositories.AdvisoryLock(tx, fmt.Sprintf("custom-captions:channel:%d", channelID)); err != nil {
+			return err
+		}
+		var existing []models.CustomCaption
+		if err := tx.Where("owner_channel_id = ? AND caption_id <> ?", channelID, captionID).Find(&existing).Error; err != nil {
+			return err
+		}
+		for _, cc := range existing {
+			if strings.EqualFold(cc.Code, code) {
+				return errors.BadRequest("Já existe legenda customizada com esse código neste canal")
+			}
+		}
+		res := tx.Model(&models.CustomCaption{}).
+			Where("caption_id = ? AND owner_channel_id = ?", captionID, channelID).
+			Updates(updates)
+		rowsAffected = res.RowsAffected
+		return res.Error
+	})
 	if err != nil {
-		return 0, errors.Internal(err)
+		return 0, appErrorOrInternal(err)
 	}
 
 	if rowsAffected == 0 {
@@ -96,23 +128,46 @@ func (s *CustomCaptionService) ReplaceCustomCaptionsForChannel(ctx context.Conte
 	if len(captions) > maxCustomCaptionsPerChannel {
 		return errors.BadRequest("Limite de legendas customizadas por canal atingido")
 	}
+	seenCodes := map[string]bool{}
 	for i := range captions {
 		snap := &captions[i]
+		if err := validateCode(snap.Code); err != nil {
+			return err
+		}
+		snap.Code = normalizeTriggerCode(snap.Code)
+		if seenCodes[snap.Code] {
+			return errors.BadRequest("Código de legenda customizada repetido no snapshot")
+		}
+		seenCodes[snap.Code] = true
 		if err := validateCaptionText(snap.Caption); err != nil {
 			return err
 		}
 		if len(snap.Buttons) > maxButtonsPerCaption {
 			return errors.BadRequest("Limite de botões por legenda atingido")
 		}
+		seenCells := map[[2]int]bool{}
 		for j := range snap.Buttons {
 			snap.Buttons[j].ButtonURL = normalizeButtonURL(snap.Buttons[j].ButtonURL)
 			btn := snap.Buttons[j]
 			if err := validateButtonFields(btn.NameButton, btn.ButtonURL, btn.Style); err != nil {
 				return err
 			}
+			if btn.PositionX != nil && btn.PositionY != nil {
+				if err := validateButtonCell(*btn.PositionX, *btn.PositionY); err != nil {
+					return err
+				}
+				cell := [2]int{*btn.PositionX, *btn.PositionY}
+				if seenCells[cell] {
+					return errors.BadRequest("Dois botões na mesma posição da legenda")
+				}
+				seenCells[cell] = true
+			}
 		}
 	}
 	if err := s.customCaptionRepo.WithTransaction(ctx, func(tx *gorm.DB) error {
+		if err := repositories.AdvisoryLock(tx, fmt.Sprintf("custom-captions:channel:%d", channelID)); err != nil {
+			return err
+		}
 		if err := tx.Where("owner_caption_id IN (SELECT caption_id FROM custom_captions WHERE owner_channel_id = ?)", channelID).
 			Delete(&models.CustomCaptionButton{}).Error; err != nil {
 			return err
@@ -134,13 +189,19 @@ func (s *CustomCaptionService) ReplaceCustomCaptionsForChannel(ctx context.Conte
 				return err
 			}
 			for i, btn := range snap.Buttons {
+				// Grade do snapshot preservada; legado sem posição
+				// cai na ordem sequencial (um por linha).
+				posX, posY := 0, i
+				if btn.PositionX != nil && btn.PositionY != nil {
+					posX, posY = *btn.PositionX, *btn.PositionY
+				}
 				button := &models.CustomCaptionButton{
 					ButtonID:       uuid.NewString(),
 					NameButton:     btn.NameButton,
 					ButtonURL:      btn.ButtonURL,
 					Style:          btn.Style,
-					PositionX:      0,
-					PositionY:      i,
+					PositionX:      posX,
+					PositionY:      posY,
 					OwnerCaptionID: captionID,
 				}
 				if err := tx.Create(button).Error; err != nil {

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
@@ -10,6 +11,7 @@ import (
 	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
+	"gorm.io/gorm"
 )
 
 type ButtonService struct {
@@ -41,31 +43,37 @@ func (s *ButtonService) CreateButton(ctx context.Context, channelID int64, butto
 		return nil, err
 	}
 
-	existing, err := s.channelRepo.GetChannelButtons(ctx, channelID)
-	if err != nil {
-		return nil, errors.Internal(err)
+	if _, err := s.channelRepo.GetChannelByIDLight(ctx, channelID); err != nil {
+		return nil, errors.ErrNotFound
 	}
-	if len(existing) >= maxButtonsPerChannel {
-		return nil, errors.BadRequest("Limite de botões por canal atingido")
-	}
-
-	position, err := s.calculateNextButtonPosition(ctx, channelID)
-	if err != nil {
-		return nil, err
-	}
-
+	// Teto + posição + criação na mesma transação com lock por
+	// canal: count-then-create solto estourava o teto e duplicava
+	// célula sob concorrência.
 	newButton := &models.Button{
 		ButtonID:       uuid.NewString(),
 		OwnerChannelID: channelID,
 		NameButton:     buttonData.NameButton,
 		ButtonURL:      buttonData.ButtonURL,
 		Style:          buttonData.Style,
-		PositionX:      position.X,
-		PositionY:      position.Y,
 	}
-
-	if err := s.buttonRepo.CreateButton(ctx, newButton); err != nil {
-		return nil, errors.Internal(err)
+	err := s.buttonRepo.WithTransaction(ctx, func(tx *gorm.DB) error {
+		if err := repositories.AdvisoryLock(tx, fmt.Sprintf("buttons:channel:%d", channelID)); err != nil {
+			return err
+		}
+		var existing []models.Button
+		if err := tx.Where("owner_channel_id = ?", channelID).Find(&existing).Error; err != nil {
+			return err
+		}
+		if len(existing) >= maxButtonsPerChannel {
+			return errors.BadRequest("Limite de botões por canal atingido")
+		}
+		position := s.getGridPosition(existing, -1)
+		newButton.PositionX = position.X
+		newButton.PositionY = position.Y
+		return tx.Create(newButton).Error
+	})
+	if err != nil {
+		return nil, appErrorOrInternal(err)
 	}
 
 	s.cache.InvalidateChannel(ctx, channelID)
@@ -119,7 +127,7 @@ func (s *ButtonService) UpdateButtonsLayout(ctx context.Context, channelID int64
 
 	err = s.buttonRepo.UpdateButtonsLayout(ctx, channelID, buttonsToUpdate, channel.ReactionPosition)
 	if err != nil {
-		return 0, errors.Internal(err)
+		return 0, layoutError(err)
 	}
 
 	s.cache.InvalidateChannel(ctx, channelID)
@@ -134,22 +142,8 @@ func (s *ButtonService) CreateCustomCaptionButton(ctx context.Context, channelID
 		return nil, err
 	}
 
-	existingButtons, err := s.customCaptionRepo.GetCustomCaptionButtons(ctx, captionID)
-	if err != nil {
-		return nil, errors.Internal(err)
-	}
-	if len(existingButtons) >= maxButtonsPerCaption {
-		return nil, errors.BadRequest("Limite de botões por legenda atingido")
-	}
-
-	position, err := s.calculateNextCustomButtonPosition(ctx, captionID)
-	if err != nil {
-		return nil, err
-	}
-
 	// Verificar se a legenda pertence ao canal
-	_, err = s.customCaptionRepo.GetCustomCaptionByID(ctx, channelID, captionID)
-	if err != nil {
+	if _, err := s.customCaptionRepo.GetCustomCaptionByID(ctx, channelID, captionID); err != nil {
 		return nil, errors.ErrNotFound
 	}
 
@@ -158,13 +152,27 @@ func (s *ButtonService) CreateCustomCaptionButton(ctx context.Context, channelID
 		NameButton:     body.NameButton,
 		ButtonURL:      body.ButtonURL,
 		Style:          body.Style,
-		PositionX:      position.X,
-		PositionY:      position.Y,
 		OwnerCaptionID: captionID,
 	}
-
-	if err := s.customCaptionRepo.CreateCustomCaptionButton(ctx, newButton); err != nil {
-		return nil, errors.Internal(err)
+	// Teto + posição + criação atômicos com lock por legenda.
+	err := s.customCaptionRepo.WithTransaction(ctx, func(tx *gorm.DB) error {
+		if err := repositories.AdvisoryLock(tx, fmt.Sprintf("buttons:caption:%s", captionID)); err != nil {
+			return err
+		}
+		var existing []models.CustomCaptionButton
+		if err := tx.Where("owner_caption_id = ?", captionID).Find(&existing).Error; err != nil {
+			return err
+		}
+		if len(existing) >= maxButtonsPerCaption {
+			return errors.BadRequest("Limite de botões por legenda atingido")
+		}
+		position := s.getGridPositionGeneric(existing, -1)
+		newButton.PositionX = position.X
+		newButton.PositionY = position.Y
+		return tx.Create(newButton).Error
+	})
+	if err != nil {
+		return nil, appErrorOrInternal(err)
 	}
 
 	s.cache.InvalidateChannel(ctx, channelID)
@@ -231,6 +239,9 @@ func (s *ButtonService) UpdateCustomCaptionLayout(ctx context.Context, channelID
 			layout[y] = append(layout[y], types.ButtonLayoutItem{ID: item.ID, PositionX: item.PositionX, PositionY: item.PositionY})
 		}
 	}
+	if layoutButtonCount(layout) > maxButtonsPerCaption {
+		return 0, errors.BadRequest("Layout com botões demais")
+	}
 	buttonsToUpdate, err := layoutPositions(layout)
 	if err != nil {
 		return 0, err
@@ -238,7 +249,7 @@ func (s *ButtonService) UpdateCustomCaptionLayout(ctx context.Context, channelID
 
 	err = s.customCaptionRepo.UpdateCustomCaptionLayout(ctx, captionID, buttonsToUpdate)
 	if err != nil {
-		return 0, errors.Internal(err)
+		return 0, layoutError(err)
 	}
 
 	s.cache.InvalidateChannel(ctx, channelID)
@@ -270,8 +281,8 @@ func layoutPositions(layout [][]types.ButtonLayoutItem) ([]struct {
 			if button.PositionY != nil {
 				posY = *button.PositionY
 			}
-			if posX < 0 || posY < 0 || posX > 100 || posY > 100 {
-				return nil, errors.BadRequest("Posição de botão inválida")
+			if err := validateButtonCell(posX, posY); err != nil {
+				return nil, err
 			}
 			if seenIDs[button.ID] {
 				return nil, errors.BadRequest("Botão repetido no layout")
@@ -294,88 +305,33 @@ func layoutPositions(layout [][]types.ButtonLayoutItem) ([]struct {
 
 // --- AUXILIARES ---
 
-func (s *ButtonService) calculateNextButtonPosition(ctx context.Context, channelId int64) (*types.ButtonPosition, error) {
-	if _, err := s.channelRepo.GetChannelByIDLight(ctx, channelId); err != nil {
-		return nil, errors.ErrNotFound
+// nextFreeCell devolve a primeira célula livre da grade (linhas de
+// até 3, como o arrasto da dashboard). Contar botões da última
+// linha como X colidia quando a grade tinha buraco/duplicada.
+func nextFreeCell(cells map[[2]int]bool) *types.ButtonPosition {
+	for y := 0; ; y++ {
+		for x := 0; x < 3; x++ {
+			if !cells[[2]int{x, y}] {
+				return &types.ButtonPosition{X: x, Y: y}
+			}
+		}
 	}
-	buttons, err := s.channelRepo.GetChannelButtons(ctx, channelId)
-	if err != nil {
-		return nil, errors.Internal(err)
-	}
-
-	// A tira de reações não reserva mais linha da grade:
-	// botão novo ocupa a próxima célula livre, sem pular linha.
-	return s.getGridPosition(buttons, -1), nil
-}
-
-func (s *ButtonService) calculateNextCustomButtonPosition(ctx context.Context, captionID string) (*types.ButtonPosition, error) {
-	buttons, err := s.customCaptionRepo.GetCustomCaptionButtons(ctx, captionID)
-	if err != nil {
-		return nil, errors.Internal(err)
-	}
-
-	// Legendass customizadas não têm linha de reações reservada no grid
-	return s.getGridPositionGeneric(buttons, -1), nil
 }
 
 func (s *ButtonService) getGridPosition(buttons []models.Button, skipY int) *types.ButtonPosition {
-	if len(buttons) == 0 {
-		y := 0
-		if skipY == 0 {
-			y = 1
-		}
-		return &types.ButtonPosition{X: 0, Y: y}
-	}
-
-	maxY := 0
+	cells := make(map[[2]int]bool, len(buttons))
 	for _, b := range buttons {
-		if b.PositionY > maxY {
-			maxY = b.PositionY
-		}
+		cells[[2]int{b.PositionX, b.PositionY}] = true
 	}
-
-	countInLastRow := 0
-	for _, b := range buttons {
-		if b.PositionY == maxY {
-			countInLastRow++
-		}
-	}
-
-	if countInLastRow < 3 {
-		return &types.ButtonPosition{X: countInLastRow, Y: maxY}
-	}
-
-	nextY := maxY + 1
-	if nextY == skipY {
-		nextY++
-	}
-	return &types.ButtonPosition{X: 0, Y: nextY}
+	return nextFreeCell(cells)
 }
 
 func (s *ButtonService) getGridPositionGeneric(buttons []models.CustomCaptionButton, skipY int) *types.ButtonPosition {
-	if len(buttons) == 0 {
-		return &types.ButtonPosition{X: 0, Y: 0}
-	}
-
-	maxY := 0
+	cells := make(map[[2]int]bool, len(buttons))
 	for _, b := range buttons {
-		if b.PositionY > maxY {
-			maxY = b.PositionY
-		}
+		cells[[2]int{b.PositionX, b.PositionY}] = true
 	}
-
-	countInLastRow := 0
-	for _, b := range buttons {
-		if b.PositionY == maxY {
-			countInLastRow++
-		}
-	}
-
-	if countInLastRow < 3 {
-		return &types.ButtonPosition{X: countInLastRow, Y: maxY}
-	}
-
-	return &types.ButtonPosition{X: 0, Y: maxY + 1}
+	return nextFreeCell(cells)
 }
 
 func (s *ButtonService) validateButtonData(data types.ButtonCreateRequest) error {

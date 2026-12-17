@@ -1,8 +1,10 @@
 package admincontroller
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -61,6 +63,13 @@ func parseNoticeRequest(ctx *gin.Context) (NoticeRequest, *channelpost.PublishMe
 		return notice, nil, cleanup, errors.BadRequest("Não foi possível ler a mídia enviada")
 	}
 	kind := controllers.PublishMediaKind(header.Filename, header.Header.Get("Content-Type"))
+	// Magic bytes mandam: extensão/MIME declarados não decidem o
+	// tipo que entra no Telegram (foto disfarçada de executável e
+	// vice-versa). Tipo reconhecido pela assinatura sobrescreve o
+	// declarado; desconhecido vai como documento.
+	if sniffed, serr := sniffNoticeMediaKind(file); serr == nil && sniffed != "" {
+		kind = sniffed
+	}
 	limit := int64(maxNoticeMediaBytes)
 	label := "vídeo/arquivo"
 	if kind == "photo" {
@@ -81,4 +90,40 @@ func parseNoticeRequest(ctx *gin.Context) (NoticeRequest, *channelpost.PublishMe
 		Filename: filepath.Base(header.Filename),
 		Reader:   file,
 	}, fullCleanup, nil
+}
+
+// sniffNoticeMediaKind lê os primeiros bytes e classifica pela
+// assinatura do arquivo, voltando o leitor ao início. Devolve ""
+// quando a assinatura não é de mídia conhecida (documento).
+func sniffNoticeMediaKind(file io.ReadSeeker) (string, error) {
+	head := make([]byte, 512)
+	n, err := io.ReadFull(file, head)
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		return "", err
+	}
+	head = head[:n]
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	return noticeKindFromMagic(head), nil
+}
+
+func noticeKindFromMagic(head []byte) string {
+	switch {
+	case bytes.HasPrefix(head, []byte{0xFF, 0xD8, 0xFF}): // JPEG
+		return "photo"
+	case bytes.HasPrefix(head, []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}): // PNG
+		return "photo"
+	case len(head) >= 12 && string(head[0:4]) == "RIFF" && string(head[8:12]) == "WEBP":
+		return "photo"
+	case bytes.HasPrefix(head, []byte("GIF87a")), bytes.HasPrefix(head, []byte("GIF89a")):
+		return "document" // GIF como arquivo preserva a animação
+	case len(head) >= 12 && string(head[4:8]) == "ftyp": // MP4/MOV/M4V
+		return "video"
+	case bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3}): // WebM/MKV (EBML)
+		return "video"
+	case len(head) >= 12 && string(head[0:4]) == "RIFF" && string(head[8:12]) == "AVI ":
+		return "video"
+	}
+	return ""
 }

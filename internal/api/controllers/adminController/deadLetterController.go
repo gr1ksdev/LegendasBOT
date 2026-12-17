@@ -16,6 +16,8 @@ import (
 // Dead-letter administrável (M3): inspecionar, replayar e limpar as
 // filas mortas de broadcast e channelPost. Antes job morto era
 // invisível e a lista crescia para sempre.
+const maxDeadLetterReplay = 100
+
 type DeadLetterController struct {
 	container Deps
 }
@@ -98,11 +100,20 @@ func (c *DeadLetterController) Replay(ctx *gin.Context) {
 		ctx.Error(errors.BadRequest("queue inválida (broadcast|channelpost)"))
 		return
 	}
-	replayed, err := ops.replay(ctx.Request.Context(), req.Limit)
+	// Teto por chamada: replay em massa reenfileira até 100 jobs;
+	// acima disso o admin repete a chamada (e cada uma audita).
+	limit := req.Limit
+	if limit <= 0 || limit > maxDeadLetterReplay {
+		limit = maxDeadLetterReplay
+	}
+	replayed, err := ops.replay(ctx.Request.Context(), limit)
 	if err != nil {
 		ctx.Error(errors.Internal(err))
 		return
 	}
+	c.container.ChannelEventService.RecordAdminAudit(ctx.Request.Context(), actorID(ctx),
+		"dead_letter_replay", "queue:"+deadQueueName(req.Queue),
+		map[string]any{"replayed": replayed, "limit": limit})
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.DeadLetterReplayDTO{
 		Queue:    deadQueueName(req.Queue),
 		Replayed: replayed,
@@ -122,6 +133,9 @@ func (c *DeadLetterController) Clear(ctx *gin.Context) {
 		ctx.Error(errors.Internal(err))
 		return
 	}
+	c.container.ChannelEventService.RecordAdminAudit(ctx.Request.Context(), actorID(ctx),
+		"dead_letter_clear", "queue:"+deadQueueName(queue),
+		map[string]any{"cleared": cleared})
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.DeadLetterClearDTO{
 		Queue:   deadQueueName(queue),
 		Cleared: cleared,
