@@ -217,54 +217,74 @@ func GetMediaIDHandlerTelego(app Deps) telegohandler.Handler {
 			return nil
 		}
 
-		reply := update.Message.ReplyToMessage
-		if reply == nil {
-			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
-				ChatID: update.Message.Chat.ChatID(),
-				Text:   "❌ Use este comando como resposta (reply) a uma mídia.",
-			})
-			return nil
+		// Alvo: a mensagem respondida; sem reply, a própria mensagem do
+		// comando (ex.: "/getid <emoji customizado>").
+		target := update.Message.ReplyToMessage
+		if target == nil {
+			target = update.Message
 		}
 
 		var fileID string
 		var mediaType string
 
 		switch {
-		case len(reply.Photo) > 0:
-			fileID = reply.Photo[len(reply.Photo)-1].FileID
+		case len(target.Photo) > 0:
+			fileID = target.Photo[len(target.Photo)-1].FileID
 			mediaType = "Foto"
-		case reply.Video != nil:
-			fileID = reply.Video.FileID
+		case target.Video != nil:
+			fileID = target.Video.FileID
 			mediaType = "Vídeo"
-		case reply.Animation != nil:
-			fileID = reply.Animation.FileID
+		case target.Animation != nil:
+			fileID = target.Animation.FileID
 			mediaType = "GIF/Animação"
-		case reply.Audio != nil:
-			fileID = reply.Audio.FileID
+		case target.Audio != nil:
+			fileID = target.Audio.FileID
 			mediaType = "Áudio"
-		case reply.Document != nil:
-			fileID = reply.Document.FileID
+		case target.Document != nil:
+			fileID = target.Document.FileID
 			mediaType = "Documento"
-		case reply.Sticker != nil:
-			fileID = reply.Sticker.FileID
+		case target.Sticker != nil:
+			fileID = target.Sticker.FileID
 			mediaType = "Sticker"
-		case reply.VideoNote != nil:
-			fileID = reply.VideoNote.FileID
+		case target.VideoNote != nil:
+			fileID = target.VideoNote.FileID
 			mediaType = "Video Note"
-		case reply.Voice != nil:
-			fileID = reply.Voice.FileID
+		case target.Voice != nil:
+			fileID = target.Voice.FileID
 			mediaType = "Voz"
 		}
 
-		if fileID == "" {
+		// Emojis do alvo e, quando houver reply, também da própria
+		// mensagem do comando (deduplicados pela ordem de aparição).
+		emojiIDs := customEmojiIDs(target.Entities, target.CaptionEntities,
+			update.Message.Entities, update.Message.CaptionEntities)
+
+		if fileID == "" && len(emojiIDs) == 0 {
 			_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 				ChatID: update.Message.Chat.ChatID(),
-				Text:   "❌ Nenhuma mídia compatível encontrada na mensagem respondida.",
+				Text:   "❌ Nenhuma mídia ou emoji customizado encontrado. Responda a uma mídia/mensagem com emoji ou envie o /getid junto ao emoji customizado.",
 			})
 			return nil
 		}
 
-		msg := fmt.Sprintf("✅ <b>%s detectada!</b>\n\n<code>%s</code>", mediaType, fileID)
+		var sb strings.Builder
+		if fileID != "" {
+			fmt.Fprintf(&sb, "✅ <b>%s detectada!</b>\n\n<code>%s</code>", html.EscapeString(mediaType), html.EscapeString(fileID))
+		}
+		if len(emojiIDs) > 0 {
+			if sb.Len() > 0 {
+				sb.WriteString("\n\n")
+			}
+			if len(emojiIDs) == 1 {
+				sb.WriteString("✅ <b>Emoji customizado detectado!</b>\n")
+			} else {
+				sb.WriteString("✅ <b>Emojis customizados detectados!</b>\n")
+			}
+			for _, id := range emojiIDs {
+				fmt.Fprintf(&sb, "\n<code>%s</code>", html.EscapeString(id))
+			}
+		}
+		msg := sb.String()
 		_, _ = bot.SendMessage(ctx, &telego.SendMessageParams{
 			ChatID:    update.Message.Chat.ChatID(),
 			Text:      msg,
@@ -276,4 +296,25 @@ func GetMediaIDHandlerTelego(app Deps) telegohandler.Handler {
 
 		return nil
 	}
+}
+
+// customEmojiIDs extrai, sem repetir e na ordem de aparição, os IDs dos
+// emojis customizados de todos os grupos de entidades informados
+// (texto e legenda, por exemplo).
+func customEmojiIDs(groups ...[]telego.MessageEntity) []string {
+	seen := make(map[string]struct{})
+	var ids []string
+	for _, entities := range groups {
+		for _, e := range entities {
+			if e.Type != "custom_emoji" || e.CustomEmojiID == "" {
+				continue
+			}
+			if _, ok := seen[e.CustomEmojiID]; ok {
+				continue
+			}
+			seen[e.CustomEmojiID] = struct{}{}
+			ids = append(ids, e.CustomEmojiID)
+		}
+	}
+	return ids
 }

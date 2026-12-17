@@ -39,7 +39,7 @@ func AdminHelpHandlerTelego(app Deps) telegohandler.Handler {
 
 <b>Utilidades:</b>
 /checkbot - Verifica se o XavolaBot é admin nos canais
-/getid (reply) - Captura ID da mídia para Broadcast
+/getid (reply ou junto ao emoji) - Captura ID da mídia ou de emoji(s) customizado(s)
 /emoji - Log de update (debug)`
 
 		kb := &telego.InlineKeyboardMarkup{
