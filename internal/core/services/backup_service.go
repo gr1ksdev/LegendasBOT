@@ -406,3 +406,37 @@ func (s *BackupService) performBackup(ctx context.Context) (*BackupResult, error
 		Duration:    duration,
 	}, nil
 }
+
+// UploadEssential sobe o pacote essencial do Painel Admin para o
+// mesmo R2 do /backup (prefixo "essencial/") e devolve a URL
+// assinada. ErrInvalidConfiguration quando o R2 não está
+// configurado — o chamador cai para download direto na resposta.
+func (s *BackupService) UploadEssential(ctx context.Context, filename string, content []byte) (string, error) {
+	if s == nil || s.storage == nil {
+		return "", ErrInvalidConfiguration
+	}
+	prefix := strings.Trim(s.cfg.R2BackupPrefix, "/")
+	key := "essencial/" + filename
+	if prefix != "" {
+		key = prefix + "/" + key
+	}
+	timeout := s.cfg.BackupTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	uploadCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := s.storage.Upload(uploadCtx, key, bytes.NewReader(content), int64(len(content))); err != nil {
+		return "", err
+	}
+	expiration := s.cfg.BackupURLExpiration
+	if expiration <= 0 {
+		expiration = 15 * time.Minute
+	}
+	return s.storage.PresignGet(uploadCtx, key, expiration)
+}
+
+// EssentialConfigured diz se o upload do pacote essencial tem R2.
+func (s *BackupService) EssentialConfigured() bool {
+	return s != nil && s.storage != nil
+}

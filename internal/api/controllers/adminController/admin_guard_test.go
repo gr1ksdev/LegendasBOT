@@ -232,7 +232,7 @@ func TestNoticeValidationAndEnqueueCount(t *testing.T) {
 		`{"message":"oi","target":"single"}`,
 		`{"message":"oi","target":"user_ids","targetIds":[]}`,
 		`{"message":"oi","target":"user_ids","targetIds":[0]}`,
-		`{"message":"oi","target":"users","mediaType":"document"}`,
+		`{"message":"oi","target":"users","mediaType":"sticker"}`,
 		`{"message":"oi","target":"users","buttons":[{"text":"","type":"url","value":"https://example.com"}]}`,
 		`{"message":"oi","target":"users","buttons":[{"text":"x","type":"estranho","value":"y"}]}`,
 		fmt.Sprintf(`{"message":%q,"target":"users"}`, strings.Repeat("a", maxNoticeTextLen+1)),

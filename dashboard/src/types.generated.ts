@@ -269,8 +269,25 @@ export interface NoticeRequest {
   targetId?: number;
   targetIds?: number[];
   imageUrl?: string;
-  mediaType?: string;
+  /** Com upload multipart o tipo real vem do arquivo e este campo é ignorado. */
+  mediaType?: 'photo' | 'video' | 'animation' | 'document';
+  /** Exclusão automática após o envio (0 = não excluir). Acima de 2880 (48h) só com target channels/channel_ids; com usuários no alcance é 400. */
+  deleteAfterMinutes?: number;
   buttons?: NoticeButton[];
+}
+
+export interface AlertConfig {
+  enabledErrosSeguidos?: boolean;
+  enabledBotRemovido?: boolean;
+  enabledDeadLetter?: boolean;
+  enabledCanalParado?: boolean;
+  enabledBroadcastFalhas?: boolean;
+  limiarErros?: number;
+  limiarMinutos?: number;
+  silencioMinutos?: number;
+  resumoDiario?: boolean;
+  /** Horário do resumo diário (HH:MM, America/Sao_Paulo) */
+  resumoHorario?: string;
 }
 
 export interface UpdateConfigRequest {

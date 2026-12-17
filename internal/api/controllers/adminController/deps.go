@@ -1,9 +1,13 @@
 package admincontroller
 
 import (
+	"context"
+
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/core/services"
+	"github.com/leirbagxis/FreddyBot/internal/database/models"
+	"github.com/leirbagxis/FreddyBot/internal/database/repositories"
 	"github.com/mymmrac/telego"
 )
 
@@ -17,6 +21,14 @@ type Deps struct {
 	ServerService       *services.ServerService
 	ChannelEventService *services.ChannelEventService
 	CacheService        *cache.Service
+	AdminPanelService   *services.AdminPanelService
+	BackupService       *services.BackupService
+	// AdminPanelRepo cria o lote de broadcast com exclusão
+	// automática (broadcast_batches) no dispatch do notice.
+	AdminPanelRepo interface {
+		CreateBroadcastBatch(ctx context.Context, batch *models.BroadcastBatch) error
+		SetBroadcastBatchEnqueued(ctx context.Context, id string, enqueued int) error
+	}
 }
 
 // NewDeps monta as dependências do pacote a partir do container (composition root).
@@ -29,5 +41,8 @@ func NewDeps(c *container.AppContainer) Deps {
 		ServerService:       c.ServerService,
 		ChannelEventService: c.ChannelEventService,
 		CacheService:        c.CacheService,
+		AdminPanelService:   c.AdminPanelService,
+		BackupService:       c.BackupService,
+		AdminPanelRepo:      repositories.NewAdminPanelRepository(c.DB),
 	}
 }

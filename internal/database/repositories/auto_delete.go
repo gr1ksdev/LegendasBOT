@@ -92,3 +92,67 @@ func (r *AutoDeleteRepository) MarkFailed(ctx context.Context, id uint, lastErro
 			"last_error": lastError,
 		}).Error
 }
+
+// BroadcastAutoDeleteCounts resume as exclusões de um lote de
+// broadcast: quantas já fecharam (deleted/failed) e quantas ainda
+// estão pendentes/processando.
+type BroadcastAutoDeleteCounts struct {
+	Deleted int64
+	Failed  int64
+	Pending int64
+}
+
+func (r *AutoDeleteRepository) BroadcastAutoDeleteCounts(ctx context.Context, broadcastID string) (BroadcastAutoDeleteCounts, error) {
+	var out BroadcastAutoDeleteCounts
+	rows := []struct {
+		Status string
+		Total  int64
+	}{}
+	err := r.db.WithContext(ctx).Model(&models.AutoDeletePost{}).
+		Select("status, COUNT(*) AS total").
+		Where("broadcast_id = ?", broadcastID).
+		Group("status").
+		Scan(&rows).Error
+	if err != nil {
+		return out, err
+	}
+	for _, row := range rows {
+		switch row.Status {
+		case "deleted":
+			out.Deleted = row.Total
+		case "failed":
+			out.Failed = row.Total
+		default: // pending | processing
+			out.Pending += row.Total
+		}
+	}
+	return out, nil
+}
+
+// ClaimBroadcastAutoDeleteEvent marca o lote como "evento agregado
+// já registrado" atomicamente: só quem afetar 1 linha registra o
+// broadcast_auto_delete (2+ instâncias fechando o lote juntas não
+// duplicam o evento).
+func (r *AutoDeleteRepository) ClaimBroadcastAutoDeleteEvent(ctx context.Context, broadcastID string, now time.Time) (bool, error) {
+	result := r.db.WithContext(ctx).Model(&models.BroadcastBatch{}).
+		Where("id = ? AND auto_delete_recorded_at IS NULL", broadcastID).
+		Updates(map[string]interface{}{"auto_delete_recorded_at": now, "updated_at": now})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// GetBroadcastBatch devolve o lote (nil, nil se não existe — ex.:
+// job legado ou lote já limpo pela retenção).
+func (r *AutoDeleteRepository) GetBroadcastBatch(ctx context.Context, broadcastID string) (*models.BroadcastBatch, error) {
+	var batch models.BroadcastBatch
+	err := r.db.WithContext(ctx).Where("id = ?", broadcastID).First(&batch).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &batch, nil
+}

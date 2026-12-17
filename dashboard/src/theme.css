@@ -288,3 +288,166 @@ html, body {
 .tpl-counter{margin-top:8px;text-align:right;font-size:12px;font-weight:700;color:var(--dim)}
 .tpl-counter-over{color:var(--error-text);font-weight:800}
 .tpl-preview .tgs{margin-inline:-24px}
+/* Painel Admin (mock): entrada na home, menu de secoes e telas internas
+   no padrao novo (margens 14px, cards, janelas 80% via Nu, toasts ze).
+   Sem footer de canal: o dock some quando a aba admin esta aberta. */
+.adm-entry{padding:10px 14px;min-height:62px}
+.adm-entry-icon{width:40px;height:40px}
+.adm-owner{display:inline-flex;align-items:center;gap:4px;border-radius:999px;background:var(--info-bg);color:var(--info-text);padding:2px 8px;font-size:11px;font-weight:900;letter-spacing:.02em;text-transform:uppercase;white-space:nowrap}
+.adm-sec{display:flex;flex-direction:column;gap:10px}
+.adm-card{border-radius:var(--radius);background:var(--surface);padding:16px;box-shadow:0 1px 2px rgba(16,24,40,.06)}
+.adm-menu-item{display:flex;width:100%;align-items:center;gap:12px;border-radius:var(--radius);background:var(--surface);padding:14px 16px;text-align:left;box-shadow:0 1px 2px rgba(16,24,40,.06)}
+.adm-menu-item:active{transform:scale(.99)}
+.adm-menu-icon{display:flex;height:44px;width:44px;flex-shrink:0;align-items:center;justify-content:center;border-radius:999px;background:var(--surface-soft);color:var(--accent)}
+.adm-menu-main{flex:1;min-width:0}
+.adm-menu-title{display:flex;align-items:center;gap:8px;font-weight:900;color:var(--text);line-height:1.25}
+.adm-menu-desc{display:block;margin-top:2px;font-size:13px;font-weight:600;line-height:1.35;color:var(--dim)}
+.adm-count{flex-shrink:0;border-radius:999px;background:var(--surface-soft);color:var(--dim);padding:3px 10px;font-size:12px;font-weight:900;white-space:nowrap}
+.adm-count-alert{background:var(--error-bg);color:var(--error-text)}
+.adm-chev{flex-shrink:0;color:var(--dim);display:flex}
+.adm-h{font-size:18px;font-weight:900;color:var(--text);line-height:1.25}
+.adm-sub{margin-top:4px;font-size:14px;font-weight:600;line-height:1.45;color:var(--dim)}
+.adm-label{margin-bottom:8px;font-size:12px;font-weight:900;letter-spacing:.04em;text-transform:uppercase;color:var(--dim)}
+.adm-metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.adm-metric{border-radius:var(--radius);background:var(--surface);padding:16px;box-shadow:0 1px 2px rgba(16,24,40,.06)}
+.adm-metric-icon{display:flex;height:38px;width:38px;align-items:center;justify-content:center;border-radius:999px;background:var(--surface-soft);color:var(--accent);margin-bottom:10px}
+.adm-metric-value{font-size:26px;font-weight:900;line-height:1;color:var(--text)}
+.adm-metric-label{margin-top:5px;font-size:13px;font-weight:800;color:var(--dim)}
+.adm-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left}
+.adm-row-main{flex:1;min-width:0}
+.adm-row-title{display:block;font-weight:800;color:var(--text);line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-row-sub{display:block;margin-top:2px;font-size:13px;font-weight:600;color:var(--dim);line-height:1.35}
+.adm-divide>*+*{border-top:1px solid var(--border);margin-top:12px;padding-top:12px}
+.adm-bar{height:8px;border-radius:999px;background:var(--surface-soft);overflow:hidden;margin-top:8px}
+.adm-bar-fill{height:100%;border-radius:999px;background:var(--accent)}
+.adm-badge{display:inline-flex;align-items:center;border-radius:999px;background:var(--surface-soft);color:var(--dim);padding:3px 9px;font-size:11px;font-weight:900;white-space:nowrap}
+.adm-badge-ok{background:var(--success-bg);color:var(--success-text)}
+.adm-badge-err{background:var(--error-bg);color:var(--error-text)}
+.adm-badge-warn{background:var(--warning-bg);color:var(--warning-text)}
+.adm-badge-info{background:var(--info-bg);color:var(--info-text)}
+.adm-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.adm-alert{display:flex;width:100%;align-items:center;gap:12px;border-radius:18px;padding:14px 16px;text-align:left;font-weight:800}
+.adm-alert:active{transform:scale(.99)}
+.adm-alert-err{background:var(--error-bg);color:var(--error-text)}
+.adm-alert-warn{background:var(--warning-bg);color:var(--warning-text)}
+.adm-alert-info{background:var(--info-bg);color:var(--info-text)}
+.adm-alert-main{flex:1;min-width:0}
+.adm-alert-title{display:block;line-height:1.3}
+.adm-alert-sub{display:block;margin-top:2px;font-size:13px;font-weight:700;opacity:.85;line-height:1.35}
+.adm-sticky{position:sticky;top:-10px;z-index:20;background:var(--bg);padding:10px 0 8px;margin:-10px 0 -2px}
+.adm-search{display:flex;align-items:center;gap:10px;min-height:52px;border-radius:999px;background:var(--surface);padding:0 18px;box-shadow:0 1px 2px rgba(16,24,40,.06);color:var(--dim)}
+.adm-search input{flex:1;min-width:0;background:transparent;border:0;outline:none;font:inherit;font-weight:700;color:var(--text)}
+.adm-search input::placeholder{color:var(--dim)}
+.adm-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.adm-chip{min-height:40px;padding:0 16px;border-radius:999px;background:var(--surface);color:var(--dim);font-weight:800;font-size:14px;box-shadow:0 1px 2px rgba(16,24,40,.06)}
+.adm-chip[aria-checked="true"]{background:var(--accent);color:var(--on-accent)}
+.adm-chip:active{transform:scale(.98)}
+.adm-avatar{display:flex;flex-shrink:0;align-items:center;justify-content:center;border-radius:999px;background:var(--surface-soft);color:var(--accent);font-weight:900}
+.adm-id{display:inline-flex;align-items:center;gap:5px;border-radius:999px;background:var(--surface-soft);color:var(--dim);padding:3px 9px;font-size:12px;font-weight:800;font-family:ui-monospace,monospace}
+.adm-id:active{transform:scale(.97)}
+.adm-btn{display:flex;width:100%;min-height:52px;align-items:center;justify-content:center;gap:8px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:800;padding:0 20px}
+.adm-btn:active{transform:scale(.99)}
+.adm-btn:disabled{opacity:.45}
+.adm-btn-soft{display:flex;width:100%;min-height:52px;align-items:center;justify-content:center;gap:8px;border-radius:999px;background:var(--surface-soft);color:var(--text);font-weight:800;padding:0 20px}
+.adm-btn-soft:active{transform:scale(.99)}
+.adm-btn-danger{display:flex;width:100%;min-height:52px;align-items:center;justify-content:center;gap:8px;border-radius:999px;background:var(--error-bg);color:var(--error-text);font-weight:800;padding:0 20px}
+.adm-btn-danger:active{transform:scale(.99)}
+.adm-btn-danger-solid{background:var(--error-text);color:#fff}
+.adm-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.adm-input{width:100%;min-height:54px;border-radius:16px;background:var(--surface-soft);padding:0 16px;font:inherit;font-weight:700;color:var(--text);outline:none;border:2px solid transparent}
+.adm-input:focus{border-color:var(--accent)}
+.adm-input-err{border-color:var(--error-accent)!important}
+.adm-textarea{width:100%;border-radius:16px;background:var(--surface-soft);padding:14px 16px;font:inherit;font-weight:600;color:var(--text);outline:none;border:2px solid transparent;resize:vertical;line-height:1.45}
+.adm-textarea:focus{border-color:var(--accent)}
+.adm-select{width:100%;min-height:54px;border-radius:16px;background:var(--surface-soft);padding:0 16px;font:inherit;font-weight:700;color:var(--text);outline:none;border:2px solid transparent}
+.adm-field{margin-bottom:14px}
+.adm-field:last-child{margin-bottom:0}
+.adm-hint{margin-top:6px;font-size:13px;font-weight:600;line-height:1.4;color:var(--dim)}
+.adm-confirm{border-radius:18px;background:var(--error-bg);padding:16px}
+.adm-confirm-title{font-weight:900;color:var(--error-text);line-height:1.35}
+.adm-confirm-text{margin-top:4px;font-size:14px;font-weight:600;line-height:1.45;color:var(--error-text)}
+.adm-confirm .adm-input{background:var(--surface);margin-top:12px}
+.adm-steps{display:flex;gap:6px}
+.adm-step{flex:1;min-width:0;text-align:center}
+.adm-step-dot{height:6px;border-radius:999px;background:var(--border)}
+.adm-step-on .adm-step-dot{background:var(--accent)}
+.adm-step-label{display:block;margin-top:6px;font-size:11px;font-weight:900;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.adm-step-on .adm-step-label{color:var(--accent)}
+.adm-radio{display:flex;width:100%;align-items:center;gap:12px;border-radius:18px;background:var(--surface-soft);padding:14px 16px;text-align:left;border:2px solid transparent}
+.adm-radio[aria-checked="true"]{border-color:var(--accent);background:var(--info-bg)}
+.adm-radio-dot{height:22px;width:22px;flex-shrink:0;border-radius:999px;border:2px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:center}
+.adm-radio[aria-checked="true"] .adm-radio-dot{border-color:var(--accent)}
+.adm-radio[aria-checked="true"] .adm-radio-dot::after{content:"";height:12px;width:12px;border-radius:999px;background:var(--accent)}
+.adm-stack{display:flex;flex-direction:column;gap:10px}
+.adm-counter{margin-top:8px;text-align:right;font-size:12px;font-weight:700;color:var(--dim)}
+.adm-counter-over{color:var(--error-text);font-weight:900}
+.adm-mono{font-family:ui-monospace,monospace;font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-soft);border-radius:16px;padding:14px 16px;color:var(--text)}
+.adm-error-box{border-radius:14px;background:var(--error-bg);color:var(--error-text);padding:12px 14px;font-size:14px;font-weight:700;line-height:1.45}
+.adm-empty{border-radius:var(--radius);background:var(--surface);padding:28px 20px;box-shadow:0 1px 2px rgba(16,24,40,.06);text-align:center}
+.adm-empty-title{font-size:16px;font-weight:900;color:var(--text)}
+.adm-empty-text{margin-top:6px;font-size:14px;font-weight:600;line-height:1.45;color:var(--dim)}
+.adm-spin{animation:spin 1s linear infinite}
+/* Previa do broadcast (mock): mesmo card p-6 + .tgs-embed do preview de
+   botoes, na largura normal do card (sem sangrar ate a borda da tela);
+   o padding-bottom do .btn-preview-card compensa a margem negativa do
+   .tgs e o respiro ate o proximo bloco vem do gap da revisao. */
+.adm-grid2>*{min-width:0}
+.adm-input{min-width:0}
+.adm-wrap{white-space:normal;overflow:visible;text-overflow:clip}
+.adm-kv{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--border);font-size:14px}
+.adm-kv:last-child{border-bottom:0}
+.adm-kv-k{font-weight:700;color:var(--dim)}
+.adm-kv-v{font-weight:800;color:var(--text);text-align:right;min-width:0;overflow-wrap:anywhere}
+
+/* Monitoramento (mock): metricas tocaveis 2x2 + dead-letters larga,
+   alertas no privado com bolha de exemplo e backup em camadas. */
+.adm-metric-btn{width:100%;text-align:left;font:inherit;cursor:pointer}
+.adm-metric-btn:active{transform:scale(.99)}
+.adm-metric-sub{display:block;margin-top:3px;font-size:12px;font-weight:700;color:var(--dim);line-height:1.35}
+.adm-metric-err .adm-metric-icon{background:var(--error-bg);color:var(--error-text)}
+.adm-metric-err .adm-metric-value{color:var(--error-text)}
+.adm-metric-on{box-shadow:inset 0 0 0 2px var(--accent),0 1px 2px rgba(16,24,40,.06)}
+.adm-metric-wide{display:flex;align-items:center;gap:12px;grid-column:1/-1}
+.adm-metric-wide .adm-metric-icon{margin-bottom:0}
+.adm-metric-wide-main{flex:1;min-width:0}
+.adm-sec-head{display:flex;align-items:center;gap:10px;margin-top:6px}
+.adm-sec-title{flex:1;min-width:0;font-size:16px;font-weight:900;color:var(--text);line-height:1.25}
+.adm-anchor{scroll-margin-top:78px}
+.adm-tg{background:var(--surface-soft);border-radius:18px;padding:14px}
+.adm-tg-bubble{background:var(--surface);border-radius:16px 16px 16px 6px;padding:12px 14px;box-shadow:0 1px 2px rgba(16,24,40,.08)}
+.adm-tg-title{font-weight:900;color:var(--text);line-height:1.35}
+.adm-tg-line{margin-top:3px;font-size:14px;font-weight:600;color:var(--dim);line-height:1.45}
+.adm-tg-btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
+.adm-tg-btn{min-height:42px;border-radius:12px;background:var(--info-bg);color:var(--info-text);font:inherit;font-weight:800;font-size:14px}
+.adm-tg-btn:active{transform:scale(.98)}
+.adm-list{display:flex;flex-direction:column;gap:9px}
+.adm-list-item{display:flex;align-items:flex-start;gap:10px;font-size:14px;font-weight:700;color:var(--text);line-height:1.4}
+.adm-list-item .adm-list-ic{display:flex;height:22px;width:22px;flex-shrink:0;align-items:center;justify-content:center;border-radius:999px;margin-top:1px}
+.adm-list-in .adm-list-ic{background:var(--success-bg);color:var(--success-text)}
+.adm-list-out{color:var(--dim)}
+.adm-list-out .adm-list-ic{background:var(--surface-soft);color:var(--dim)}
+.adm-backup-size{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.adm-backup-num{font-size:30px;font-weight:900;line-height:1;color:var(--text)}
+
+/* Barra fixa de metricas (mock): acompanha a rolagem dos logs p/ metricas
+   e dead-letters ficarem a um toque mesmo com 1k de registros. */
+.adm-mbar{position:sticky;top:10px;z-index:30;display:grid;grid-template-columns:repeat(4,1fr) auto;gap:2px;background:var(--surface);border-radius:18px;padding:6px;box-shadow:0 10px 24px rgba(16,24,40,.14),inset 0 0 0 1px var(--border)}
+.adm-mbar-btn{min-height:48px;border-radius:13px;padding:4px 2px;text-align:center;font:inherit;cursor:pointer}
+.adm-mbar-btn:active{transform:scale(.97)}
+.adm-mbar-on{background:var(--surface-soft);box-shadow:inset 0 0 0 2px var(--accent)}
+.adm-mbar-value{display:block;font-size:16px;font-weight:900;line-height:1.1;color:var(--text)}
+.adm-mbar-err .adm-mbar-value{color:var(--error-text)}
+.adm-mbar-label{display:block;margin-top:1px;font-size:11px;font-weight:800;color:var(--dim);line-height:1.15}
+.adm-mbar-top{display:flex;width:40px;align-items:center;justify-content:center;border-radius:13px;background:var(--surface-soft);color:var(--accent);cursor:pointer}
+.adm-mbar-top:active{transform:scale(.95)}
+/* Detalhe do log (mock): rotulo/valor legivel; JSON cru so recolhido. */
+.adm-kv-box{background:var(--surface-soft);border-radius:16px;padding:2px 14px}
+.adm-tech-btn{display:flex;width:100%;min-height:46px;align-items:center;gap:8px;border-radius:14px;background:var(--surface-soft);padding:0 14px;font:inherit;font-weight:800;color:var(--dim);cursor:pointer;text-align:left}
+.adm-tech-btn:active{transform:scale(.99)}
+.adm-tech-btn .adm-chev{margin-left:auto}
+@keyframes spin{to{transform:rotate(360deg)}}
+/* Porte real: respiro do preview do broadcast (mesmo card do Novo
+   post) até o resumo/ações da revisão, e itens desabilitados
+   owner-only para admin comum. */
+.adm-preview-card{padding:24px 24px 12px}
+.adm-disabled{opacity:.5;pointer-events:none}

@@ -8,8 +8,13 @@ type AutoDeletePost struct {
 	MessageID int
 	DeleteAt  time.Time `gorm:"index:idx_autodel_due"`
 	Status    string    `gorm:"index:idx_autodel_due;default:'pending'"` // "pending" | "processing" | "deleted" | "failed"
-	LastError string
-	DeletedAt *time.Time
-	CreatedAt time.Time `gorm:"autoCreateTime"`
-	UpdatedAt time.Time `gorm:"autoUpdateTime"`
+	// BroadcastID/ActorID: preenchidos quando a exclusão vem de um
+	// broadcast do Painel Admin (deleteAfterMinutes); vazios no
+	// auto-delete comum de post de canal. Migration 0012.
+	BroadcastID string `gorm:"type:text;index:idx_autodel_broadcast"`
+	ActorID     int64
+	LastError   string
+	DeletedAt   *time.Time
+	CreatedAt   time.Time `gorm:"autoCreateTime"`
+	UpdatedAt   time.Time `gorm:"autoUpdateTime"`
 }

@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,12 @@ type BroadcastJob struct {
 	// sem o campo reportam idade desconhecida (série ausente),
 	// nunca zero.
 	EnqueuedAt time.Time `json:"enqueued_at,omitempty"`
+	// DeleteAfterMinutes > 0 (Painel Admin): após enviar, agenda a
+	// exclusão da mensagem nesse chat (auto-delete durável).
+	// BroadcastID/ActorID agrupam o lote p/ o evento agregado.
+	DeleteAfterMinutes int    `json:"delete_after_minutes,omitempty"`
+	BroadcastID        string `json:"broadcast_id,omitempty"`
+	ActorID            int64  `json:"actor_id,omitempty"`
 }
 
 type AppContainer struct {
@@ -75,6 +82,10 @@ type AppContainer struct {
 
 	// ## BACKUP ## \\
 	BackupService *services.BackupService
+
+	// ## PAINEL ADMIN ## \\
+	AdminPanelService *services.AdminPanelService
+	AdminAlertWatcher *services.AdminAlertWatcher
 
 	// ## CACHE ## \\
 	CacheService   *cache.Service
@@ -152,11 +163,77 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 	}
 	backupService, _ := services.NewBackupService(backupConfig)
 
+	// Painel Admin: monitoramento/alertas/backup essencial. As
+	// chaves da fila channelPost são lidas direto no Redis aqui
+	// porque channelPost importa container (ciclo se importássemos
+	// de volta); os nomes espelham channelpost.ChannelPost*Key.
+	adminPanelRepo := repositories.NewAdminPanelRepository(db)
+	broadcastQueue := NewBroadcastQueue()
+	adminPanelService := services.NewAdminPanelService(adminPanelRepo,
+		func(ctx context.Context) (int64, int64, int64, error) {
+			depths, _, err := broadcastQueue.Snapshot(ctx)
+			pending := depths["queue"] + depths["processing"] + depths["fallback"]
+			deadBroadcast := depths["dead"]
+			client := cache.GetRedisClient()
+			if client == nil {
+				return pending, deadBroadcast, 0, errors.New("redis indisponível")
+			}
+			var deadChannelPost int64
+			for _, key := range []string{"channelpost:queue:v1", "channelpost:processing:v1"} {
+				n, lerr := client.LLen(ctx, key).Result()
+				if lerr != nil {
+					return pending, deadBroadcast, deadChannelPost, lerr
+				}
+				pending += n
+			}
+			n, lerr := client.LLen(ctx, "channelpost:dead:v1").Result()
+			if lerr != nil {
+				return pending, deadBroadcast, deadChannelPost, lerr
+			}
+			deadChannelPost = n
+			return pending, deadBroadcast, deadChannelPost, err
+		},
+		func(ctx context.Context) (map[string][]json.RawMessage, map[string]int64, error) {
+			items := map[string][]json.RawMessage{}
+			totals := map[string]int64{}
+			raws, total, err := broadcastQueue.DeadLetters(ctx, 100)
+			if err != nil {
+				return items, totals, err
+			}
+			totals["broadcast"] = total
+			for _, raw := range raws {
+				items["broadcast"] = append(items["broadcast"], rawJSONOrQuoted(raw))
+			}
+			client := cache.GetRedisClient()
+			if client == nil {
+				return items, totals, errors.New("redis indisponível")
+			}
+			total, err = client.LLen(ctx, "channelpost:dead:v1").Result()
+			if err != nil {
+				return items, totals, err
+			}
+			totals["channelpost"] = total
+			raws, err = client.LRange(ctx, "channelpost:dead:v1", -100, -1).Result()
+			if err != nil {
+				return items, totals, err
+			}
+			for _, raw := range raws {
+				items["channelpost"] = append(items["channelpost"], rawJSONOrQuoted(raw))
+			}
+			return items, totals, nil
+		})
+	autoDeleteService.SetChannelEventService(channelEventService)
+	var alertSender services.AlertSender
+	if telegoClient != nil {
+		alertSender = telegoClient
+	}
+	adminAlertWatcher := services.NewAdminAlertWatcher(adminPanelRepo, adminPanelService, alertSender, config.OwnerID, config.AppURL)
+
 	container := &AppContainer{
 		DB:        db,
 		TelegoBot: telegoClient,
 
-		BroadcastQueue: NewBroadcastQueue(),
+		BroadcastQueue: broadcastQueue,
 
 		// Services
 		UserService:          userService,
@@ -182,6 +259,10 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 
 		// Backup
 		BackupService: backupService,
+
+		// Painel Admin
+		AdminPanelService: adminPanelService,
+		AdminAlertWatcher: adminAlertWatcher,
 
 		CacheService:   cacheService,
 		SessionManager: cache.NewSessionManager(cacheService),
@@ -211,6 +292,7 @@ func (c *AppContainer) StartBackground(ctx context.Context) {
 
 		go c.SchedulerService.Start(ctx)
 		go c.AutoDeleteService.Start(ctx)
+		go c.AdminAlertWatcher.Start(ctx)
 	})
 }
 
@@ -279,6 +361,8 @@ func (c *AppContainer) sendBroadcast(ctx context.Context, job BroadcastJob) erro
 		}
 	}
 
+	var msg *telego.Message
+	var err error
 	if job.ImageUrl != "" {
 		media := telego.InputFile{FileID: job.ImageUrl}
 		if strings.HasPrefix(job.ImageUrl, "http://") || strings.HasPrefix(job.ImageUrl, "https://") {
@@ -287,27 +371,49 @@ func (c *AppContainer) sendBroadcast(ctx context.Context, job BroadcastJob) erro
 		switch job.MediaType {
 		case "video":
 			params := &telego.SendVideoParams{ChatID: telego.ChatID{ID: job.ChatID}, Video: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
-			_, err := c.TelegoBot.SendVideo(ctx, params)
-			return err
+			msg, err = c.TelegoBot.SendVideo(ctx, params)
 		case "animation":
 			params := &telego.SendAnimationParams{ChatID: telego.ChatID{ID: job.ChatID}, Animation: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
-			_, err := c.TelegoBot.SendAnimation(ctx, params)
-			return err
+			msg, err = c.TelegoBot.SendAnimation(ctx, params)
+		case "document":
+			params := &telego.SendDocumentParams{ChatID: telego.ChatID{ID: job.ChatID}, Document: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
+			msg, err = c.TelegoBot.SendDocument(ctx, params)
 		default:
 			params := &telego.SendPhotoParams{ChatID: telego.ChatID{ID: job.ChatID}, Photo: media, Caption: job.Text, ParseMode: telego.ModeHTML, ReplyMarkup: replyMarkup}
-			_, err := c.TelegoBot.SendPhoto(ctx, params)
-			return err
+			msg, err = c.TelegoBot.SendPhoto(ctx, params)
+		}
+	} else {
+		params := &telego.SendMessageParams{
+			ChatID:    telego.ChatID{ID: job.ChatID},
+			Text:      job.Text,
+			ParseMode: telego.ModeHTML,
+		}
+		if replyMarkup != nil {
+			params.ReplyMarkup = replyMarkup
+		}
+		msg, err = c.TelegoBot.SendMessage(ctx, params)
+	}
+	if err != nil {
+		return err
+	}
+	// Exclusão automática do broadcast (Painel Admin): guarda o
+	// message_id deste destinatário no auto-delete durável. Falha
+	// ao agendar não desfaz o envio (retry duplicaria a mensagem):
+	// loga e segue — a mensagem fica, visível no log.
+	if job.DeleteAfterMinutes > 0 && msg != nil && c.AutoDeleteService != nil {
+		if serr := c.AutoDeleteService.ScheduleBroadcastAutoDelete(ctx, job.BroadcastID, job.ActorID, job.ChatID, msg.MessageID, job.DeleteAfterMinutes); serr != nil {
+			logger.ErrorCtx(ctx, "APP", "Broadcast: falha ao agendar exclusão da mensagem %d no chat %d: %v", msg.MessageID, job.ChatID, serr)
 		}
 	}
+	return nil
+}
 
-	params := &telego.SendMessageParams{
-		ChatID:    telego.ChatID{ID: job.ChatID},
-		Text:      job.Text,
-		ParseMode: telego.ModeHTML,
+// rawJSONOrQuoted devolve o payload cru da dead-letter como JSON
+// (ou string JSON se o payload não for JSON válido).
+func rawJSONOrQuoted(raw string) json.RawMessage {
+	if json.Valid([]byte(raw)) {
+		return json.RawMessage(raw)
 	}
-	if replyMarkup != nil {
-		params.ReplyMarkup = replyMarkup
-	}
-	_, err := c.TelegoBot.SendMessage(ctx, params)
-	return err
+	quoted, _ := json.Marshal(raw)
+	return quoted
 }

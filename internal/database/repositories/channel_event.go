@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -98,7 +99,15 @@ func (r *ChannelEventRepository) applyFilters(query *gorm.DB, filters ChannelEve
 	}
 	if q := strings.TrimSpace(filters.Query); q != "" {
 		like := "%" + q + "%"
-		query = query.Where("channel_title LIKE ? OR error_message LIKE ? OR metadata LIKE ?", like, like, like)
+		if id, err := strconv.ParseInt(q, 10, 64); err == nil {
+			// Busca por ID de canal/usuário no mesmo campo de texto
+			// (Monitoramento): número casa os IDs além do texto.
+			query = query.Where(
+				"channel_id = ? OR owner_id = ? OR actor_id = ? OR channel_title LIKE ? OR error_message LIKE ? OR metadata LIKE ?",
+				id, id, id, like, like, like)
+		} else {
+			query = query.Where("channel_title LIKE ? OR error_message LIKE ? OR metadata LIKE ?", like, like, like)
+		}
 	}
 	return query
 }

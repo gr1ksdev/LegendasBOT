@@ -2431,7 +2431,11 @@ paths:
       description: 'Valida antes de enfileirar (target/mensagem/botões inválidos = 400, nada é
         enfileirado), resolve os destinatários, enfileira na fila durável e responde a contagem.
         Header opcional Idempotency-Key: repetir o POST com a mesma chave não duplica o broadcast
-        (responde duplicate=true).'
+        (responde duplicate=true). Aceita JSON puro ou multipart (campo payload com o JSON de
+        NoticeRequest + campo media com foto até 10 MB ou vídeo/arquivo até 50 MB; o arquivo vira
+        file_id via staging no chat privado do admin, exigindo /start prévio no bot).
+        deleteAfterMinutes > 0 agenda a exclusão automática de cada mensagem enviada; acima de
+        2880 (48h) só com target channels/channel_ids (limite do Telegram no chat privado).'
       parameters:
       - name: Idempotency-Key
         in: header
@@ -2445,6 +2449,19 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/NoticeRequest'
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - payload
+              properties:
+                payload:
+                  type: string
+                  description: JSON de NoticeRequest
+                media:
+                  type: string
+                  format: binary
+                  description: Foto (até 10 MB), vídeo ou arquivo (até 50 MB) do dispositivo
       x-required-role: *id011
   /api/admin/config:
     get:
@@ -2835,6 +2852,200 @@ paths:
       description: Sem corpo; alterna (toggle) o valor atual e devolve o novo.
       parameters:
       - $ref: '#/components/parameters/UserId'
+      x-required-role: *id011
+  /api/admin/monitoring/summary:
+    get:
+      tags:
+      - Admin
+      operationId: adminMonitoringSummary
+      summary: Retrato de monitoramento do dia (Painel Admin)
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                    - postsToday
+                    - errorsToday
+                    - activeChannelsToday
+                    - queuePending
+                    - deadLettersBroadcast
+                    - deadLettersChannelPost
+                    properties:
+                      postsToday:
+                        type: integer
+                        format: int64
+                      errorsToday:
+                        type: integer
+                        format: int64
+                      activeChannelsToday:
+                        type: integer
+                        format: int64
+                      queuePending:
+                        type: integer
+                        format: int64
+                      deadLettersBroadcast:
+                        type: integer
+                        format: int64
+                      deadLettersChannelPost:
+                        type: integer
+                        format: int64
+        '401': *id009
+        '403': *id010
+      description: 'Agrega channel_events do dia (America/Sao_Paulo, sem auditoria admin) com as
+        filas Redis de broadcast e channelPost. Não substitui o /metrics Prometheus.'
+      x-required-role: *id011
+  /api/admin/alerts:
+    get:
+      tags:
+      - Admin
+      operationId: adminGetAlerts
+      summary: Configuração dos alertas ao owner
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/AlertConfig'
+        '401': *id009
+        '403': *id010
+      x-required-role: *id011
+    put:
+      tags:
+      - Admin
+      operationId: adminUpdateAlerts
+      summary: Atualizar alertas (somente owner)
+      responses:
+        '200':
+          description: Alertas atualizados
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/AlertConfig'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401': *id009
+        '403': *id010
+      description: 'Admin comum lê, só o owner altera (403). O vigia envia anomalias ao privado do
+        OWNER_ID com cooldown persistente por tipo+canal (silencioMinutos) e resumo diário no
+        resumoHorario (America/Sao_Paulo).'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertConfig'
+      x-required-role: *id011
+  /api/admin/backup/status:
+    get:
+      tags:
+      - Admin
+      operationId: adminBackupStatus
+      summary: Status do backup essencial (somente owner)
+      responses:
+        '200':
+          description: Sucesso (lastBackupAt null = nunca houve)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      lastBackupAt:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      lastSizeBytes:
+                        type: integer
+                        format: int64
+        '401': *id009
+        '403': *id010
+      x-required-role: *id011
+  /api/admin/backup:
+    post:
+      tags:
+      - Admin
+      operationId: adminCreateBackup
+      summary: Gerar backup essencial leve (somente owner)
+      responses:
+        '200':
+          description: 'Com R2 configurado: JSON com URL assinada. Sem R2: o arquivo JSON como
+            download (Content-Disposition + headers X-Backup-Filename/X-Backup-Size-Bytes/
+            X-Backup-Created-At).'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      sizeBytes:
+                        type: integer
+                        format: int64
+                      url:
+                        type: string
+                      filename:
+                        type: string
+                      createdAt:
+                        type: string
+                        format: date-time
+        '401': *id009
+        '403': *id010
+        '500':
+          $ref: '#/components/responses/InternalError'
+      description: 'Pacote JSON só com usuários, canais, templates, config, auditoria
+        (channel_events source=admin_audit), resumo diário agregado e retrato das dead-letters.
+        Eventos brutos e métricas do Prometheus ficam fora.'
       x-required-role: *id011
   /api/admin/dead-letters:
     get:
@@ -3667,11 +3878,55 @@ components:
           type: array
           items: *id013
         imageUrl: *id012
-        mediaType: *id012
+        mediaType:
+          type: string
+          enum:
+          - photo
+          - video
+          - animation
+          - document
+          description: Com upload multipart o tipo real vem do arquivo e este campo é ignorado.
+        deleteAfterMinutes:
+          type: integer
+          minimum: 0
+          maximum: 43200
+          description: 'Exclusão automática após o envio (0 = não excluir). Acima de 2880 (48h) só
+            com target channels/channel_ids; com usuários no alcance é 400.'
         buttons:
           type: array
           items:
             $ref: '#/components/schemas/NoticeButton'
+    AlertConfig:
+      type: object
+      properties:
+        enabledErrosSeguidos:
+          type: boolean
+        enabledBotRemovido:
+          type: boolean
+        enabledDeadLetter:
+          type: boolean
+        enabledCanalParado:
+          type: boolean
+        enabledBroadcastFalhas:
+          type: boolean
+        limiarErros:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        limiarMinutos:
+          type: integer
+          minimum: 1
+          maximum: 10080
+        silencioMinutos:
+          type: integer
+          minimum: 0
+          maximum: 43200
+        resumoDiario:
+          type: boolean
+        resumoHorario:
+          type: string
+          pattern: '^[0-9]{2}:[0-9]{2}$'
+          description: Horário do resumo diário (HH:MM, America/Sao_Paulo)
     UpdateConfigRequest:
       type: object
       properties:

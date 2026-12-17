@@ -123,8 +123,10 @@ func (c *AuditController) GetCheckBotAudit(ctx *gin.Context) {
 
 	if unknownCount > 0 {
 		logger.WarnCtx(ctx.Request.Context(), "AUDIT", "checkbot: %d canais inconclusivos (erro no GetChatMember)", unknownCount)
-		ctx.Header("X-Audit-Unknown-Count", fmt.Sprintf("%d", unknownCount))
 	}
+	// Header sempre presente (0 = todos conclusivos): o front não
+	// precisa tratar ausência como caso separado.
+	ctx.Header("X-Audit-Unknown-Count", fmt.Sprintf("%d", unknownCount))
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(results))
 }
 

@@ -12,6 +12,7 @@ import type { ChannelDTO } from "./types.generated";
 import { UserAvatar, fullName } from "./components/UserAvatar";
 import { PostComposerSheet } from "./components/PostComposerSheet";
 import { TemplatesEntryCard, TemplatesPage } from "./components/Templates";
+import { AdminEntryCard, AdminPage, sectionFromTab, type AdminSection } from "./components/Admin";
 import { Toaster, toast } from "./components/Toast";
 import { useTheme } from "./useTheme";
 import "./types";
@@ -34,6 +35,7 @@ const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
 ];
 
 interface Profile {
+  id: number | null;
   name: string;
   username: string;
   photoUrl?: string;
@@ -65,6 +67,11 @@ export default function App() {
   const [showSchedules, setShowSchedules] = useState(false);
   // Página Meus Templates (/templates, sem aba: footer em Início).
   const [showTemplates, setShowTemplates] = useState(() => parseRoute().templates);
+  // Painel Admin (/admin/dash): só admin/owner; usuário comum que
+  // cair na rota volta pra home (efeito pós-login abaixo).
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [adminSection, setAdminSection] = useState<AdminSection | null>(null);
+  const [adminChannelId, setAdminChannelId] = useState<number | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   // Edição de legenda não salva: a aba fica montada (escondida) ao
   // trocar de aba, então nada se perde; sair do canal pede confirmação.
@@ -103,6 +110,7 @@ export default function App() {
         // Nome/foto: preferir o que o backend validou e sincronizou
         // neste login; InitData ao vivo como reserva.
         setProfile({
+          id: tgUser.id,
           name:
             fullName(res.data?.first_name, res.data?.last_name) ||
             fullName(tgUser.first_name, tgUser.last_name) ||
@@ -152,6 +160,7 @@ export default function App() {
     selectedRef.current = channel;
     setTab("inicio");
     setShowTemplates(false);
+    setShowAdmin(false);
     setShowSchedules(schedulesView);
     if (push) {
       window.history.pushState(
@@ -182,6 +191,7 @@ export default function App() {
     selectedRef.current = null;
     setTab("inicio");
     setShowTemplates(false);
+    setShowAdmin(false);
     setShowSchedules(false);
     if (push) window.history.pushState(null, "", "/me/channels");
   }, []);
@@ -195,6 +205,7 @@ export default function App() {
 
   const openTemplates = useCallback(() => {
     setTab("inicio");
+    setShowAdmin(false);
     setShowTemplates(true);
     window.history.pushState(null, "", "/templates");
   }, []);
@@ -208,6 +219,37 @@ export default function App() {
       selectedRef.current ? `/dashboard/${selectedRef.current.id}` : "/me/channels",
     );
   }, []);
+
+  const openAdmin = useCallback((section: AdminSection | null = null, channelId: number | null = null) => {
+    setTab("inicio");
+    setShowTemplates(false);
+    setShowSchedules(false);
+    setAdminSection(section);
+    setAdminChannelId(channelId);
+    setShowAdmin(true);
+    window.history.pushState(null, "", "/admin/dash");
+  }, []);
+
+  const closeAdmin = useCallback(() => {
+    setShowAdmin(false);
+    setTab("inicio");
+    window.history.pushState(null, "", "/me/channels");
+  }, []);
+
+  // Canal de outro dono vindo do admin: busca o detalhe (admin tem
+  // acesso) e entra no overview dele como canal selecionado.
+  const openChannelFromAdmin = useCallback(
+    async (channelId: number) => {
+      try {
+        const detail = await fetchChannel(channelId);
+        setShowAdmin(false);
+        void openChannel(detail.channel);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Erro ao abrir o canal");
+      }
+    },
+    [openChannel],
+  );
 
   const closeSchedules = useCallback((push = true) => {
     setShowSchedules(false);
@@ -249,17 +291,38 @@ export default function App() {
     (async () => {
       const list = await loadChannels();
       const wanted = initialRoute.current;
+      if (wanted.admin) {
+        if (profile?.role === "admin" || profile?.role === "owner") {
+          setAdminSection(sectionFromTab(wanted.tab));
+          setAdminChannelId(wanted.adminChannelId);
+          setShowAdmin(true);
+        } else {
+          // Usuário comum na rota do admin: volta pra home.
+          window.history.replaceState(null, "", "/me/channels");
+        }
+        return;
+      }
       if (wanted.channelId) {
         const found = list.find((c) => c.id === wanted.channelId);
         if (found) void openChannel(found, false, wanted.schedules);
       }
     })();
-  }, [auth, loadChannels, openChannel]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth, loadChannels, openChannel, profile?.role]);
 
   // Botão voltar do celular/navegador sincroniza lista <-> canal.
   useEffect(() => {
     const onPop = () => {
       const route = parseRoute();
+      if (route.admin) {
+        setTab("inicio");
+        setShowTemplates(false);
+        setAdminSection(sectionFromTab(route.tab));
+        setAdminChannelId(route.adminChannelId);
+        setShowAdmin(true);
+        return;
+      }
+      setShowAdmin(false);
       if (route.templates) {
         setTab("inicio");
         setShowTemplates(true);
@@ -333,6 +396,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setShowTemplates(false);
+                  setShowAdmin(false);
                   setTab("config");
                 }}
                 aria-label="Configurações"
@@ -358,13 +422,30 @@ export default function App() {
               </p>
             )}
 
-            {tab === "inicio" && auth === "authenticated" && showTemplates && (
+            {tab === "inicio" && auth === "authenticated" && showTemplates && !showAdmin && (
               <TemplatesPage onBack={closeTemplates} />
             )}
 
-            {tab === "inicio" && auth === "authenticated" && !selected && !showTemplates && (
+            {tab === "inicio" &&
+              auth === "authenticated" &&
+              showAdmin &&
+              (profile?.role === "admin" || profile?.role === "owner") && (
+                <AdminPage
+                  role={profile.role}
+                  selfId={profile.id}
+                  initialSection={adminSection}
+                  initialChannelId={adminChannelId}
+                  onBack={closeAdmin}
+                  onOpenChannel={(channelId) => void openChannelFromAdmin(channelId)}
+                />
+              )}
+
+            {tab === "inicio" && auth === "authenticated" && !selected && !showTemplates && !showAdmin && (
               <>
                 <TemplatesEntryCard onOpen={openTemplates} />
+                {(profile?.role === "admin" || profile?.role === "owner") && (
+                  <AdminEntryCard onOpen={() => openAdmin()} />
+                )}
                 <ChannelsList
                   channels={channels}
                   loading={channelsLoading}
@@ -375,7 +456,7 @@ export default function App() {
               </>
             )}
 
-            {tab === "inicio" && auth === "authenticated" && selected && showSchedules && !showTemplates && (
+            {tab === "inicio" && auth === "authenticated" && selected && showSchedules && !showTemplates && !showAdmin && (
               <Agendamentos
                 channel={selected}
                 schedules={schedules}
@@ -385,7 +466,7 @@ export default function App() {
               />
             )}
 
-            {tab === "inicio" && auth === "authenticated" && selected && !showSchedules && !showTemplates && (
+            {tab === "inicio" && auth === "authenticated" && selected && !showSchedules && !showTemplates && !showAdmin && (
               <ChannelOverview
                 channel={selected}
                 schedules={schedules}
@@ -480,7 +561,9 @@ export default function App() {
         </main>
 
         {/* Footer do app de nutrição: pílula preta com as abas e o
-            botão "+" azul separado, no canto direito. */}
+            botão "+" azul separado, no canto direito. No Painel Admin
+            ele some (página própria, como no mock aprovado). */}
+        {!showAdmin && (
         <div className="absolute inset-x-0 bottom-0 z-40 pb-safe">
           <div className="mb-4 flex items-center gap-3 px-3.5">
             <nav
@@ -493,12 +576,19 @@ export default function App() {
                   item={item}
                   active={tab === item.id}
                   onSelect={() => {
+                    if (item.id === "inicio" && showAdmin) {
+                      closeAdmin();
+                      return;
+                    }
                     if (item.id === "inicio" && showTemplates) {
                       closeTemplates();
                       return;
                     }
                     if (item.id === "inicio" && showSchedules) closeSchedules();
-                    if (item.id !== "inicio") setShowTemplates(false);
+                    if (item.id !== "inicio") {
+                      setShowTemplates(false);
+                      setShowAdmin(false);
+                    }
                     setTab(item.id);
                   }}
                 />
@@ -517,6 +607,7 @@ export default function App() {
             </button>
           </div>
         </div>
+        )}
 
         {pendingDiscard && (
           <div
@@ -612,13 +703,26 @@ function Placeholder({ title, text }: { title: string; text: string }) {
   );
 }
 
-/** Rotas /dashboard/:channelId, /dashboard/:channelId/agendamentos
- * e /templates (Meus Templates). */
-function parseRoute(): { channelId: number | null; schedules: boolean; templates: boolean } {
+/** Rotas /dashboard/:channelId, /dashboard/:channelId/agendamentos,
+ * /templates (Meus Templates) e /admin/dash?tab=&channelId=
+ * (Painel Admin, só admin/owner). */
+function parseRoute(): {
+  channelId: number | null;
+  schedules: boolean;
+  templates: boolean;
+  admin: boolean;
+  tab: string | null;
+  adminChannelId: number | null;
+} {
   const match = window.location.pathname.match(/\/dashboard\/(-?\d+)(\/agendamentos)?/);
+  const params = new URLSearchParams(window.location.search);
+  const adminChannelId = params.get("channelId");
   return {
     channelId: match ? Number(match[1]) : null,
     schedules: Boolean(match?.[2]),
     templates: /(^|\/)templates\/?$/.test(window.location.pathname),
+    admin: /(^|\/)admin\/dash\/?$/.test(window.location.pathname),
+    tab: params.get("tab"),
+    adminChannelId: adminChannelId ? Number(adminChannelId) : null,
   };
 }

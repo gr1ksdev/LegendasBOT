@@ -187,6 +187,12 @@ func parsePublishRequest(ctx *gin.Context) (types.PublishPostRequest, *channelpo
 	}, fullCleanup, nil
 }
 
+// PublishMediaKind expõe publishMediaKind para o upload do
+// broadcast admin (mesmas regras de foto/vídeo/arquivo).
+func PublishMediaKind(filename, contentType string) string {
+	return publishMediaKind(filename, contentType)
+}
+
 // publishMediaKind decide como o arquivo entra no Telegram: imagem
 // vira foto, vídeo vira vídeo, o resto vai como arquivo. GIF vai
 // como arquivo para não perder a animação no sendPhoto.

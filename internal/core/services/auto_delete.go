@@ -15,11 +15,21 @@ import (
 	"github.com/mymmrac/telego"
 )
 
+// MessageDeleter é o subconjunto do bot para apagar mensagem
+// (fake em teste do job de exclusão do broadcast).
+type MessageDeleter interface {
+	DeleteMessage(ctx context.Context, params *telego.DeleteMessageParams) error
+}
+
 type AutoDeleteService struct {
 	repo   *repositories.AutoDeleteRepository
-	bot    *telego.Bot
+	bot    MessageDeleter
 	queue  cache.SchedulerQueue
 	wakeCh chan struct{}
+
+	// events registra o broadcast_auto_delete agregado quando o
+	// lote de um broadcast fecha (nil = sem registro, testes legados).
+	events *ChannelEventService
 
 	// reconcileEvery/maxSleep: mesmo papel do scheduler (B5) —
 	// reconciliação periódica sem Clear e teto de sono do loop.
@@ -36,6 +46,15 @@ func NewAutoDeleteService(repo *repositories.AutoDeleteRepository, bot *telego.B
 		reconcileEvery: time.Minute,
 		maxSleep:       time.Minute,
 	}
+}
+
+// SetMessageDeleter troca o apagador (testes com fake sender).
+func (s *AutoDeleteService) SetMessageDeleter(d MessageDeleter) { s.bot = d }
+
+// SetChannelEventService liga o registro do evento agregado de
+// exclusão de broadcast (admin_audit/broadcast_auto_delete).
+func (s *AutoDeleteService) SetChannelEventService(events *ChannelEventService) {
+	s.events = events
 }
 
 // Wake envia um sinal non-blocking para o loop do auto-delete recalcular seu timer imediatamente.
@@ -94,14 +113,34 @@ func (s *AutoDeleteService) ScheduleAutoDelete(ctx context.Context, channelID in
 	if autoDeleteMin <= 0 || channelID == 0 || messageID == 0 {
 		return nil
 	}
-
-	deleteAt := time.Now().Add(time.Duration(autoDeleteMin) * time.Minute)
-	item := &models.AutoDeletePost{
+	return s.schedule(ctx, &models.AutoDeletePost{
 		ChannelID: channelID,
 		MessageID: messageID,
-		DeleteAt:  deleteAt,
+		DeleteAt:  time.Now().Add(time.Duration(autoDeleteMin) * time.Minute),
 		Status:    "pending",
+	})
+}
+
+// ScheduleBroadcastAutoDelete agenda a exclusão de uma mensagem de
+// broadcast do Painel Admin (deleteAfterMinutes contado do envio).
+// Mesma tabela/fila/worker do auto-delete de post: sobrevive a
+// restart pela fila Redis com delay + rebuild do banco.
+func (s *AutoDeleteService) ScheduleBroadcastAutoDelete(ctx context.Context, broadcastID string, actorID, chatID int64, messageID, deleteAfterMinutes int) error {
+	if deleteAfterMinutes <= 0 || chatID == 0 || messageID == 0 {
+		return nil
 	}
+	return s.schedule(ctx, &models.AutoDeletePost{
+		ChannelID:   chatID,
+		MessageID:   messageID,
+		DeleteAt:    time.Now().Add(time.Duration(deleteAfterMinutes) * time.Minute),
+		Status:      "pending",
+		BroadcastID: broadcastID,
+		ActorID:     actorID,
+	})
+}
+
+func (s *AutoDeleteService) schedule(ctx context.Context, item *models.AutoDeletePost) error {
+	channelID, messageID, deleteAt := item.ChannelID, item.MessageID, item.DeleteAt
 
 	if err := s.repo.Create(ctx, item); err != nil {
 		logger.ErrorCtx(ctx, "AUTODELETE", "Falha ao registrar auto-destruição da mensagem %d no canal %d: %v", messageID, channelID, err)
@@ -283,10 +322,50 @@ func (s *AutoDeleteService) deleteSinglePost(ctx context.Context, item *models.A
 	if err != nil {
 		logger.ErrorCtx(ctx, "AUTODELETE", "❌ Falha ao excluir mensagem %d no canal %d: %v", item.MessageID, item.ChannelID, err)
 		_ = s.repo.MarkFailed(ctx, item.ID, err.Error())
+		s.maybeRecordBroadcastAutoDelete(ctx, item)
 		return
 	}
 
 	logger.BotCtx(ctx, "🗑️ Mensagem %d excluída automaticamente no canal %d", item.MessageID, item.ChannelID)
 	result = "deleted"
 	_ = s.repo.MarkDeleted(ctx, item.ID, now)
+	s.maybeRecordBroadcastAutoDelete(ctx, item)
+}
+
+// maybeRecordBroadcastAutoDelete fecha o lote de um broadcast:
+// quando não resta exclusão pendente/processando do lote, registra
+// UM evento channel_events source=admin_audit
+// eventType=broadcast_auto_delete com sucesso/falhas. O claim
+// atômico no lote garante um registro só entre instâncias. Lote
+// sem nenhuma exclusão agendada (todos os envios falharam) não gera
+// evento — não houve o que excluir.
+func (s *AutoDeleteService) maybeRecordBroadcastAutoDelete(ctx context.Context, item *models.AutoDeletePost) {
+	if item.BroadcastID == "" || s.events == nil {
+		return
+	}
+	counts, err := s.repo.BroadcastAutoDeleteCounts(ctx, item.BroadcastID)
+	if err != nil {
+		logger.WarnCtx(ctx, "AUTODELETE", "Contagem do lote %s: %v", item.BroadcastID, err)
+		return
+	}
+	if counts.Pending > 0 {
+		return
+	}
+	claimed, err := s.repo.ClaimBroadcastAutoDeleteEvent(ctx, item.BroadcastID, time.Now().UTC())
+	if err != nil || !claimed {
+		return
+	}
+	batch, _ := s.repo.GetBroadcastBatch(ctx, item.BroadcastID)
+	metadata := map[string]any{
+		"broadcast_id": item.BroadcastID,
+		"deleted":      counts.Deleted,
+		"failed":       counts.Failed,
+	}
+	if batch != nil {
+		metadata["target"] = batch.Target
+		metadata["delete_after_minutes"] = batch.DeleteAfterMinutes
+		metadata["enqueued"] = batch.Enqueued
+	}
+	s.events.RecordAdminAudit(ctx, item.ActorID, "broadcast_auto_delete",
+		"broadcast:"+item.BroadcastID, metadata)
 }

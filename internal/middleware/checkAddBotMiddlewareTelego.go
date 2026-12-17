@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/leirbagxis/FreddyBot/internal/botidentity"
+	"github.com/leirbagxis/FreddyBot/internal/core/services"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/leirbagxis/FreddyBot/pkg/parser"
 	"github.com/mymmrac/telego"
@@ -57,9 +58,28 @@ func handleMyChatMemberTelego(ctx context.Context, b *telego.Bot, chatMember *te
 	if newStatus == telego.MemberStatusLeft || newStatus == telego.MemberStatusBanned {
 		logger.BotCtx(ctx, "Bot was removed from channel %d. Cleaning up.", chatId)
 		channel, err := c.ChannelService.GetChannelByID(ctx, chatId)
+		var ownerID int64
+		if err == nil && channel != nil {
+			ownerID = channel.OwnerID
+		}
+		recordBotMembershipEvent(ctx, c, chatMember, "bot_removed", ownerID)
 		if err == nil {
 			_ = c.ChannelService.DisconnectChannel(ctx, channel.OwnerID, chatId)
 		}
+		return false
+	}
+
+	// Perdeu o admin (era admin/creator, virou membro/restrito): o
+	// canal continua vinculado, mas os posts param de ser editados.
+	// Registra p/ o alerta do Painel Admin e segue o fluxo normal.
+	if (oldStatus == telego.MemberStatusAdministrator || oldStatus == telego.MemberStatusCreator) &&
+		newStatus != telego.MemberStatusAdministrator && newStatus != telego.MemberStatusCreator {
+		logger.BotCtx(ctx, "Bot perdeu admin no canal %d (%s -> %s).", chatId, oldStatus, newStatus)
+		var ownerID int64
+		if channel, err := c.ChannelService.GetChannelByID(ctx, chatId); err == nil && channel != nil {
+			ownerID = channel.OwnerID
+		}
+		recordBotMembershipEvent(ctx, c, chatMember, "bot_lost_admin", ownerID)
 		return false
 	}
 
@@ -135,4 +155,26 @@ func sendPermissionErrorMessageTelego(ctx context.Context, b *telego.Bot, userID
 		params.ReplyMarkup = button
 	}
 	_, _ = b.SendMessage(ctx, params)
+}
+
+// recordBotMembershipEvent grava bot_removed/bot_lost_admin em
+// channel_events (source=channel_post). Antes isso era só log: o
+// vigia de alertas e a tela de logs não enxergavam a remoção.
+func recordBotMembershipEvent(ctx context.Context, c Deps, chatMember *telego.ChatMemberUpdated, eventType string, ownerID int64) {
+	if c.ChannelEventService == nil || chatMember == nil {
+		return
+	}
+	c.ChannelEventService.Record(ctx, services.ChannelEventRecordInput{
+		ChannelID:    chatMember.Chat.ID,
+		ChannelTitle: chatMember.Chat.Title,
+		OwnerID:      ownerID,
+		ActorID:      chatMember.From.ID,
+		Source:       services.ChannelEventSourceChannelPost,
+		EventType:    eventType,
+		Status:       services.ChannelEventStatusError,
+		Metadata: map[string]any{
+			"old_status": chatMember.OldChatMember.MemberStatus(),
+			"new_status": chatMember.NewChatMember.MemberStatus(),
+		},
+	})
 }

@@ -473,3 +473,45 @@ type PublishPostBuilderDTO struct {
 	SessionID string `json:"sessionId"`
 	Code      string `json:"code"`
 }
+
+// MonitoringSummaryDTO é o data de GET /api/admin/monitoring/summary.
+type MonitoringSummaryDTO struct {
+	PostsToday             int64 `json:"postsToday"`
+	ErrorsToday            int64 `json:"errorsToday"`
+	ActiveChannelsToday    int64 `json:"activeChannelsToday"`
+	QueuePending           int64 `json:"queuePending"`
+	DeadLettersBroadcast   int64 `json:"deadLettersBroadcast"`
+	DeadLettersChannelPost int64 `json:"deadLettersChannelPost"`
+}
+
+// AlertConfigDTO é o data de GET/PUT /api/admin/alerts.
+type AlertConfigDTO struct {
+	EnabledErrosSeguidos   bool   `json:"enabledErrosSeguidos"`
+	EnabledBotRemovido     bool   `json:"enabledBotRemovido"`
+	EnabledDeadLetter      bool   `json:"enabledDeadLetter"`
+	EnabledCanalParado     bool   `json:"enabledCanalParado"`
+	EnabledBroadcastFalhas bool   `json:"enabledBroadcastFalhas"`
+	LimiarErros            int    `json:"limiarErros"`
+	LimiarMinutos          int    `json:"limiarMinutos"`
+	SilencioMinutos        int    `json:"silencioMinutos"`
+	ResumoDiario           bool   `json:"resumoDiario"`
+	ResumoHorario          string `json:"resumoHorario"`
+}
+
+// BackupStatusDTO é o data de GET /api/admin/backup/status.
+// lastBackupAt null = nunca houve backup essencial pelo painel.
+type BackupStatusDTO struct {
+	LastBackupAt  *time.Time `json:"lastBackupAt"`
+	LastSizeBytes int64      `json:"lastSizeBytes"`
+}
+
+// BackupCreatedDTO é o data de POST /api/admin/backup quando o
+// pacote sobe para o R2 (url assinada). Sem R2 configurado, o POST
+// devolve o arquivo como download (Content-Disposition) em vez de
+// JSON — ver OpenAPI.
+type BackupCreatedDTO struct {
+	SizeBytes int64     `json:"sizeBytes"`
+	URL       string    `json:"url,omitempty"`
+	Filename  string    `json:"filename"`
+	CreatedAt time.Time `json:"createdAt"`
+}

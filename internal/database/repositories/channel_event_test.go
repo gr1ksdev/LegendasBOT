@@ -123,3 +123,46 @@ func TestChannelEventRepository_DeleteOlderThan(t *testing.T) {
 		t.Errorf("expected only recent-1 event, got total=%d len=%d", total, len(events))
 	}
 }
+
+// Filtros do Monitoramento: channelId/ownerId/actorId/eventType/
+// source=admin_audit e busca textual numérica casando IDs.
+func TestChannelEventRepository_AdminFilters(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.ChannelEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewChannelEventRepository(db)
+	ctx := context.Background()
+	events := []models.ChannelEvent{
+		{ID: "a", ChannelID: -1001, OwnerID: 42, ActorID: 7, Source: "channel_post", EventType: "post_failed", Status: "error"},
+		{ID: "b", ChannelID: -1002, OwnerID: 43, ActorID: 7, Source: "admin_audit", EventType: "broadcast_auto_delete", Status: "info"},
+		{ID: "c", ChannelID: -1001, OwnerID: 42, ActorID: 8, Source: "admin_audit", EventType: "update_alerts", Status: "info"},
+	}
+	for i := range events {
+		if err := repo.Create(ctx, &events[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name    string
+		filters ChannelEventFilters
+		want    int64
+	}{
+		{"channelId", ChannelEventFilters{ChannelID: -1001}, 2},
+		{"ownerId", ChannelEventFilters{OwnerID: 43}, 1},
+		{"actorId", ChannelEventFilters{ActorID: 7}, 2},
+		{"source admin_audit", ChannelEventFilters{Source: "admin_audit"}, 2},
+		{"eventType", ChannelEventFilters{EventType: "broadcast_auto_delete"}, 1},
+		{"q numérico = channel_id", ChannelEventFilters{Query: "-1002"}, 1},
+		{"q numérico = owner_id", ChannelEventFilters{Query: "42"}, 2},
+	}
+	for _, tc := range cases {
+		_, total, err := repo.List(ctx, tc.filters)
+		if err != nil || total != tc.want {
+			t.Errorf("%s: total=%d err=%v, quer %d", tc.name, total, err, tc.want)
+		}
+	}
+}

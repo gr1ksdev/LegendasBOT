@@ -20,6 +20,7 @@ func Routes(c *container.AppContainer) []routedef.Route {
 	auditController := NewAuditController(deps)
 	channelEventsController := NewChannelEventsController(deps)
 	deadLetterController := NewDeadLetterController(deps)
+	adminPanelController := NewAdminPanelController(deps)
 	channelController := controllers.NewChannelController(controllers.NewDeps(c))
 
 	admin := routedef.ScopeAdmin
@@ -40,6 +41,12 @@ func Routes(c *container.AppContainer) []routedef.Route {
 		routedef.GET(admin, "/logs", channelEventsController.List),
 		routedef.DELETE(admin, "/logs", userLimit, channelEventsController.DeleteAll),
 		routedef.POST(admin, "/audit/bulk-delete", userLimit, auditController.BulkDeleteUserChannels),
+
+		routedef.GET(admin, "/monitoring/summary", adminPanelController.MonitoringSummary),
+		routedef.GET(admin, "/alerts", adminPanelController.GetAlerts),
+		routedef.PUT(admin, "/alerts", userLimit, adminPanelController.UpdateAlerts),
+		routedef.GET(admin, "/backup/status", adminPanelController.BackupStatus),
+		routedef.POST(admin, "/backup", userLimit, adminPanelController.CreateBackup),
 
 		routedef.GET(admin, "/dead-letters", deadLetterController.List),
 		routedef.POST(admin, "/dead-letters/replay", deadLetterController.Replay),

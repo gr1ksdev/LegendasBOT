@@ -9,10 +9,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/leirbagxis/FreddyBot/internal/api/dto"
 	"github.com/leirbagxis/FreddyBot/internal/api/types"
 	"github.com/leirbagxis/FreddyBot/internal/cache"
 	"github.com/leirbagxis/FreddyBot/internal/container"
+	"github.com/leirbagxis/FreddyBot/internal/database/models"
+	channelpost "github.com/leirbagxis/FreddyBot/internal/telegram/events/channelPost"
 	"github.com/leirbagxis/FreddyBot/internal/utils"
 	"github.com/leirbagxis/FreddyBot/pkg/errors"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
@@ -36,7 +39,12 @@ type NoticeRequest struct {
 	TargetIDs []int64 `json:"targetIds"`
 	ImageUrl  string  `json:"imageUrl"`
 	MediaType string  `json:"mediaType"`
-	Buttons   []struct {
+	// DeleteAfterMinutes: exclusão automática após o envio
+	// (0 = não excluir). Acima de 2880 (48h, limite do Telegram
+	// para apagar mensagem em chat privado) só com alcance
+	// somente-canais.
+	DeleteAfterMinutes int `json:"deleteAfterMinutes"`
+	Buttons            []struct {
 		Text  string `json:"text"`
 		Type  string `json:"type"`
 		Value string `json:"value"`
@@ -133,17 +141,27 @@ const (
 	maxNoticeButtons     = 10
 	maxNoticeTargetIDs   = 1000
 	noticeIdempotencyTTL = 24 * time.Hour
+	// Teto da exclusão automática (30 dias): acima disso o
+	// auto-delete vira arquivo morto no banco/fila.
+	maxNoticeDeleteAfterMinutes = 43200
 )
 
 // validateNotice valida o pedido ANTES de enfileirar qualquer job
 // (B8: antes respondia 200 e o inválido virava no-op silencioso).
 // Retorna a mensagem de erro para o cliente (400) ou "" se válido.
 func validateNotice(notice NoticeRequest) string {
-	if strings.TrimSpace(notice.Message) == "" && strings.TrimSpace(notice.ImageUrl) == "" {
+	return validateNoticeWithUpload(notice, false)
+}
+
+// validateNoticeWithUpload é o validateNotice sabendo se veio
+// arquivo no multipart (mídia conta p/ legenda e mensagem vazia).
+func validateNoticeWithUpload(notice NoticeRequest, hasUpload bool) string {
+	hasMedia := strings.TrimSpace(notice.ImageUrl) != "" || hasUpload
+	if strings.TrimSpace(notice.Message) == "" && !hasMedia {
 		return "Mensagem vazia"
 	}
 	limit := maxNoticeTextLen
-	if strings.TrimSpace(notice.ImageUrl) != "" {
+	if hasMedia {
 		limit = maxNoticeCaptionLen
 	}
 	if len([]rune(notice.Message)) > limit {
@@ -153,9 +171,21 @@ func validateNotice(notice NoticeRequest) string {
 		return "imageUrl muito longa"
 	}
 	switch notice.MediaType {
-	case "", "photo", "video", "animation":
+	case "", "photo", "video", "animation", "document":
 	default:
-		return "mediaType inválido (use photo, video ou animation)"
+		return "mediaType inválido (use photo, video, animation ou document)"
+	}
+	if notice.DeleteAfterMinutes < 0 {
+		return "deleteAfterMinutes inválido"
+	}
+	if notice.DeleteAfterMinutes > maxNoticeDeleteAfterMinutes {
+		return fmt.Sprintf("deleteAfterMinutes acima do máximo de %d minutos (30 dias)", maxNoticeDeleteAfterMinutes)
+	}
+	// Telegram só apaga mensagem em chat privado até 48h depois;
+	// alcance com usuários acima disso excluiria só nos canais e
+	// falharia no privado — recusa antes de enfileirar.
+	if notice.DeleteAfterMinutes > 2880 && notice.Target != "channels" && notice.Target != "channel_ids" {
+		return "deleteAfterMinutes acima de 2880 (48h) só é permitido com alcance somente canais"
 	}
 	if len(notice.Buttons) > maxNoticeButtons {
 		return fmt.Sprintf("Máximo de %d botões", maxNoticeButtons)
@@ -238,12 +268,23 @@ func claimNoticeIdempotency(ctx context.Context, actor int64, key string) (dupli
 // Aceita Idempotency-Key: repetir o POST com a mesma chave não
 // duplica o broadcast.
 func (c *UsersAdminController) SendNoticeAdminController(ctx *gin.Context) {
-	var notice NoticeRequest
-	if err := ctx.ShouldBindJSON(&notice); err != nil {
-		ctx.Error(errors.BadRequest("Dados inválidos"))
+	notice, media, cleanup, err := parseNoticeRequest(ctx)
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err != nil {
+		ctx.Error(err)
 		return
 	}
-	if msg := validateNotice(notice); msg != "" {
+	if media != nil && strings.TrimSpace(notice.ImageUrl) != "" {
+		ctx.Error(errors.BadRequest("Envie imageUrl ou arquivo de mídia, não os dois"))
+		return
+	}
+	if media != nil {
+		// O tipo real vem do arquivo, não do payload.
+		notice.MediaType = media.Kind
+	}
+	if msg := validateNoticeWithUpload(notice, media != nil); msg != "" {
 		ctx.Error(errors.BadRequest(msg))
 		return
 	}
@@ -256,14 +297,51 @@ func (c *UsersAdminController) SendNoticeAdminController(ctx *gin.Context) {
 		return
 	}
 
-	enqueued, err := c.dispatchNotice(reqCtx, notice)
+	// Upload vira file_id via staging no chat privado do admin
+	// (mesmo caminho do compositor): o broadcast inteiro reusa o
+	// file_id, sem re-upload por destinatário. Exige /start prévio
+	// do admin no bot; pode gerar notificação passageira.
+	if media != nil {
+		stageCtx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), 3*time.Minute)
+		fileID, serr := channelpost.StageMediaFileID(stageCtx, c.container.TelegoBot, actorID(ctx), media)
+		cancel()
+		if serr != nil {
+			logger.ErrorCtx(reqCtx, "API", "Staging de mídia do broadcast falhou (admin %d): %v", actorID(ctx), serr)
+			ctx.Error(serr)
+			return
+		}
+		notice.ImageUrl = fileID
+	}
+
+	// Lote p/ exclusão automática: criado antes do dispatch para o
+	// worker já encontrar o broadcast_batches ao fechar as exclusões.
+	broadcastID := ""
+	if notice.DeleteAfterMinutes > 0 {
+		broadcastID = uuid.NewString()
+		if c.container.AdminPanelRepo != nil {
+			if err := c.container.AdminPanelRepo.CreateBroadcastBatch(reqCtx, &models.BroadcastBatch{
+				ID: broadcastID, ActorID: actorID(ctx), Target: notice.Target,
+				DeleteAfterMinutes: notice.DeleteAfterMinutes,
+			}); err != nil {
+				logger.ErrorCtx(reqCtx, "API", "Erro ao criar lote de broadcast: %v", err)
+				ctx.Error(errors.Internal(err))
+				return
+			}
+		}
+	}
+
+	enqueued, err := c.dispatchNotice(reqCtx, notice, actorID(ctx), broadcastID)
 	if err != nil {
 		ctx.Error(err)
 		return
 	}
+	if broadcastID != "" && c.container.AdminPanelRepo != nil {
+		_ = c.container.AdminPanelRepo.SetBroadcastBatchEnqueued(reqCtx, broadcastID, enqueued)
+	}
 
 	c.audit(ctx, "broadcast_notice", "target:"+notice.Target,
-		map[string]any{"enqueued": enqueued})
+		map[string]any{"enqueued": enqueued, "delete_after_minutes": notice.DeleteAfterMinutes,
+			"broadcast_id": broadcastID, "media_type": notice.MediaType})
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(
 		dto.NoticeEnqueuedDTO{Enqueued: enqueued},
 		fmt.Sprintf("Broadcast enfileirado para %d destinatário(s)", enqueued)))
@@ -284,7 +362,7 @@ func (c *UsersAdminController) enqueueBroadcast(ctx context.Context, job contain
 // dispatchNotice resolve os destinatários e enfileira um job por
 // destinatário, devolvendo quantos entraram na fila. Erro ao buscar
 // destinatários propaga (antes era engolido com cara de sucesso).
-func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice NoticeRequest) (int, error) {
+func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice NoticeRequest, actor int64, broadcastID string) (int, error) {
 	var buttons []container.BroadcastButton
 	for _, btn := range notice.Buttons {
 		buttons = append(buttons, container.BroadcastButton{
@@ -318,11 +396,14 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 				continue
 			}
 			if err := c.enqueueBroadcast(ctx, container.BroadcastJob{
-				ChatID:    id,
-				Text:      text,
-				ImageUrl:  notice.ImageUrl,
-				MediaType: notice.MediaType,
-				Buttons:   buttons,
+				ChatID:             id,
+				Text:               text,
+				ImageUrl:           notice.ImageUrl,
+				MediaType:          notice.MediaType,
+				Buttons:            buttons,
+				DeleteAfterMinutes: notice.DeleteAfterMinutes,
+				BroadcastID:        broadcastID,
+				ActorID:            actor,
 			}); err == nil {
 				enqueued++
 			}
