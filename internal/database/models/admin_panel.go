@@ -46,7 +46,7 @@ type AdminAlertConfig struct {
 
 // AdminAlertState é o dedup/cooldown persistente dos alertas:
 // uma linha por chave (tipo:canal, tipo:global ou
-// resumo:AAAA-MM-DD) com o último envio. Sobrevive a restart e
+// resumo:AAAA-MM-DD:HH:MM) com o último envio. Sobrevive a restart e
 // vale entre instâncias (claim por UPDATE condicional).
 type AdminAlertState struct {
 	Key        string    `gorm:"type:text;primaryKey"`

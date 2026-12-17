@@ -23,7 +23,7 @@ type AlertSender interface {
 // Tick de 1min avaliando channel_events + filas; cada alerta passa
 // pelo cooldown persistente (admin_alert_states) por tipo+canal,
 // então restart/instância extra não viram spam. Resumo diário sai
-// uma vez por dia no horário configurado (chave resumo:AAAA-MM-DD).
+// uma vez por dia no horário configurado (chave resumo:AAAA-MM-DD:HH:MM).
 type AdminAlertWatcher struct {
 	repo    *repositories.AdminPanelRepository
 	panel   *AdminPanelService
@@ -203,8 +203,9 @@ func (w *AdminAlertWatcher) recentBroadcastFailures(ctx context.Context, since t
 }
 
 // maybeDailySummary envia o resumo de ontem uma vez por dia, no
-// horário configurado (America/Sao_Paulo). A chave por data é o
-// dedup: restart depois do horário não reenvia.
+// horário configurado (America/Sao_Paulo). A chave por data+horário
+// é o dedup: restart depois do horário não reenvia, mas mudar o
+// horário rearme o resumo daquele dia (novo horário, novo envio).
 func (w *AdminAlertWatcher) maybeDailySummary(ctx context.Context, cfg AlertConfig, now time.Time) {
 	if !cfg.ResumoDiario {
 		return
@@ -219,7 +220,7 @@ func (w *AdminAlertWatcher) maybeDailySummary(ctx context.Context, cfg AlertConf
 	if local.Before(scheduled) {
 		return
 	}
-	key := "resumo:" + local.Format("2006-01-02")
+	key := "resumo:" + local.Format("2006-01-02") + ":" + cfg.ResumoHorario
 	claimed, err := w.repo.ClaimAlert(ctx, key, now, now.Add(-24*time.Hour))
 	if err != nil || !claimed {
 		return

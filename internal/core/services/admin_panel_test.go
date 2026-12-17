@@ -249,6 +249,22 @@ func TestAdminAlertsDailySummaryOnce(t *testing.T) {
 	if !strings.Contains(sender.sent[0].Text, "Resumo de ontem") || !strings.Contains(sender.sent[0].Text, "Posts: <b>1</b>") {
 		t.Fatalf("resumo inesperado: %s", sender.sent[0].Text)
 	}
+
+	// Mudar o horário rearme o resumo do dia: novo horário ainda
+	// hoje envia de novo quando chegar, sem duplicar depois.
+	cfg.ResumoHorario = "09:30"
+	if _, err := svc.SaveAlertConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	watcher.EvaluateOnce(ctx, time.Date(2026, 12, 17, 9, 29, 0, 0, loc))
+	if len(sender.sent) != 1 {
+		t.Fatalf("resumo antes do novo horário: %d", len(sender.sent))
+	}
+	watcher.EvaluateOnce(ctx, time.Date(2026, 12, 17, 9, 31, 0, 0, loc))
+	watcher.EvaluateOnce(ctx, time.Date(2026, 12, 17, 10, 0, 0, 0, loc))
+	if len(sender.sent) != 2 {
+		t.Fatalf("resumos após mudar horário = %d, quer 2", len(sender.sent))
+	}
 }
 
 func TestValidateAlertConfig(t *testing.T) {

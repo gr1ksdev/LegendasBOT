@@ -714,6 +714,7 @@ export function AdminBroadcast({
         </>
       )}
 
+      {!finalConfirm && (
       <div className="adm-grid2">
         <button
           type="button"
@@ -737,6 +738,7 @@ export function AdminBroadcast({
           </button>
         )}
       </div>
+      )}
     </section>
   );
 }
