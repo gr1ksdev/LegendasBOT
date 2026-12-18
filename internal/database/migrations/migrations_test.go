@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -37,7 +38,7 @@ func TestRunFreshDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco novo: %v", err)
 	}
-	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention", "0005_drop_users_features", "0006_sanitize_json_columns", "0007_json_columns", "0008_enum_and_foreign_keys", "0009_json_defaults", "0010_user_profile", "0011_reaction_position_strip", "0012_admin_panel", "0013_admin_panel_constraints", "0014_autodelete_retry", "0015_daily_summary_trigram", "0017_alert_lease", "0018_queue_position_unique"}
+	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention", "0005_drop_users_features", "0006_sanitize_json_columns", "0007_json_columns", "0008_enum_and_foreign_keys", "0009_json_defaults", "0010_user_profile", "0011_reaction_position_strip", "0012_admin_panel", "0013_admin_panel_constraints", "0014_autodelete_retry", "0015_daily_summary_trigram", "0017_alert_lease", "0018_queue_position_unique", "0019_broadcast_batch_enqueued_sentinel"}
 	if fmt.Sprint(applied) != fmt.Sprint(want) {
 		t.Fatalf("aplicadas = %v, quer %v", applied, want)
 	}
@@ -85,8 +86,8 @@ func TestRunIdempotent(t *testing.T) {
 	if err := db.Model(&models.SchemaMigration{}).Count(&count).Error; err != nil {
 		t.Fatalf("contar schema_migrations: %v", err)
 	}
-	if count != 17 {
-		t.Fatalf("schema_migrations = %d registros, quer 17", count)
+	if count != 18 {
+		t.Fatalf("schema_migrations = %d registros, quer 18", count)
 	}
 }
 
@@ -148,8 +149,8 @@ func TestRunPreExistingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco pré-existente: %v", err)
 	}
-	if len(applied) != 17 {
-		t.Fatalf("aplicadas = %v, quer baseline+0002..0018 (sem 0016)", applied)
+	if len(applied) != 18 {
+		t.Fatalf("aplicadas = %v, quer baseline+0002..0019 (sem 0016)", applied)
 	}
 
 	for id, wantPos := range map[int64]int{-201: 2, -202: 1, -203: 0} {
@@ -380,5 +381,45 @@ func TestSchemaCleanupDirtyData(t *testing.T) {
 	applied, err := Run(db)
 	if err != nil || len(applied) != 0 {
 		t.Fatalf("segunda Run = %v, %v", applied, err)
+	}
+}
+
+// Regressão (produção 2026-12-18): POST /api/admin/notice com
+// exclusão automática morria com 23514 porque a 0013 criou
+// chk_broadcast_batches_enqueued como enqueued >= 0, mas o lote
+// nasce com enqueued = -1 (sentinela "dispatch em andamento").
+// A 0019 tem que trocar o piso para -1 no Postgres, e o lote com
+// -1 tem que ser aceito.
+func TestBroadcastBatchEnqueuedSentinelMigration(t *testing.T) {
+	pending, err := load("postgres")
+	if err != nil {
+		t.Fatalf("load postgres: %v", err)
+	}
+	var sql0019 string
+	for _, m := range pending {
+		if m.id == "0019_broadcast_batch_enqueued_sentinel" {
+			sql0019 = m.sql
+		}
+	}
+	if sql0019 == "" {
+		t.Fatal("migração 0019 não encontrada para postgres")
+	}
+	if !strings.Contains(sql0019, "DROP CONSTRAINT IF EXISTS chk_broadcast_batches_enqueued") {
+		t.Errorf("0019 não remove o CHECK antigo:\n%s", sql0019)
+	}
+	if !strings.Contains(sql0019, "CHECK (enqueued >= -1)") {
+		t.Errorf("0019 não recria o CHECK com piso -1:\n%s", sql0019)
+	}
+
+	db := openMemory(t)
+	if _, err := Run(db); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	batch := &models.BroadcastBatch{
+		ID: "lote-dispatch", ActorID: 999, Target: "channels",
+		DeleteAfterMinutes: 60, Enqueued: -1,
+	}
+	if err := db.Create(batch).Error; err != nil {
+		t.Fatalf("criar lote com enqueued=-1 (dispatch em andamento): %v", err)
 	}
 }
