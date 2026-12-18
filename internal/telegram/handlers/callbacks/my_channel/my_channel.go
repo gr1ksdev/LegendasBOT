@@ -36,38 +36,26 @@ func HandlerTelego(c Deps) telegohandler.Handler {
 		for _, channel := range channels {
 			finalButtons = append(finalButtons, []parser.Button{
 				{
-					Text:         channel.Title,
-					CallbackData: fmt.Sprintf("config:%d", channel.ID),
+					Text:              channel.Title,
+					CallbackData:      fmt.Sprintf("config:%d", channel.ID),
+					Style:             "primary",
+					IconCustomEmojiID: "5294006019381282345",
 				},
 			})
 		}
 
-		// Recarrega botões padrão do parser
-		_, homeButtons := parser.GetMessageTelego("profile-user-channels", map[string]string{})
-		if homeButtons != nil {
-			for _, row := range homeButtons.InlineKeyboard {
-				var newRow []parser.Button
-				for _, btn := range row {
-					cbData := ""
-					if btn.CallbackData != "" {
-						cbData = btn.CallbackData
-					}
-					url := ""
-					if btn.URL != "" {
-						url = btn.URL
-					}
-
-					newRow = append(newRow, parser.Button{
-						Text:         btn.Text,
-						CallbackData: cbData,
-						URL:          url,
-					})
-				}
-				finalButtons = append(finalButtons, newRow)
-			}
-		}
-
 		replyMarkup := parser.BuildInlineKeyboardTelego(finalButtons)
+
+		// Botões padrão do parser (ex.: "Voltar") entram por último,
+		// depois da lista de canais, sem conversão — preservando
+		// style, custom emoji e demais campos do teclado original.
+		_, homeButtons := parser.GetMessageTelego("profile-user-channels", map[string]string{})
+		if homeButtons != nil && len(homeButtons.InlineKeyboard) > 0 {
+			if replyMarkup == nil {
+				replyMarkup = &telego.InlineKeyboardMarkup{}
+			}
+			replyMarkup.InlineKeyboard = append(replyMarkup.InlineKeyboard, homeButtons.InlineKeyboard...)
+		}
 
 		params := &telego.EditMessageTextParams{
 			ChatID:    update.CallbackQuery.Message.GetChat().ChatID(),

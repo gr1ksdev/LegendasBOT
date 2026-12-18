@@ -14,7 +14,7 @@
     🧩 <b>Templates</b> com !codigo
     🕒 <b>Agendamento</b> e fila de postagens
 
-    <tg-emoji emoji-id="5472164874886846699">✨</tg-emoji> Com as Legendas Inteligentes, todo post sai assinado do seu jeito, sem você tocar em nada. Me coloque como administrador do canal e monte tudo na dashboard.</blockquote>
+    <tg-emoji emoji-id="5472164874886846699">✨</tg-emoji> <i>Com as Legendas Inteligentes, todo post sai assinado do seu jeito, sem você tocar em nada. Me coloque como administrador do canal e monte tudo na dashboard.</i></blockquote>
 
     <tg-emoji emoji-id="5226512880362332956">📖</tg-emoji> Consulte <b>Como Usar</b> para configurar tudo rapidamente.
   buttons:
@@ -52,24 +52,32 @@
 - name: profile-info
   type: callback
   text: |
-    <b><tg-emoji emoji-id="5431577498364158238">📊</tg-emoji> Informações da Conta</b>
+    <b><tg-emoji emoji-id="5298904730230084811">ℹ️</tg-emoji> Informações da Conta</b>
 
-    <blockquote><tg-emoji emoji-id="5370765563226236970">👤</tg-emoji> <b>Usuário:</b> {firstName}
-    🆔 <b>ID:</b> <code>{userId}</code>
-    <tg-emoji emoji-id="5431897022456145283">📆</tg-emoji> <b>Registrado em:</b> {register}
-    📡 <b>Canais Vinculados:</b> {countChannel}</blockquote>
+    <blockquote><tg-emoji emoji-id="5240129142166411685">👋</tg-emoji> <b>Usuário:</b> {firstName}
+    <tg-emoji emoji-id="5298904730230084811">ℹ️</tg-emoji> <b>ID:</b> <code>{userId}</code>
+    <tg-emoji emoji-id="5354889328285736236">📆</tg-emoji> <b>Registrado em:</b> {register}
+    <tg-emoji emoji-id="5431348417693503469">📢</tg-emoji> <b>Canais Vinculados:</b> {countChannel}</blockquote>
+
+    <i>Gerencie suas configurações e acompanhe os canais vinculados pelo menu abaixo!</i>
   buttons:
     - - text: "Meus Canais"
         callback_data: "profile-user-channels"
         custom_emoji: "5334882760735598374"
         style: "success"
-    - - text: "📅 Agendamentos"
+    - - text: "Agendamentos"
         callback_data: "my-schedules"
+        custom_emoji: "5354889328285736236"
         style: "primary"
-      - text: "📂 Rascunhos"
+      - text: "Rascunhos"
         callback_data: "my-drafts"
+        custom_emoji: "5298531123909906152"
         style: "primary"
-    - - *inicio
+    - - &voltarInicio
+        text: "Voltar"
+        callback_data: "start"
+        custom_emoji: "5298648969222572390"
+        style: "danger"
 
 - name: help
   text: |
@@ -92,7 +100,7 @@
         url: "http://t.me/{botUser}?startchannel&admin=post_messages+edit_messages+delete_messages+invite_users"
         custom_emoji: "5330115548900501467"
         style: "success"
-    - - *inicio
+    - - *voltarInicio
 
 - name: about
   text: |
@@ -104,9 +112,9 @@
 
     ☕ <b>Apoie o projeto:</b> sua doação ajuda a manter a VPS e o bot online.
   buttons:
-    - - *inicio
-      - *comoUsar
     - - *cafeBtn
+    - - *voltarInicio
+      - *comoUsar
 
 - name: profile-user-channels
   text: |
@@ -116,11 +124,10 @@
 
     <b><i>🔄 Se eu for removido de um canal, ele sai da lista automaticamente.</i></b>
   buttons:
-    - - &voltarPerfil
-        text: "Voltar"
+    - - text: "Voltar"
         callback_data: "profile-info"
         custom_emoji: "5298648969222572390"
-        style: "primary"
+        style: "danger"
 
 - name: config-channel
   text: |
@@ -143,38 +150,37 @@
     - - text: "Remover Canal"
         callback_data: "del"
         custom_emoji: "5294256403089736572"
-        style: "danger"
+        style: "primary"
     - - &voltarCanais
         text: "Voltar"
         callback_data: "profile-user-channels"
         custom_emoji: "5298648969222572390"
-        style: "primary"
+        style: "danger"
 
 - name: del
   text: |
     <b><tg-emoji emoji-id="5294256403089736572">⚠️</tg-emoji> Confirmar Remoção</b>
 
-    <blockquote>Remover o canal <b>{title}</b>? As legendas automáticas param neste canal.</blockquote>
+    <blockquote><tg-emoji emoji-id="5296532508123350257">➡️</tg-emoji> <i>Remover o canal <b>{title}</b>? As legendas automáticas param neste canal.</i></blockquote>
 
-    <b>Esta ação não pode ser desfeita.</b>
+    <b><i>Esta ação não pode ser desfeita.</i></b>
   buttons:
     - - text: "Confirmar"
         callback_data: "confirm-del:{channelId}"
         custom_emoji: "5294204567129439152"
         style: "danger"
-      - &voltarConfig
+      - &cancelarConfig
         text: "Cancelar"
         callback_data: "config:{channelId}"
         custom_emoji: "5296508387587017046"
-        style: "primary"
+        style: "success"
 
 - name: confirm-del
   text: |
     <b><tg-emoji emoji-id="5294256403089736572">⚠️</tg-emoji> Canal Removido</b>
 
-    <blockquote>O canal <b>{title}</b> foi removido. Você pode adicioná-lo novamente quando quiser.</blockquote>
+    <blockquote><tg-emoji emoji-id="5296532508123350257">➡️</tg-emoji> <i>O canal <b>{title}</b> foi removido. Você pode adicioná-lo novamente quando quiser.</i></blockquote>
   buttons:
-    - - *voltarCanais
     - - *inicio
 
 - name: toadd-exist-channel
@@ -184,39 +190,42 @@
     - - text: "📝 Meus Canais"
         callback_data: "profile-user-channels"
         style: "success"
-      - *inicio
 
 - name: toadd-require-message
   text: |
-    <b>❔ Confirmação necessária, {firstName}</b>
+    <b><tg-emoji emoji-id="5294194220553225854">⚠️</tg-emoji> Confirmação necessária, {firstName}</b>
 
-    <blockquote>📌 <b>Canal:</b> <i>{channelName}</i>
-    🔗 <b>ID:</b> <code>{channelId}</code></blockquote>
+    <blockquote><tg-emoji emoji-id="5431348417693503469">📢</tg-emoji> <i>{channelName}</i>
+    <tg-emoji emoji-id="5298904730230084811">ℹ️</tg-emoji> <code>{channelId}</code></blockquote>
 
-    Vincular este canal? Ao confirmar, começo a assinar as postagens dele automaticamente.
+    <b><i>Vincular este canal? Ao confirmar, começo a assinar as postagens dele automaticamente.</i></b>
   buttons:
-    - - text: "✅ Confirmar"
-        callback_data: "add-yes:{sessionKey}"
+    - - text: "Confirmar"
+        callback_data: "add-yes:{channelId}"
+        custom_emoji: "5294204567129439152"
         style: "success"
-      - text: "❌ Cancelar"
-        callback_data: "add-not:{sessionKey}"
+      - text: "Cancelar"
+        callback_data: "add-not:{channelId}"
+        custom_emoji: "5294333630896687449"
         style: "danger"
 
 - name: toadd-success-message
   text: |
-    <b>🎉 Canal vinculado, {firstName}!</b>
+    <b><tg-emoji emoji-id="5294204567129439152">✅</tg-emoji> Canal vinculado, {firstName}!</b>
 
-    <blockquote>✅ <b>{channelName}</b> agora sai assinado automaticamente: legenda, botões e reações do seu jeito.</blockquote>
+    <blockquote><tg-emoji emoji-id="5296483936338200953">🔥</tg-emoji> <i><b>{channelName}</b> agora sai assinado automaticamente: legenda, botões e reações do seu jeito.</i></blockquote>
   buttons:
     - - &configureAgoraMini
         text: "Configure Agora"
         web_app: "{miniAppUrl}"
         custom_emoji: "5296345926154079837"
         style: "success"
-    - - text: "📢 Meu Canal"
+    - - &meuCanal
+        text: "Meu Canal"
         callback_data: "config:{channelId}"
+        custom_emoji: "5431348417693503469"
         style: "primary"
-      - *inicio
+      - *voltarCanais
 
 - name: toadd-cancel-message
   text: |
@@ -228,7 +237,6 @@
     - - text: "📋 Meu Perfil"
         callback_data: "profile-info"
         style: "primary"
-      - *inicio
 
 - name: toadd-notfound-permissions-message
   text: |
@@ -242,13 +250,13 @@
     • Convidar via link
   buttons:
     - - *comoUsar
-      - *inicio
+      - *voltarInicio
 
 - name: ask-separator-message
   text: |
-    ✨ <b>Sticker Separador</b>
+    <tg-emoji emoji-id="5294256643607905698">📎</tg-emoji> <b>Sticker Separador</b>
 
-    <blockquote>Um sticker entre as postagens do canal <b>{channelName}</b>, para deixar tudo mais organizado.</blockquote>
+    <blockquote><tg-emoji emoji-id="5296265580200871663">➡️</tg-emoji> <i>Um sticker entre as postagens do canal <b>{channelName}</b>, para deixar tudo mais organizado.</i></blockquote>
   buttons:
     - - text: "Adicionar"
         callback_data: "sptc-config"
@@ -258,7 +266,8 @@
         callback_data: "spex"
         custom_emoji: "5296508387587017046"
         style: "danger"
-    - - text: "Voltar"
+    - - &voltarConfig
+        text: "Voltar"
         callback_data: "config:{channelId}"
         custom_emoji: "5298648969222572390"
         style: "primary"
@@ -267,7 +276,7 @@
   text: |
     <tg-emoji emoji-id="5294256643607905698">📎</tg-emoji> <b>Separador de postagens</b>
 
-    <blockquote>Envie um sticker para usar como separador. <i>Estático fica melhor.</i></blockquote>
+    <blockquote><tg-emoji emoji-id="5296265580200871663">➡️</tg-emoji> <i>Envie um sticker para usar como separador. <b>Estático fica melhor.</b></i></blockquote>
   buttons:
     - - text: "Voltar"
         callback_data: "sptc"
@@ -280,10 +289,7 @@
 
     <blockquote>❌ Não consegui configurar. Envie um sticker válido, de preferência estático, e tente de novo.</blockquote>
   buttons:
-    - - text: "Voltar"
-        callback_data: "config:{channelId}"
-        custom_emoji: "5298648969222572390"
-        style: "primary"
+    - - *voltarConfig
 
 - name: success-save-separator
   text: |
@@ -291,10 +297,7 @@
 
     <blockquote>O sticker agora separa as postagens do canal <b>{channelName}</b>.</blockquote>
   buttons:
-    - - text: "Voltar"
-        callback_data: "config:{channelId}"
-        custom_emoji: "5298648969222572390"
-        style: "primary"
+    - - *voltarConfig
 
 - name: success-delete-separator
   text: |
@@ -302,10 +305,7 @@
 
     <blockquote>O canal <b>{channelName}</b> não terá mais sticker entre as postagens. Você pode adicionar outro quando quiser.</blockquote>
   buttons:
-    - - text: "Voltar"
-        callback_data: "config:{channelId}"
-        custom_emoji: "5298648969222572390"
-        style: "primary"
+    - - *voltarConfig
 
 - name: ask-paccess-message
   text: |
@@ -321,10 +321,7 @@
     - - text: "🔑 Transferir Acesso"
         callback_data: "transfer"
         style: "success"
-    - - text: "Voltar"
-        callback_data: "config:{channelId}"
-        custom_emoji: "5298648969222572390"
-        style: "primary"
+    - - *voltarConfig
 
 - name: require-paccess-message
   text: |
@@ -336,10 +333,7 @@
 
     Envie o ID de quem vai receber a posse. <b>Ele precisa já ter falado comigo.</b>
   buttons:
-    - - text: "Voltar"
-        callback_data: "config:{channelId}"
-        custom_emoji: "5298648969222572390"
-        style: "primary"
+    - - *voltarConfig
 
 - name: success-old-paccess-message
   text: |
@@ -351,7 +345,6 @@
     Agora ele gerencia as configurações do canal.
   buttons:
     - - *voltarCanais
-      - *inicio
 
 - name: success-new-paccess-message
   text: |
@@ -360,10 +353,8 @@
     <blockquote>Agora você é o dono do canal <b>{channelName}</b> (<code>{channelId}</code>) aqui no bot. Ajuste a legenda do seu jeito na dashboard.</blockquote>
   buttons:
     - - *configureAgoraMini
-    - - text: "📢 Meu Canal"
-        callback_data: "config:{channelId}"
-        style: "primary"
-      - *inicio
+    - - *meuCanal
+      - *voltarCanais
 
 - name: ask-gc-message
   text: |
@@ -428,8 +419,6 @@
     🆔 <b>ID:</b> <code>{userId}</code>
 
     <blockquote>{userMessage}</blockquote>
-  buttons:
-    - - *inicio
 
 - name: support-usage
   text: |

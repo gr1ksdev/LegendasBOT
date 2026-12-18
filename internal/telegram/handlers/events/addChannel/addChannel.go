@@ -24,20 +24,20 @@ func SendAddChannelPromptTelego(ctx context.Context, bot *telego.Bot, fromID, ch
 		"firstName":   firstName,
 	}
 
-	text, _ := parser.GetMessageTelego("toadd-require-message", data)
-	kb := &telego.InlineKeyboardMarkup{
-		InlineKeyboard: [][]telego.InlineKeyboardButton{
-			{
-				{Text: "✅ Sim", CallbackData: fmt.Sprintf("add-yes:%d", chatID), Style: "success"},
-				{Text: "❌ Não", CallbackData: fmt.Sprintf("add-not:%d", chatID), Style: "danger"},
-			},
-		},
-	}
+	text, button := parser.GetMessageTelego("toadd-require-message", data)
+	// button := &telego.InlineKeyboardMarkup{
+	// 	InlineKeyboard: [][]telego.InlineKeyboardButton{
+	// 		{
+	// 			{Text: "✅ Sim", CallbackData: fmt.Sprintf("add-yes:%d", chatID), Style: "success"},
+	// 			{Text: "❌ Não", CallbackData: fmt.Sprintf("add-not:%d", chatID), Style: "danger"},
+	// 		},
+	// 	},
+	// }
 
 	_, err := bot.SendMessage(ctx, &telego.SendMessageParams{
 		ChatID:      telego.ChatID{ID: fromID},
 		Text:        text,
-		ReplyMarkup: kb,
+		ReplyMarkup: button,
 		ParseMode:   telego.ModeHTML,
 	})
 	return err

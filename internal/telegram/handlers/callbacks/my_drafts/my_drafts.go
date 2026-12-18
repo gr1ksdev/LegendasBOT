@@ -41,7 +41,7 @@ func renderDraftsList(ctx context.Context, c Deps, bot *telego.Bot, update teleg
 	if len(templates) == 0 {
 		var buttons [][]telego.InlineKeyboardButton
 		buttons = append(buttons, []telego.InlineKeyboardButton{
-			{Text: "🔙 Voltar ao Menu", CallbackData: "start"},
+			{Text: "Voltar", CallbackData: "profile-info", IconCustomEmojiID: "5298648969222572390", Style: "primary"},
 		})
 
 		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{

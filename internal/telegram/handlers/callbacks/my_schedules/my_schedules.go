@@ -39,7 +39,7 @@ func renderScheduleList(ctx context.Context, c Deps, bot *telego.Bot, update tel
 	if len(schedules) == 0 {
 		var buttons [][]telego.InlineKeyboardButton
 		buttons = append(buttons, []telego.InlineKeyboardButton{
-			{Text: "🔙 Voltar", CallbackData: "start"},
+			{Text: "Voltar", CallbackData: "profile-info", IconCustomEmojiID: "5298648969222572390", Style: "primary"},
 		})
 
 		_, _ = bot.EditMessageText(ctx, &telego.EditMessageTextParams{
