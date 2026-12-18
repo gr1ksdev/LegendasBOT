@@ -31,9 +31,40 @@ export interface MonitoringSummary {
   postsToday: number;
   errorsToday: number;
   activeChannelsToday: number;
-  queuePending: number;
-  deadLettersBroadcast: number;
-  deadLettersChannelPost: number;
+  /** Contagens de fila: null/ausente = desconhecida (ex.: Redis
+   * fora) — a tela mostra "—", nunca um 0 falso. Filas separadas
+   * quando o backend manda; senão vale o queuePending legado. */
+  queuePending?: number | null;
+  queueBroadcastPending?: number | null;
+  queueChannelPostPending?: number | null;
+  deadLettersBroadcast?: number | null;
+  deadLettersChannelPost?: number | null;
+}
+
+/** Lote de broadcast (GET /api/admin/broadcasts): progresso ao
+ * vivo do ativo e resultado dos recentes no Monitoramento. */
+export interface BroadcastBatch {
+  id: string;
+  createdAt: string;
+  actorId: number;
+  target: string;
+  total: number;
+  enqueued: number;
+  sent: number;
+  failed: number;
+  unreachable: number;
+  /** Descartados no total: a API soma o descarte do dispatch
+   * (blacklist/inalcançável/desconhecido, que nem entrou na fila)
+   * com o da revalidação do envio — por isso o denominador do
+   * progresso é `total` (= enqueued + descarte de dispatch), não
+   * `enqueued`. */
+  discarded: number;
+  /** Descarte só do dispatch, se o backend passar a expor separado. */
+  dispatchDiscarded?: number | null;
+  pending: number;
+  finishedAt?: string | null;
+  status: string;
+  deleteAfterMinutes?: number;
 }
 
 export interface AdminAlerts {
@@ -43,6 +74,11 @@ export interface AdminAlerts {
   enabledCanalParado: boolean;
   enabledBroadcastFalhas: boolean;
   limiarErros: number;
+  /** Limiar próprio do alerta de broadcast: falhas finais
+   * (failed+unreachable) absolutas E percentual dos concluídos;
+   * 0/ausente no backend usa os defaults 10 e 20. */
+  limiarBroadcastFalhas: number;
+  limiarBroadcastPercentual: number;
   limiarMinutos: number;
   silencioMinutos: number;
   resumoDiario: boolean;
@@ -238,6 +274,17 @@ export function replayDeadLetters(
     }),
     "Erro ao reenviar os itens",
   );
+}
+
+export async function fetchAdminBroadcasts(
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<BroadcastBatch[]> {
+  const data = await unwrap<{ broadcasts?: BroadcastBatch[] | null }>(
+    apiFetch(`/api/admin/broadcasts?limit=${limit}`, { signal }),
+    "Erro ao carregar os broadcasts",
+  );
+  return data.broadcasts ?? [];
 }
 
 export function fetchMonitoringSummary(signal?: AbortSignal): Promise<MonitoringSummary> {

@@ -38,14 +38,14 @@ func TestRunFreshDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco novo: %v", err)
 	}
-	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention", "0005_drop_users_features", "0006_sanitize_json_columns", "0007_json_columns", "0008_enum_and_foreign_keys", "0009_json_defaults", "0010_user_profile", "0011_reaction_position_strip", "0012_admin_panel", "0013_admin_panel_constraints", "0014_autodelete_retry", "0015_daily_summary_trigram", "0017_alert_lease", "0018_queue_position_unique", "0019_broadcast_batch_enqueued_sentinel"}
+	want := []string{"0001_baseline", "0002_hot_query_indexes", "0003_status_constraints", "0004_token_version_retention", "0005_drop_users_features", "0006_sanitize_json_columns", "0007_json_columns", "0008_enum_and_foreign_keys", "0009_json_defaults", "0010_user_profile", "0011_reaction_position_strip", "0012_admin_panel", "0013_admin_panel_constraints", "0014_autodelete_retry", "0015_daily_summary_trigram", "0017_alert_lease", "0018_queue_position_unique", "0019_broadcast_batch_enqueued_sentinel", "0020_broadcast_batches_counters", "0021_broadcast_outcomes_idempotent"}
 	if fmt.Sprint(applied) != fmt.Sprint(want) {
 		t.Fatalf("aplicadas = %v, quer %v", applied, want)
 	}
 
 	// Tabelas da baseline e índices da 0002 existem.
 	for _, table := range []string{"users", "channels", "scheduled_posts", "auto_delete_posts", "schema_migrations",
-		"broadcast_batches", "admin_alert_configs", "admin_alert_states", "admin_backup_records"} {
+		"broadcast_batches", "broadcast_job_outcomes", "admin_alert_configs", "admin_alert_states", "admin_backup_records"} {
 		if !db.Migrator().HasTable(table) {
 			t.Errorf("tabela %s não criada", table)
 		}
@@ -86,8 +86,8 @@ func TestRunIdempotent(t *testing.T) {
 	if err := db.Model(&models.SchemaMigration{}).Count(&count).Error; err != nil {
 		t.Fatalf("contar schema_migrations: %v", err)
 	}
-	if count != 18 {
-		t.Fatalf("schema_migrations = %d registros, quer 18", count)
+	if count != 20 {
+		t.Fatalf("schema_migrations = %d registros, quer 20", count)
 	}
 }
 
@@ -149,8 +149,8 @@ func TestRunPreExistingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run em banco pré-existente: %v", err)
 	}
-	if len(applied) != 18 {
-		t.Fatalf("aplicadas = %v, quer baseline+0002..0019 (sem 0016)", applied)
+	if len(applied) != 20 {
+		t.Fatalf("aplicadas = %v, quer baseline+0002..0021 (sem 0016)", applied)
 	}
 
 	for id, wantPos := range map[int64]int{-201: 2, -202: 1, -203: 0} {
@@ -421,5 +421,91 @@ func TestBroadcastBatchEnqueuedSentinelMigration(t *testing.T) {
 	}
 	if err := db.Create(batch).Error; err != nil {
 		t.Fatalf("criar lote com enqueued=-1 (dispatch em andamento): %v", err)
+	}
+}
+
+// ALTO3: lote legado pré-0020 (só exclusão automática, sem
+// contadores) não fica running/dispatching eterno nem finished
+// com pending fantasma: 0020+0021 fecham como histórico coerente.
+func TestLegacyBroadcastBatchClosedBy0020(t *testing.T) {
+	db := openMemory(t)
+	// Schema pré-0020 mínimo + migrações até 0019 registradas:
+	// Run aplica só 0020 e 0021.
+	stmts := []string{
+		`CREATE TABLE schema_migrations (id text PRIMARY KEY, applied_at datetime)`,
+		`CREATE TABLE broadcast_batches (
+			id text PRIMARY KEY, actor_id integer NOT NULL DEFAULT 0,
+			target text NOT NULL DEFAULT '', delete_after_minutes integer NOT NULL DEFAULT 0,
+			enqueued integer NOT NULL DEFAULT 0, auto_delete_recorded_at datetime,
+			created_at datetime, updated_at datetime)`,
+		`CREATE TABLE users (user_id integer PRIMARY KEY)`,
+		`CREATE TABLE channels (id integer PRIMARY KEY)`,
+		`CREATE TABLE admin_alert_configs (id integer PRIMARY KEY)`,
+		`CREATE TABLE auto_delete_posts (
+			id integer PRIMARY KEY AUTOINCREMENT, channel_id integer, message_id integer,
+			broadcast_id text NOT NULL DEFAULT '', actor_id integer NOT NULL DEFAULT 0,
+			status text, delete_at datetime, created_at datetime, updated_at datetime)`,
+		`INSERT INTO broadcast_batches (id, actor_id, target, delete_after_minutes, enqueued, created_at, updated_at)
+		 VALUES ('legado-1', 999, 'channels', 60, 50, '2026-12-01 10:00:00', '2026-12-01 11:00:00')`,
+		`INSERT INTO broadcast_batches (id, actor_id, target, delete_after_minutes, enqueued, auto_delete_recorded_at, created_at, updated_at)
+		 VALUES ('legado-2', 999, 'users', 30, 10, '2026-12-02 12:00:00', '2026-12-02 10:00:00', '2026-12-02 12:00:00')`,
+		`INSERT INTO broadcast_batches (id, actor_id, target, delete_after_minutes, enqueued, created_at, updated_at)
+		 VALUES ('legado-3', 999, 'users', 0, -1, '2026-12-03 10:00:00', '2026-12-03 10:00:00')`,
+		// Duplicata histórica de auto-delete do mesmo lote/chat/msg.
+		`INSERT INTO auto_delete_posts (channel_id, message_id, broadcast_id, status) VALUES (-1001, 7, 'legado-1', 'deleted')`,
+		`INSERT INTO auto_delete_posts (channel_id, message_id, broadcast_id, status) VALUES (-1001, 7, 'legado-1', 'deleted')`,
+	}
+	for _, stmt := range stmts {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("seed legado: %v (%s)", err, stmt)
+		}
+	}
+	all, err := load("sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.SchemaMigration{ID: BaselineID, AppliedAt: time.Now().UTC()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range all {
+		if m.version >= 20 {
+			continue
+		}
+		if err := db.Create(&models.SchemaMigration{ID: m.id, AppliedAt: time.Now().UTC()}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Migrações em Go (0016/0018) também já aplicadas no legado.
+	for _, m := range goMigrations {
+		if err := db.Create(&models.SchemaMigration{ID: m.id, AppliedAt: time.Now().UTC()}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	applied, err := Run(db)
+	if err != nil {
+		t.Fatalf("Run 0020+0021 em legado: %v", err)
+	}
+	if fmt.Sprint(applied) != fmt.Sprint([]string{"0020_broadcast_batches_counters", "0021_broadcast_outcomes_idempotent"}) {
+		t.Fatalf("aplicadas = %v", applied)
+	}
+	for id, wantEnqueued := range map[string]int{"legado-1": 50, "legado-2": 10, "legado-3": 0} {
+		var batch models.BroadcastBatch
+		if err := db.Where("id = ?", id).First(&batch).Error; err != nil {
+			t.Fatalf("lote %s: %v", id, err)
+		}
+		if batch.Status != "finished" || batch.FinishedAt == nil ||
+			batch.Enqueued != wantEnqueued || batch.Total != wantEnqueued ||
+			batch.Pending() != 0 {
+			t.Fatalf("lote legado %s não fechou coerente: %+v pending=%d", id, batch, batch.Pending())
+		}
+	}
+	var dupes int64
+	db.Model(&models.AutoDeletePost{}).Where("broadcast_id = ?", "legado-1").Count(&dupes)
+	if dupes != 1 {
+		t.Fatalf("duplicatas de auto-delete = %d, quer 1 (índice único 0021)", dupes)
+	}
+	if !db.Migrator().HasTable("broadcast_job_outcomes") {
+		t.Fatal("broadcast_job_outcomes não criada")
 	}
 }

@@ -23,6 +23,9 @@ type Deps struct {
 	BackupService       *services.BackupService
 	BroadcastQueue      BroadcastEnqueuer
 	ChannelEventService *services.ChannelEventService
+	// AdminPanelService cria/fecha o lote de broadcast dos
+	// comandos /notice, /publi e reply (mesma conta do painel).
+	AdminPanelService *services.AdminPanelService
 }
 
 // NewDeps monta as dependências do pacote a partir do container (composition root).
@@ -34,5 +37,6 @@ func NewDeps(c *container.AppContainer) Deps {
 		BackupService:       c.BackupService,
 		BroadcastQueue:      c.BroadcastQueue,
 		ChannelEventService: c.ChannelEventService,
+		AdminPanelService:   c.AdminPanelService,
 	}
 }

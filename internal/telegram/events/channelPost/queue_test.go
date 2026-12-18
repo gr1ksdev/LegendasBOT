@@ -332,7 +332,7 @@ func TestChannelPostFailureWithCancelledCtxRequeues(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	q.handleFailure(cancelled, client, raw, job, claim)
+	q.handleFailure(cancelled, client, raw, job, claim, context.Canceled)
 
 	if n, _ := client.LLen(ctx, ChannelPostQueueKey).Result(); n != 1 {
 		t.Fatalf("fila = %d, esperado 1 (job reenfileirado apesar do shutdown)", n)

@@ -45,27 +45,32 @@ func (c *AdminPanelController) MonitoringSummary(ctx *gin.Context) {
 		return
 	}
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.MonitoringSummaryDTO{
-		PostsToday:             summary.PostsToday,
-		ErrorsToday:            summary.ErrorsToday,
-		ActiveChannelsToday:    summary.ActiveChannelsToday,
-		QueuePending:           summary.QueuePending,
-		DeadLettersBroadcast:   summary.DeadLettersBroadcast,
-		DeadLettersChannelPost: summary.DeadLettersChannelPost,
+		PostsToday:              summary.PostsToday,
+		ErrorsToday:             summary.ErrorsToday,
+		ActiveChannelsToday:     summary.ActiveChannelsToday,
+		QueuePending:            summary.QueuePending,
+		QueueBroadcastPending:   summary.QueueBroadcastPending,
+		QueueChannelPostPending: summary.QueueChannelPostPending,
+		DeadLettersBroadcast:    summary.DeadLettersBroadcast,
+		DeadLettersChannelPost:  summary.DeadLettersChannelPost,
+		QueuesAvailable:         summary.QueuesAvailable,
 	}))
 }
 
 func alertConfigDTO(cfg services.AlertConfig) dto.AlertConfigDTO {
 	return dto.AlertConfigDTO{
-		EnabledErrosSeguidos:   cfg.EnabledErrosSeguidos,
-		EnabledBotRemovido:     cfg.EnabledBotRemovido,
-		EnabledDeadLetter:      cfg.EnabledDeadLetter,
-		EnabledCanalParado:     cfg.EnabledCanalParado,
-		EnabledBroadcastFalhas: cfg.EnabledBroadcastFalhas,
-		LimiarErros:            cfg.LimiarErros,
-		LimiarMinutos:          cfg.LimiarMinutos,
-		SilencioMinutos:        cfg.SilencioMinutos,
-		ResumoDiario:           cfg.ResumoDiario,
-		ResumoHorario:          cfg.ResumoHorario,
+		EnabledErrosSeguidos:      cfg.EnabledErrosSeguidos,
+		EnabledBotRemovido:        cfg.EnabledBotRemovido,
+		EnabledDeadLetter:         cfg.EnabledDeadLetter,
+		EnabledCanalParado:        cfg.EnabledCanalParado,
+		EnabledBroadcastFalhas:    cfg.EnabledBroadcastFalhas,
+		LimiarErros:               cfg.LimiarErros,
+		LimiarBroadcastFalhas:     cfg.LimiarBroadcastFalhas,
+		LimiarBroadcastPercentual: cfg.LimiarBroadcastPercentual,
+		LimiarMinutos:             cfg.LimiarMinutos,
+		SilencioMinutos:           cfg.SilencioMinutos,
+		ResumoDiario:              cfg.ResumoDiario,
+		ResumoHorario:             cfg.ResumoHorario,
 	}
 }
 
@@ -96,16 +101,18 @@ func (c *AdminPanelController) UpdateAlerts(ctx *gin.Context) {
 		return
 	}
 	saved, err := c.container.AdminPanelService.SaveAlertConfig(ctx.Request.Context(), services.AlertConfig{
-		EnabledErrosSeguidos:   body.EnabledErrosSeguidos,
-		EnabledBotRemovido:     body.EnabledBotRemovido,
-		EnabledDeadLetter:      body.EnabledDeadLetter,
-		EnabledCanalParado:     body.EnabledCanalParado,
-		EnabledBroadcastFalhas: body.EnabledBroadcastFalhas,
-		LimiarErros:            body.LimiarErros,
-		LimiarMinutos:          body.LimiarMinutos,
-		SilencioMinutos:        body.SilencioMinutos,
-		ResumoDiario:           body.ResumoDiario,
-		ResumoHorario:          body.ResumoHorario,
+		EnabledErrosSeguidos:      body.EnabledErrosSeguidos,
+		EnabledBotRemovido:        body.EnabledBotRemovido,
+		EnabledDeadLetter:         body.EnabledDeadLetter,
+		EnabledCanalParado:        body.EnabledCanalParado,
+		EnabledBroadcastFalhas:    body.EnabledBroadcastFalhas,
+		LimiarErros:               body.LimiarErros,
+		LimiarBroadcastFalhas:     body.LimiarBroadcastFalhas,
+		LimiarBroadcastPercentual: body.LimiarBroadcastPercentual,
+		LimiarMinutos:             body.LimiarMinutos,
+		SilencioMinutos:           body.SilencioMinutos,
+		ResumoDiario:              body.ResumoDiario,
+		ResumoHorario:             body.ResumoHorario,
 	})
 	if err != nil {
 		ctx.Error(err)
@@ -193,4 +200,39 @@ func (c *AdminPanelController) CreateBackup(ctx *gin.Context) {
 	ctx.Header("X-Backup-Size-Bytes", strconv.Itoa(len(content)))
 	ctx.Header("X-Backup-Created-At", createdAt.Format(time.RFC3339))
 	ctx.Data(http.StatusOK, "application/json", content)
+}
+
+// GET /api/admin/broadcasts?limit=20 — lotes recentes com a conta
+// de desfechos finais (sent/failed/unreachable/discarded/pending).
+func (c *AdminPanelController) ListBroadcasts(ctx *gin.Context) {
+	if c.panelUnavailable(ctx) {
+		return
+	}
+	limit, _ := strconv.Atoi(ctx.Query("limit"))
+	batches, err := c.container.AdminPanelService.ListBroadcastBatches(ctx.Request.Context(), limit)
+	if err != nil {
+		ctx.Error(errors.Internal(err))
+		return
+	}
+	out := make([]dto.BroadcastBatchDTO, 0, len(batches))
+	for i := range batches {
+		b := &batches[i]
+		out = append(out, dto.BroadcastBatchDTO{
+			ID:                 b.ID,
+			CreatedAt:          b.CreatedAt,
+			ActorID:            b.ActorID,
+			Target:             b.Target,
+			Total:              b.Total,
+			Enqueued:           b.Enqueued,
+			Sent:               b.Sent,
+			Failed:             b.Failed,
+			Unreachable:        b.Unreachable,
+			Discarded:          b.Discarded + b.DispatchDiscarded,
+			Pending:            b.Pending(),
+			FinishedAt:         b.FinishedAt,
+			Status:             b.Status,
+			DeleteAfterMinutes: b.DeleteAfterMinutes,
+		})
+	}
+	ctx.JSON(http.StatusOK, types.NewSuccessResponse(dto.BroadcastListDTO{Broadcasts: out}))
 }

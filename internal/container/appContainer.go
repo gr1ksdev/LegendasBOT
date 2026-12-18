@@ -53,6 +53,38 @@ type BroadcastJob struct {
 	DeleteAfterMinutes int    `json:"delete_after_minutes,omitempty"`
 	BroadcastID        string `json:"broadcast_id,omitempty"`
 	ActorID            int64  `json:"actor_id,omitempty"`
+	// LastError é o último erro de envio (gravado a cada falha,
+	// inclusive antes do retry); FailedAt é quando o job teve
+	// desfecho final de falha (dead-letter ou inalcançável). O
+	// payload da dead-letter expõe os dois na inspeção admin.
+	LastError string     `json:"last_error,omitempty"`
+	FailedAt  *time.Time `json:"failed_at,omitempty"`
+	// Direct: envio direto a um destinatário (target=single do
+	// painel). Só entrega direta limpa a marca de inalcançável;
+	// entrega em massa não reativa quem bloqueou o bot.
+	Direct bool `json:"direct,omitempty"`
+	// InvalidRaw guarda o payload cru truncado de um job ilegível
+	// movido para a dead-letter (replay descarta em vez de
+	// reenviar job vazio).
+	InvalidRaw string `json:"invalid_raw,omitempty"`
+}
+
+// channelPostFallbackCounter é registrado pelo pacote channelPost
+// (que importa container — ciclo se importássemos de volta) para o
+// snapshot de monitoramento incluir o fallback em memória da fila
+// de posts, que não aparece nas listas do Redis.
+var channelPostFallbackCounter func() int64
+
+// RegisterChannelPostFallbackCounter liga o contador do fallback.
+func RegisterChannelPostFallbackCounter(fn func() int64) {
+	channelPostFallbackCounter = fn
+}
+
+func channelPostFallbackPending() int64 {
+	if channelPostFallbackCounter == nil {
+		return 0
+	}
+	return channelPostFallbackCounter()
 }
 
 type AppContainer struct {
@@ -176,42 +208,52 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 	// de volta); os nomes espelham channelpost.ChannelPost*Key.
 	adminPanelRepo := repositories.NewAdminPanelRepository(db)
 	broadcastQueue := NewBroadcastQueue()
-	// Job de broadcast com auto-delete que morre na dead-letter entra
-	// como failed na conta do lote: sem isso deleted+failed nunca
-	// alcança enqueued e o evento agregado nunca fecha (A5).
-	broadcastQueue.SetDeadLetterHook(func(job BroadcastJob) {
-		if job.DeleteAfterMinutes <= 0 || job.BroadcastID == "" {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := autoDeleteService.RecordBroadcastAutoDeleteFailure(ctx, job.BroadcastID, job.ActorID, job.ChatID, 0, "envio falhou definitivamente (dead-letter)"); err != nil {
-			logger.ErrorCtx(ctx, "APP", "Broadcast: falha ao registrar exclusão perdida do lote %s: %v", job.BroadcastID, err)
-		}
-	})
 	adminPanelService := services.NewAdminPanelService(adminPanelRepo,
-		func(ctx context.Context) (int64, int64, int64, error) {
-			depths, _, err := broadcastQueue.Snapshot(ctx)
-			pending := depths["queue"] + depths["processing"] + depths["fallback"]
-			deadBroadcast := depths["dead"]
+		func(ctx context.Context) (services.QueueSnapshot, error) {
+			// Retrato parcial honesto: Redis fora, pendentes contam
+			// só o fallback em memória (Available=false) e
+			// dead-letter é desconhecida (DeadKnown=false -> null
+			// na API), nunca zero falso. channelPost inclui o
+			// fallback registrado pelo pacote da fila.
+			depths, _, berr := broadcastQueue.Snapshot(ctx)
+			snap := services.QueueSnapshot{
+				BroadcastPending:   depths["queue"] + depths["processing"] + depths["fallback"],
+				ChannelPostPending: channelPostFallbackPending(),
+				Available:          berr == nil,
+			}
+			if dead, ok := depths["dead"]; ok {
+				snap.DeadBroadcast = dead
+				snap.DeadKnown = true
+			}
 			client := cache.GetRedisClient()
 			if client == nil {
-				return pending, deadBroadcast, 0, errors.New("redis indisponível")
+				snap.Available = false
+				snap.DeadKnown = false
+				return snap, errors.New("redis indisponível")
 			}
-			var deadChannelPost int64
 			for _, key := range []string{"channelpost:queue:v1", "channelpost:processing:v1"} {
 				n, lerr := client.LLen(ctx, key).Result()
 				if lerr != nil {
-					return pending, deadBroadcast, deadChannelPost, lerr
+					snap.Available = false
+					snap.DeadKnown = false
+					return snap, lerr
 				}
-				pending += n
+				snap.ChannelPostPending += n
 			}
 			n, lerr := client.LLen(ctx, "channelpost:dead:v1").Result()
 			if lerr != nil {
-				return pending, deadBroadcast, deadChannelPost, lerr
+				snap.Available = false
+				snap.DeadKnown = false
+				return snap, lerr
 			}
-			deadChannelPost = n
-			return pending, deadBroadcast, deadChannelPost, err
+			snap.DeadChannelPost = n
+			if berr != nil {
+				snap.Available = false
+				snap.DeadKnown = false
+				return snap, berr
+			}
+			snap.DeadKnown = true
+			return snap, nil
 		},
 		func(ctx context.Context) (map[string][]json.RawMessage, map[string]int64, error) {
 			items := map[string][]json.RawMessage{}
@@ -243,6 +285,51 @@ func NewAppContainer(db *gorm.DB, telegoClient *telego.Bot) *AppContainer {
 			return items, totals, nil
 		})
 	autoDeleteService.SetChannelEventService(channelEventService)
+	adminPanelService.SetChannelEventService(channelEventService)
+	// Desfecho final de cada job: conta no lote (sent/failed/
+	// unreachable/discarded), marca usuário inalcançável, fecha o
+	// lote com evento e — com exclusão automática — entra como
+	// failed na conta do auto-delete quando a mensagem nunca foi
+	// enviada (sem isso deleted+failed nunca alcança enqueued e o
+	// evento agregado nunca fecha, A5).
+	broadcastQueue.SetOutcomeHook(func(job BroadcastJob, outcome BroadcastJobOutcome, outcomeErr error) {
+		// Prazos SEPARADOS por parte: compartilhar um ctx de 5s
+		// fazia a segunda parte (auto-delete) morrer quando a
+		// primeira consumia o prazo. E o auto-delete só dispara
+		// com o claim do desfecho ganho (claimed): reprocessamento
+		// não duplica linha nem conta.
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		claimed := adminPanelService.RecordBroadcastJobOutcome(ctx, job.ID, job.BroadcastID, job.ActorID, job.ChatID,
+			repositories.BroadcastOutcome(outcome), job.Direct)
+		cancel()
+		if !claimed || outcome == BroadcastOutcomeSent || job.DeleteAfterMinutes <= 0 || job.BroadcastID == "" {
+			return
+		}
+		reason := "envio falhou definitivamente (dead-letter)"
+		switch outcome {
+		case BroadcastOutcomeUnreachable:
+			reason = "destinatário inalcançável (erro permanente)"
+		case BroadcastOutcomeDiscarded:
+			reason = "descartado na revalidação do envio"
+			if outcomeErr != nil {
+				reason = outcomeErr.Error()
+			}
+		case BroadcastOutcomeFailed:
+			if job.InvalidRaw != "" && outcomeErr != nil {
+				reason = "job inválido na fila: " + outcomeErr.Error()
+			}
+		}
+		adCtx, adCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer adCancel()
+		if err := autoDeleteService.RecordBroadcastAutoDeleteFailure(adCtx, job.BroadcastID, job.ActorID, job.ChatID, 0, reason); err != nil {
+			logger.ErrorCtx(adCtx, "APP", "Broadcast: falha ao registrar exclusão perdida do lote %s: %v", job.BroadcastID, err)
+		}
+	})
+	adminPanelService.SetBroadcastAutoDeleteCloser(func(ctx context.Context, broadcastID string, actorID int64) {
+		adCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		autoDeleteService.ReconcileBroadcastAutoDelete(adCtx, broadcastID, actorID)
+	})
 	var alertSender services.AlertSender
 	if telegoClient != nil {
 		alertSender = telegoClient
@@ -397,18 +484,20 @@ func (c *AppContainer) startBroadcastWorkers(ctx context.Context, workerCount in
 // imageUrl inválida); erro transitório (banco/DNS fora) volta como
 // erro para a fila tentar de novo — antes qualquer erro de banco
 // descartava o job definitivamente.
-func (c *AppContainer) validateBroadcastJob(ctx context.Context, job BroadcastJob) (bool, error) {
+// validateBroadcastJob devolve (motivoDescarte, erroTransitório):
+// motivo não-vazio = descarte definitivo com o motivo preservado.
+func (c *AppContainer) validateBroadcastJob(ctx context.Context, job BroadcastJob) (string, error) {
 	if job.ActorID != 0 && job.ActorID != config.OwnerID {
 		actor, err := c.UserService.GetUserByID(ctx, job.ActorID)
 		if err != nil {
 			if services.IsNotFound(err) {
-				return false, nil // ator não existe mais: descarta
+				return "ator não existe mais", nil
 			}
-			return false, err
+			return "", err
 		}
 		if actor.IsBlacklisted || !actor.IsAdmin {
 			logger.WarnCtx(ctx, "APP", "Broadcast descartado: ator %d sem tier admin/blacklistado", job.ActorID)
-			return false, nil
+			return "ator sem tier admin ou na blacklist", nil
 		}
 	}
 	// imageUrl é revalidada na execução (job legado/replay pode ter
@@ -418,9 +507,9 @@ func (c *AppContainer) validateBroadcastJob(ctx context.Context, job BroadcastJo
 		if err := utils.ValidatePublicHTTPSImageURL(ctx, job.ImageUrl); err != nil {
 			if errors.Is(err, utils.ErrImageURLInvalid) {
 				logger.WarnCtx(ctx, "APP", "Broadcast descartado: imageUrl inválida/interna")
-				return false, nil
+				return "imageUrl inválida ou interna", nil
 			}
-			return false, err // DNS transitório: retry
+			return "", err // DNS transitório: retry
 		}
 	}
 	if job.ChatID > 0 {
@@ -428,50 +517,44 @@ func (c *AppContainer) validateBroadcastJob(ctx context.Context, job BroadcastJo
 		if err != nil {
 			if services.IsNotFound(err) {
 				logger.WarnCtx(ctx, "APP", "Broadcast descartado: usuário %d não registrado", job.ChatID)
-				return false, nil
+				return "usuário não registrado", nil
 			}
-			return false, err
+			return "", err
 		}
 		if user.IsBlacklisted {
 			logger.WarnCtx(ctx, "APP", "Broadcast descartado: usuário %d na blacklist", job.ChatID)
-			return false, nil
+			return "usuário na blacklist", nil
 		}
-		return true, nil
+		return "", nil
 	}
 	ownerID, err := c.ChannelService.GetChannelOwnerID(ctx, job.ChatID)
 	if err != nil {
 		if services.IsNotFound(err) {
 			logger.WarnCtx(ctx, "APP", "Broadcast descartado: canal %d não registrado/desconectado", job.ChatID)
-			return false, nil
+			return "canal não registrado ou desconectado", nil
 		}
-		return false, err
+		return "", err
 	}
 	owner, err := c.UserService.GetUserByID(ctx, ownerID)
 	if err != nil && !services.IsNotFound(err) {
-		return false, err
+		return "", err
 	}
 	if err == nil && owner.IsBlacklisted {
 		logger.WarnCtx(ctx, "APP", "Broadcast descartado: dono do canal %d na blacklist", job.ChatID)
-		return false, nil
+		return "dono do canal na blacklist", nil
 	}
-	return true, nil
+	return "", nil
 }
 
 // sendBroadcast envia um job de broadcast pelo Telegram (texto ou mídia com botões).
 func (c *AppContainer) sendBroadcast(ctx context.Context, job BroadcastJob) error {
-	if ok, err := c.validateBroadcastJob(ctx, job); err != nil {
+	if reason, err := c.validateBroadcastJob(ctx, job); err != nil {
 		return err
-	} else if !ok {
-		// Descartado na revalidação: ack sem enviar, mas entra
-		// como failed na conta do lote — sem a linha,
-		// deleted+failed nunca alcança enqueued e o evento
-		// agregado de exclusão nunca fecha.
-		if job.DeleteAfterMinutes > 0 && job.BroadcastID != "" && c.AutoDeleteService != nil {
-			if rerr := c.AutoDeleteService.RecordBroadcastAutoDeleteFailure(ctx, job.BroadcastID, job.ActorID, job.ChatID, 0, "descartado na revalidação do envio"); rerr != nil {
-				logger.ErrorCtx(ctx, "APP", "Broadcast: falha ao registrar descarte do lote %s: %v", job.BroadcastID, rerr)
-			}
-		}
-		return nil
+	} else if reason != "" {
+		// Descartado na revalidação: desfecho final discarded com
+		// o motivo preservado (fila dá ack sem retry/dead-letter;
+		// o hook conta no lote e fecha a conta do auto-delete).
+		return DiscardBroadcastJob(reason)
 	}
 	var keyboard [][]telego.InlineKeyboardButton
 	var replyMarkup *telego.InlineKeyboardMarkup
@@ -536,11 +619,19 @@ func (c *AppContainer) sendBroadcast(ctx context.Context, job BroadcastJob) erro
 	// ao agendar não desfaz o envio (retry duplicaria a mensagem):
 	// loga e segue — a mensagem fica, visível no log.
 	if job.DeleteAfterMinutes > 0 && msg != nil && c.AutoDeleteService != nil {
-		if serr := c.AutoDeleteService.ScheduleBroadcastAutoDelete(ctx, job.BroadcastID, job.ActorID, job.ChatID, msg.MessageID, job.DeleteAfterMinutes); serr != nil {
+		// Prazo próprio desacoplado do envio: o ctx do send pode
+		// estar no fim e matar o agendamento/registro.
+		schedCtx, schedCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		serr := c.AutoDeleteService.ScheduleBroadcastAutoDelete(schedCtx, job.BroadcastID, job.ActorID, job.ChatID, msg.MessageID, job.DeleteAfterMinutes)
+		schedCancel()
+		if serr != nil {
 			logger.ErrorCtx(ctx, "APP", "Broadcast: falha ao agendar exclusão da mensagem %d no chat %d: %v", msg.MessageID, job.ChatID, serr)
 			// Entra na conta do lote como failed (A5): a mensagem
 			// fica, mas o evento agregado fecha com a falha visível.
-			if rerr := c.AutoDeleteService.RecordBroadcastAutoDeleteFailure(ctx, job.BroadcastID, job.ActorID, job.ChatID, msg.MessageID, "falha ao agendar exclusão: "+serr.Error()); rerr != nil {
+			recCtx, recCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			rerr := c.AutoDeleteService.RecordBroadcastAutoDeleteFailure(recCtx, job.BroadcastID, job.ActorID, job.ChatID, msg.MessageID, "falha ao agendar exclusão: "+serr.Error())
+			recCancel()
+			if rerr != nil {
 				logger.ErrorCtx(ctx, "APP", "Broadcast: falha ao registrar exclusão perdida do lote %s: %v", job.BroadcastID, rerr)
 			}
 		}

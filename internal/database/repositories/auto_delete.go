@@ -6,6 +6,7 @@ import (
 
 	"github.com/leirbagxis/FreddyBot/internal/database/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AutoDeleteRepository struct {
@@ -16,7 +17,14 @@ func NewAutoDeleteRepository(db *gorm.DB) *AutoDeleteRepository {
 	return &AutoDeleteRepository{db: db}
 }
 
+// Create grava a exclusão. Linha de broadcast é idempotente pelo
+// índice único (broadcast_id, channel_id, message_id) da migration
+// 0021: hook repetido/retry não duplica a linha nem a conta do
+// lote — conflito devolve RowsAffected=0 sem erro e item.ID fica 0.
 func (r *AutoDeleteRepository) Create(ctx context.Context, item *models.AutoDeletePost) error {
+	if item.BroadcastID != "" {
+		return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(item).Error
+	}
 	return r.db.WithContext(ctx).Create(item).Error
 }
 
@@ -129,18 +137,24 @@ type BroadcastAutoDeleteCounts struct {
 	Deleted int64
 	Failed  int64
 	Pending int64
+	// FailedDelete: failed COM message_id (mensagem existiu, a
+	// exclusão falhou). FailedSend: failed sem mensagem (envio
+	// morreu antes) — não é falha de exclusão.
+	FailedDelete int64
+	FailedSend   int64
 }
 
 func (r *AutoDeleteRepository) BroadcastAutoDeleteCounts(ctx context.Context, broadcastID string) (BroadcastAutoDeleteCounts, error) {
 	var out BroadcastAutoDeleteCounts
 	rows := []struct {
 		Status string
+		HasMsg bool
 		Total  int64
 	}{}
 	err := r.db.WithContext(ctx).Model(&models.AutoDeletePost{}).
-		Select("status, COUNT(*) AS total").
+		Select("status, (message_id > 0) AS has_msg, COUNT(*) AS total").
 		Where("broadcast_id = ?", broadcastID).
-		Group("status").
+		Group("status, (message_id > 0)").
 		Scan(&rows).Error
 	if err != nil {
 		return out, err
@@ -148,9 +162,14 @@ func (r *AutoDeleteRepository) BroadcastAutoDeleteCounts(ctx context.Context, br
 	for _, row := range rows {
 		switch row.Status {
 		case "deleted":
-			out.Deleted = row.Total
+			out.Deleted += row.Total
 		case "failed":
-			out.Failed = row.Total
+			out.Failed += row.Total
+			if row.HasMsg {
+				out.FailedDelete += row.Total
+			} else {
+				out.FailedSend += row.Total
+			}
 		default: // pending | processing
 			out.Pending += row.Total
 		}

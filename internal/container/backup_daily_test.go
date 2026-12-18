@@ -89,12 +89,12 @@ func TestValidateBroadcastJobRevalidates(t *testing.T) {
 		{"legado sem ator", BroadcastJob{ChatID: 4}, true},
 	}
 	for _, tc := range cases {
-		ok, err := c.validateBroadcastJob(ctx, tc.job)
+		reason, err := c.validateBroadcastJob(ctx, tc.job)
 		if err != nil {
 			t.Fatalf("%s: erro %v", tc.name, err)
 		}
-		if ok != tc.want {
-			t.Errorf("%s: ok=%v, quer %v", tc.name, ok, tc.want)
+		if ok := reason == ""; ok != tc.want {
+			t.Errorf("%s: ok=%v (motivo %q), quer %v", tc.name, ok, reason, tc.want)
 		}
 	}
 }
@@ -121,9 +121,9 @@ func TestValidateBroadcastJobTransientErrorRetries(t *testing.T) {
 	if err := sqlDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ok, err := c.validateBroadcastJob(context.Background(), BroadcastJob{ChatID: 4, ActorID: 2})
-	if ok || err == nil {
-		t.Fatalf("erro transitório deveria voltar como erro (retry), ok=%v err=%v", ok, err)
+	reason, err := c.validateBroadcastJob(context.Background(), BroadcastJob{ChatID: 4, ActorID: 2})
+	if reason != "" || err == nil {
+		t.Fatalf("erro transitório deveria voltar como erro (retry), motivo=%q err=%v", reason, err)
 	}
 	if services.IsNotFound(err) {
 		t.Fatalf("erro de banco não pode virar not-found: %v", err)

@@ -9,30 +9,34 @@ import (
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 )
 
-// blacklistedUserIDs carrega blacklist + conjunto de usuários
-// registrados (mesma leitura). Erro = fail-closed: o dispatch
-// aborta em vez de enviar para quem está bloqueado — e ID de
-// usuário não registrado não recebe broadcast (single/user_ids
-// aceitavam qualquer ID arbitrário).
-func (c *UsersAdminController) blacklistedUserIDs(ctx context.Context) (blocked, known map[int64]bool, err error) {
+// blacklistedUserIDs carrega blacklist + usuários registrados +
+// inalcançáveis (bloquearam o bot/desativaram; mesma leitura).
+// Erro = fail-closed: o dispatch aborta em vez de enviar para
+// quem está bloqueado — e ID de usuário não registrado não
+// recebe broadcast (single/user_ids aceitavam qualquer ID).
+func (c *UsersAdminController) blacklistedUserIDs(ctx context.Context) (blocked, known, unreachable map[int64]bool, err error) {
 	users, err := c.container.UserService.GetAllUsersWithChannels(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	blocked = make(map[int64]bool)
 	known = make(map[int64]bool, len(users))
+	unreachable = make(map[int64]bool)
 	for _, user := range users {
 		known[user.UserId] = true
 		if user.IsBlacklisted {
 			blocked[user.UserId] = true
 		}
+		if user.BroadcastUnreachableAt != nil {
+			unreachable[user.UserId] = true
+		}
 	}
-	return blocked, known, nil
+	return blocked, known, unreachable, nil
 }
 
 func logSkippedBlacklisted(ctx context.Context, target string, count int) {
 	if count > 0 {
-		logger.BotCtx(ctx, "Broadcast %s: %d alvo(s) na blacklist ignorados", target, count)
+		logger.BotCtx(ctx, "Broadcast %s: %d alvo(s) descartados no dispatch (blacklist/inalcançável/desconhecido)", target, count)
 	}
 }
 

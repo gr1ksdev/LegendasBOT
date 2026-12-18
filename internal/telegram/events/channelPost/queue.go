@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/leirbagxis/FreddyBot/internal/cache"
+	"github.com/leirbagxis/FreddyBot/internal/container"
 	"github.com/leirbagxis/FreddyBot/internal/metrics"
 	"github.com/leirbagxis/FreddyBot/pkg/logger"
 	"github.com/mymmrac/telego"
@@ -202,6 +203,15 @@ type channelPostJob struct {
 	GroupMessages []MediaMessageTelego `json:"group_messages,omitempty"`
 	Attempts      int                  `json:"attempts,omitempty"`
 	EnqueuedAt    time.Time            `json:"enqueued_at"`
+	// LastError é o último erro do pipeline (gravado a cada
+	// falha); FailedAt é quando o job morreu de vez
+	// (dead-letter). O payload da dead-letter expõe os dois.
+	LastError string     `json:"last_error,omitempty"`
+	FailedAt  *time.Time `json:"failed_at,omitempty"`
+	// InvalidRaw guarda o payload cru truncado de job ilegível
+	// movido para a dead-letter (replay descarta, não reexecuta
+	// job vazio).
+	InvalidRaw string `json:"invalid_raw,omitempty"`
 }
 
 func (j channelPostJob) channelID() int64 {
@@ -349,6 +359,11 @@ func (q *MessageQueue) blockingClient() *redis.Client {
 // na montagem dos handlers; antes disso nenhum job é enfileirado, porque
 // o enqueue só acontece dentro do próprio handler.
 func (q *MessageQueue) Configure(deps Deps) {
+	// Monitoramento inclui o fallback em memória nos pendentes
+	// (não aparece nas listas do Redis).
+	container.RegisterChannelPostFallbackCounter(func() int64 {
+		return int64(len(q.fallback))
+	})
 	q.mu.Lock()
 	q.deps = deps
 	q.configured = true
@@ -711,16 +726,27 @@ func (q *MessageQueue) dispatchRedisJob(ctx context.Context, client *redis.Clien
 	var job channelPostJob
 	if err := json.Unmarshal([]byte(raw), &job); err != nil {
 		logger.ErrorCtx(ctx, "BOT", "ChannelPost: job inválido na fila, movendo pra dead-letter: %v", err)
-		// Destino antes do ack (B3), num pipeline só.
+		// Dead-letter com last_error/failed_at e o cru truncado,
+		// não o payload ilegível pelado.
+		now := time.Now().UTC()
+		dead := channelPostJob{
+			ID:         legacyClaimID(raw),
+			LastError:  truncateChannelPostError(fmt.Errorf("job inválido na fila: %w", err)),
+			FailedAt:   &now,
+			InvalidRaw: truncateChannelPostRaw(raw),
+			EnqueuedAt: now,
+		}
+		payload, merr := json.Marshal(dead)
+		if merr != nil {
+			payload = []byte(raw)
+		}
 		pipe := client.TxPipeline()
-		pipe.RPush(ctx, ChannelPostDeadKey, raw)
+		pipe.RPush(ctx, ChannelPostDeadKey, string(payload))
 		pipe.LTrim(ctx, ChannelPostDeadKey, -channelPostDeadCap, -1)
 		pipe.Expire(ctx, ChannelPostDeadKey, channelPostDeadTTL)
 		pipe.LRem(ctx, ChannelPostProcessingKey, 1, raw)
 		if _, err := pipe.Exec(ctx); err != nil {
-			// Ambíguo: se já está na dead-letter, o ack do pipeline
-			// pode ter saído junto; senão fica em processing.
-			if found, verr := listContains(ctx, client, ChannelPostDeadKey, raw); verr != nil || !found {
+			if found, verr := listContains(ctx, client, ChannelPostDeadKey, string(payload)); verr != nil || !found {
 				logger.ErrorCtx(ctx, "BOT", "ChannelPost: erro ao gravar job inválido na dead-letter (fica em processing): %v", err)
 				<-q.dispatchSlots
 				return
@@ -775,7 +801,7 @@ func (q *MessageQueue) processJob(ctx context.Context, lj laneJob) {
 		metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "skip"})
 	default:
 		logger.ErrorCtx(ctx, "BOT", "❌ Erro ao processar job da fila (canal %d, tentativa %d): %v", job.channelID(), job.Attempts+1, err)
-		q.handleFailure(ctx, client, raw, job, claim)
+		q.handleFailure(ctx, client, raw, job, claim, err)
 	}
 	timings.observeAndLog(ctx, time.Since(start))
 }
@@ -845,10 +871,15 @@ func (q *MessageQueue) ack(ctx context.Context, client *redis.Client, raw string
 // operações vira duplicado raro (at-least-once), nunca perda. O backoff
 // roda em contexto desacoplado: shutdown durante a espera não descarta
 // o job (antes o retorno no ctx.Done() pós-ack perdia o job).
-func (q *MessageQueue) handleFailure(ctx context.Context, client *redis.Client, raw string, job channelPostJob, claim *channelPostClaim) {
+func (q *MessageQueue) handleFailure(ctx context.Context, client *redis.Client, raw string, job channelPostJob, claim *channelPostClaim, jobErr error) {
+	if jobErr != nil {
+		job.LastError = truncateChannelPostError(jobErr)
+	}
 	job.Attempts++
 
 	if job.Attempts >= q.maxAttempts {
+		now := time.Now().UTC()
+		job.FailedAt = &now
 		metrics.Inc("channelpost_dead_letter_total", "Jobs do pipeline channelPost movidos para dead-letter.", nil)
 		metrics.Inc("channelpost_posts_total", "Posts de canal processados pelo pipeline de execucao por resultado.", metrics.Labels{"result": "error"})
 		logger.ErrorCtx(ctx, "BOT", "ChannelPost: job do canal %d falhou %d vezes, movendo pra dead-letter", job.channelID(), job.Attempts)
@@ -917,6 +948,25 @@ func (q *MessageQueue) handleFailure(ctx context.Context, client *redis.Client, 
 			q.requeueAsync(job)
 		}()
 	}
+}
+
+func truncateChannelPostRaw(raw string) string {
+	if r := []rune(raw); len(r) > 2000 {
+		return string(r[:2000]) + "…"
+	}
+	return raw
+}
+
+// truncateChannelPostError limita o last_error gravado no job.
+func truncateChannelPostError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if r := []rune(msg); len(r) > 500 {
+		return string(r[:500]) + "…"
+	}
+	return msg
 }
 
 // pushRequeue grava o job de volta na fila via dedup por tentativa:
@@ -1329,9 +1379,13 @@ func (q *MessageQueue) replayDead(ctx context.Context, limit int) (int, error) {
 		payload := ""
 		if err := json.Unmarshal([]byte(raw), &job); err != nil {
 			logger.WarnCtx(ctx, "BOT", "ChannelPost: dead-letter ilegível descartada no replay: %v", err)
+		} else if job.InvalidRaw != "" {
+			logger.WarnCtx(ctx, "BOT", "ChannelPost: dead-letter de job inválido descartada no replay: %s", job.LastError)
 		} else {
 			job.ID = newChannelPostJobID()
 			job.Attempts = 0
+			// LastError/FailedAt anteriores preservados até o
+			// próximo desfecho sobrescrever.
 			job.EnqueuedAt = time.Now().UTC()
 			rawNew, merr := json.Marshal(job)
 			if merr != nil {
@@ -1502,7 +1556,7 @@ func (q *MessageQueue) executePipelineJob(ctx context.Context, job channelPostJo
 	}
 	channelID := job.channelID()
 	if channelID == 0 {
-		return errSkipJob
+		return fmt.Errorf("channelpost: job sem canal (descartado): %w", errSkipJob)
 	}
 
 	jobCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -1520,7 +1574,7 @@ func (q *MessageQueue) executePipelineJob(ctx context.Context, job channelPostJo
 	permissions := GetPermissionManager().CheckPermissions(channel, job.MessageType)
 	if !permissions.CanEdit && !permissions.CanAddButtons {
 		logger.BotCtx(jobCtx, "⏭️ Sem permissões de Edição ou Botões para o canal %d (execução)", channelID)
-		return errSkipJob
+		return fmt.Errorf("channelpost: sem permissões de edição/botões no canal %d (descartado): %w", channelID, errSkipJob)
 	}
 
 	executionPipeline := NewNamedPipelineTelego(

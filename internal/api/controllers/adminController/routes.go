@@ -43,6 +43,7 @@ func Routes(c *container.AppContainer) []routedef.Route {
 		routedef.POST(admin, "/audit/bulk-delete", userLimit, auditController.BulkDeleteUserChannels),
 
 		routedef.GET(admin, "/monitoring/summary", adminPanelController.MonitoringSummary),
+		routedef.GET(admin, "/broadcasts", adminPanelController.ListBroadcasts),
 		routedef.GET(admin, "/alerts", adminPanelController.GetAlerts),
 		routedef.PUT(admin, "/alerts", userLimit, adminPanelController.UpdateAlerts),
 		routedef.GET(admin, "/backup/status", adminPanelController.BackupStatus),

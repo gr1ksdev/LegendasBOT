@@ -189,6 +189,11 @@ func (s *AutoDeleteService) schedule(ctx context.Context, item *models.AutoDelet
 		logger.ErrorCtx(ctx, "AUTODELETE", "Falha ao registrar auto-destruição da mensagem %d no canal %d: %v", messageID, channelID, err)
 		return err
 	}
+	if item.ID == 0 {
+		// Já existia (broadcast idempotente, migration 0021): a
+		// linha original já está na fila/conta do lote.
+		return nil
+	}
 
 	if s.queue != nil {
 		idStr := strconv.FormatUint(uint64(item.ID), 10)
@@ -524,9 +529,11 @@ func (s *AutoDeleteService) MaybeRecordBroadcastAutoDelete(ctx context.Context, 
 		return
 	}
 	metadata := map[string]any{
-		"broadcast_id": broadcastID,
-		"deleted":      counts.Deleted,
-		"failed":       counts.Failed,
+		"broadcast_id":  broadcastID,
+		"deleted":       counts.Deleted,
+		"failed":        counts.Failed,
+		"failed_delete": counts.FailedDelete,
+		"failed_send":   counts.FailedSend,
 	}
 	if batch != nil {
 		metadata["target"] = batch.Target
@@ -535,6 +542,54 @@ func (s *AutoDeleteService) MaybeRecordBroadcastAutoDelete(ctx context.Context, 
 	}
 	s.events.RecordAdminAudit(ctx, actorID, "broadcast_auto_delete",
 		"broadcast:"+broadcastID, metadata)
+}
+
+// ReconcileBroadcastAutoDelete fecha o lote de exclusão que o
+// caminho normal não fechou (hook perdeu a linha de falha, lote
+// fechado pela reconciliação): se o lote já terminou (finished),
+// não há exclusão pendente e faltam linhas para deleted+failed ==
+// enqueued, as que faltam viram failed de reconciliação (chat 0,
+// motivo explícito) e o evento agregado fecha. Lote ainda
+// enviando ou com exclusão pendente não é tocado.
+func (s *AutoDeleteService) ReconcileBroadcastAutoDelete(ctx context.Context, broadcastID string, actorID int64) {
+	if broadcastID == "" {
+		return
+	}
+	s.MaybeRecordBroadcastAutoDelete(ctx, broadcastID, actorID)
+	batch, err := s.repo.GetBroadcastBatch(ctx, broadcastID)
+	if err != nil || batch == nil || batch.Status != "finished" ||
+		batch.DeleteAfterMinutes <= 0 || batch.Enqueued <= 0 ||
+		batch.AutoDeleteRecordedAt != nil {
+		return
+	}
+	counts, err := s.repo.BroadcastAutoDeleteCounts(ctx, broadcastID)
+	if err != nil || counts.Pending > 0 {
+		return
+	}
+	missing := int64(batch.Enqueued) - counts.Deleted - counts.Failed
+	if missing <= 0 {
+		return
+	}
+	logger.WarnCtx(ctx, "AUTODELETE", "Broadcast %s: %d linha(s) de exclusão perdidas, reconciliando como failed", broadcastID, missing)
+	for i := int64(0); i < missing; i++ {
+		// chat_id negativo sintético distinto por linha: o índice
+		// único (broadcast, chat, mensagem) não colide entre as
+		// linhas reconciliadas nem com destinatário real.
+		item := &models.AutoDeletePost{
+			ChannelID:   -9000000000000 - i,
+			MessageID:   0,
+			DeleteAt:    time.Now(),
+			Status:      "failed",
+			BroadcastID: broadcastID,
+			ActorID:     actorID,
+			LastError:   "reconciliação: desfecho do job sem linha de exclusão (hook perdido)",
+		}
+		if err := s.repo.Create(ctx, item); err != nil {
+			logger.ErrorCtx(ctx, "AUTODELETE", "Broadcast %s: erro ao reconciliar linha de exclusão: %v", broadcastID, err)
+			return
+		}
+	}
+	s.MaybeRecordBroadcastAutoDelete(ctx, broadcastID, actorID)
 }
 
 // capAutoDeleteRetryWait limita a espera do retry ao prazo em que

@@ -44,6 +44,15 @@ func SaveUserMiddlewareTelego(c Deps) telegohandler.Handler {
 			username = fmt.Sprintf("@%s", update.ChosenInlineResult.From.Username)
 		}
 
+		// Interação PRIVADA com o bot (mensagem/callback em chat
+		// privado) prova que o usuário desbloqueou: limpa a marca
+		// de inalcançável. Inline query, MyChatMember e login na
+		// dashboard não provam nada e não limpam.
+		privateInteraction := (update.Message != nil && update.Message.From != nil &&
+			update.Message.Chat.Type == telego.ChatTypePrivate) ||
+			(update.CallbackQuery != nil && update.CallbackQuery.Message != nil &&
+				update.CallbackQuery.Message.GetChat().Type == telego.ChatTypePrivate)
+
 		if userId != 0 {
 			err := c.UserService.UpsertUser(ctx, types.UserUpsertInput{
 				UserID:    userId,
@@ -53,6 +62,8 @@ func SaveUserMiddlewareTelego(c Deps) telegohandler.Handler {
 			})
 			if err != nil {
 				logger.ErrorCtx(ctx.Context(), "DB", "Erro ao upsert do usuário: %v", err)
+			} else if privateInteraction && c.AdminPanelService != nil {
+				c.AdminPanelService.ClearUserBroadcastUnreachable(ctx, userId)
 			}
 		}
 

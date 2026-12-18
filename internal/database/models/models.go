@@ -42,10 +42,17 @@ type User struct {
 	IsContribute  bool   `gorm:"default:false"`
 	// TokenVersion é a versão de sessão do usuário (claim `tv` do JWT):
 	// logout/blacklist/toggle de admin incrementam e revogam tokens antigos.
-	TokenVersion int64     `gorm:"not null;default:1"`
-	Channels     []Channel `gorm:"foreignKey:OwnerID"`
-	CreatedAt    time.Time `gorm:"autoCreateTime;index"`
-	UpdatedAt    time.Time `gorm:"autoUpdateTime"`
+	TokenVersion int64 `gorm:"not null;default:1"`
+	// BroadcastUnreachableAt marca quando um broadcast tomou erro
+	// permanente deste usuário (bloqueou o bot, conta desativada,
+	// chat inexistente; migration 0020). Enquanto preenchido, o
+	// usuário sai dos próximos broadcasts em massa; volta só com
+	// interação privada com o bot ou entrega direta (target=single
+	// ou /send) — login na dashboard e envio em massa não limpam.
+	BroadcastUnreachableAt *time.Time
+	Channels               []Channel `gorm:"foreignKey:OwnerID"`
+	CreatedAt              time.Time `gorm:"autoCreateTime;index"`
+	UpdatedAt              time.Time `gorm:"autoUpdateTime"`
 }
 
 type Channel struct {
@@ -72,7 +79,13 @@ type Channel struct {
 	DLBotReactions         bool `gorm:"default:true"`
 	NativeReactionsEnabled bool `gorm:"default:false"`
 	NativeReactions        string
-	NativeReactionMode     string    `gorm:"default:random"`
+	NativeReactionMode     string `gorm:"default:random"`
+	// BroadcastUnreachableAt marca erro permanente de broadcast
+	// neste canal (bot removido/sem direitos/chat inexistente;
+	// migration 0021): sai dos broadcasts em massa até o bot
+	// voltar a ser admin (bot_restored) ou um envio direto
+	// (/send) ser entregue.
+	BroadcastUnreachableAt *time.Time
 	CreatedAt              time.Time `gorm:"autoCreateTime"`
 	UpdatedAt              time.Time `gorm:"autoUpdateTime;index"`
 }

@@ -28,6 +28,7 @@ import {
   type AdminRole,
 } from "../api/admin";
 import type { AuditResult, Channel, User } from "../types.generated";
+import { useSilentPolling } from "../lib/useSilentPolling";
 import { AdminBroadcast, type BroadcastPreset } from "./AdminBroadcast";
 import { AdminConfig } from "./AdminConfig";
 import { AdminMonitoring } from "./AdminMonitoring";
@@ -58,7 +59,10 @@ import {
  * audit|logs|monitoramento (&channelId= abre Canais expandido /
  * Monitoramento filtrado). Usuário comum não vê a entrada e a
  * rota volta pra home (App.tsx). Ações só do owner levam selo e
- * ficam desabilitadas para admin comum. */
+ * ficam desabilitadas para admin comum. Painel/visão geral com
+ * polling silencioso de ~30s + refetch ao entrar na seção
+ * (pausa com aba oculta e sheet aberto; erro mantém os dados e
+ * sinaliza discreto). Configurações/Auditoria sem polling. */
 
 export type UsersFilter = "todos" | "com" | "sem" | "admins" | "bloqueados" | "novos";
 
@@ -83,26 +87,55 @@ export function AdminPage({
   const [channels, setChannels] = useState<Channel[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [deadTotal, setDeadTotal] = useState(0);
+  // null = contagem desconhecida (summary sem as filas): sem
+  // selo/alerta, em vez de um 0 falso.
+  const [deadTotal, setDeadTotal] = useState<number | null>(null);
   const [usersFilter, setUsersFilter] = useState<UsersFilter>("todos");
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [broadcastPreset, setBroadcastPreset] = useState<BroadcastPreset | null>(null);
 
+  const [stale, setStale] = useState(false);
+  const loadedRef = useRef(false);
   const loadAbortRef = useRef<AbortController | null>(null);
-  const load = useCallback(async () => {
+  // silent = polling/refetch ao entrar: sem spinner, erro mantém
+  // usuários/canais na tela e acende o aviso discreto.
+  const load = useCallback(async (silent = false) => {
     loadAbortRef.current?.abort();
     const controller = new AbortController();
     loadAbortRef.current = controller;
-    setLoading(true);
-    setError("");
+    if (!silent || !loadedRef.current) {
+      setLoading(true);
+      setError("");
+    }
     try {
-      const overview = await fetchAdminOverview(controller.signal);
+      const [overview, summary] = await Promise.all([
+        fetchAdminOverview(controller.signal),
+        // Contagem é complementar (alerta da visão geral/menu):
+        // falhar nela não derruba o painel.
+        fetchMonitoringSummary(controller.signal).catch(() => null),
+      ]);
       if (controller.signal.aborted) return;
       setUsers(overview.users || []);
       setChannels(overview.channels || []);
+      if (summary) {
+        const deadBroadcast = summary.deadLettersBroadcast;
+        const deadChannelPost = summary.deadLettersChannelPost;
+        setDeadTotal(
+          typeof deadBroadcast === "number" &&
+            Number.isFinite(deadBroadcast) &&
+            typeof deadChannelPost === "number" &&
+            Number.isFinite(deadChannelPost)
+            ? deadBroadcast + deadChannelPost
+            : null,
+        );
+      }
+      loadedRef.current = true;
+      setStale(false);
+      setError("");
     } catch (err) {
       if (!isAbortError(err)) {
-        setError(err instanceof Error ? err.message : "Erro ao carregar o painel");
+        if (silent && loadedRef.current) setStale(true);
+        else setError(err instanceof Error ? err.message : "Erro ao carregar o painel");
       }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -111,17 +144,17 @@ export function AdminPage({
 
   useEffect(() => {
     void load();
-    const controller = new AbortController();
-    fetchMonitoringSummary(controller.signal)
-      .then((summary) => setDeadTotal(summary.deadLettersBroadcast + summary.deadLettersChannelPost))
-      .catch(() => {
-        // Contagem é complementar (alerta da visão geral/menu).
-      });
-    return () => {
-      controller.abort();
-      loadAbortRef.current?.abort();
-    };
+    return () => loadAbortRef.current?.abort();
   }, [load]);
+
+  // Polling silencioso ~30s só no painel (menu) e na visão
+  // geral; pausa com aba oculta (hook) e com sheet de usuário
+  // aberto. Configurações/Auditoria (e as demais seções) não
+  // têm polling — só o refetch ao entrar, no `go`.
+  useSilentPolling(30_000, () => void load(true), {
+    enabled: section === null || section === "geral",
+    paused: selectedUserId !== null,
+  });
 
   const go = useCallback((next: AdminSection | null, filter?: UsersFilter) => {
     if (filter) setUsersFilter(filter);
@@ -139,7 +172,10 @@ export function AdminPage({
         }[next]
       : null;
     window.history.pushState(null, "", tab ? `/admin/dash?tab=${tab}` : "/admin/dash");
-  }, []);
+    // Refetch silencioso ao entrar na seção (dados frescos sem
+    // spinner); Configurações/Auditoria ficam de fora.
+    if (next !== "config" && next !== "auditoria") void load(true);
+  }, [load]);
 
   const patchUser = useCallback((userId: number, patch: Partial<User>) => {
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, ...patch } : u)));
@@ -195,8 +231,11 @@ export function AdminPage({
       title: "Monitoramento",
       desc: "Métricas, logs de canais e dead-letters",
       icon: <Activity size={21} />,
-      count: deadTotal > 0 ? `${deadTotal} dead-letter${deadTotal === 1 ? "" : "s"}` : undefined,
-      alert: deadTotal > 0,
+      count:
+        deadTotal !== null && deadTotal > 0
+          ? `${deadTotal} dead-letter${deadTotal === 1 ? "" : "s"}`
+          : undefined,
+      alert: deadTotal !== null && deadTotal > 0,
     },
     {
       id: "config",
@@ -237,6 +276,7 @@ export function AdminPage({
         users={users}
         channels={channels}
         deadTotal={deadTotal}
+        stale={stale}
         selfId={selfId}
         isOwner={isOwner}
         go={go}
@@ -315,6 +355,12 @@ export function AdminPage({
           <p className="mt-1.5 text-sm font-semibold leading-relaxed text-[var(--dim)]">
             Administração do bot: usuários, canais, avisos e sistema.
           </p>
+          {stale && (
+            <p className="adm-stale" role="status" style={{ marginTop: 6 }}>
+              <TriangleAlert size={14} aria-hidden /> Não consegui atualizar agora — mostrando
+              os últimos dados.
+            </p>
+          )}
         </div>
         {sections.map((item) => (
           <button
@@ -387,6 +433,7 @@ function AdminOverviewSection({
   users,
   channels,
   deadTotal,
+  stale,
   selfId,
   isOwner,
   go,
@@ -394,7 +441,8 @@ function AdminOverviewSection({
 }: {
   users: User[];
   channels: Channel[];
-  deadTotal: number;
+  deadTotal: number | null;
+  stale: boolean;
   selfId: number | null;
   isOwner: boolean;
   go: (section: AdminSection | null, filter?: UsersFilter) => void;
@@ -424,6 +472,12 @@ function AdminOverviewSection({
   return (
     <section aria-label="Visão geral" className="adm-sec">
       <AdminHead title="Visão geral" sub="Como o bot está agora." onBack={() => go(null)} />
+      {stale && (
+        <p className="adm-stale" role="status">
+          <TriangleAlert size={14} aria-hidden /> Não consegui atualizar agora — mostrando os
+          últimos dados.
+        </p>
+      )}
       <div className="adm-metrics">
         {metrics.map((metric) => (
           <div key={metric.label} className="adm-metric">
@@ -459,7 +513,7 @@ function AdminOverviewSection({
         </div>
       </div>
       <div className="adm-stack">
-        {deadTotal > 0 && (
+        {deadTotal !== null && deadTotal > 0 && (
           <button type="button" className="adm-alert adm-alert-err" onClick={() => go("monitoramento")}>
             <Wrench size={21} />
             <span className="adm-alert-main">

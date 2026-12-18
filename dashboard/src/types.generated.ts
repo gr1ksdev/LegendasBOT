@@ -287,6 +287,10 @@ export interface AlertConfig {
   enabledCanalParado?: boolean;
   enabledBroadcastFalhas?: boolean;
   limiarErros?: number;
+  /** Limiar absoluto de falhas FINAIS de broadcast (failed+unreachable) p/ alertar; 0/ausente usa o default 10 */
+  limiarBroadcastFalhas?: number;
+  /** Percentual mínimo de falhas finais sobre os concluídos p/ alertar; 0/ausente usa o default 20 */
+  limiarBroadcastPercentual?: number;
   limiarMinutos?: number;
   silencioMinutos?: number;
   resumoDiario?: boolean;

@@ -2445,24 +2445,31 @@ paths:
                     properties:
                       enqueued:
                         type: integer
+                      broadcastId:
+                        type: string
+                        description: ID do lote de broadcast (sempre criado; acompanhe em GET /api/admin/broadcasts)
                       duplicate:
                         type: boolean
-                        description: true quando a Idempotency-Key já tinha sido processada
+                        description: true quando a Idempotency-Key já tinha sido processada (broadcastId só vem se o lote existe)
         '400':
           $ref: '#/components/responses/BadRequest'
         '401': *id009
         '403': *id010
+        '409':
+          description: Idempotency-Key já usada com outro payload de broadcast (fingerprint divergente)
       description: 'Valida antes de enfileirar (target/mensagem/botões inválidos = 400, nada é
         enfileirado), resolve os destinatários, enfileira na fila durável e responde a contagem.
-        Header opcional Idempotency-Key: repetir o POST com a mesma chave não duplica o broadcast
-        (responde duplicate=true). Aceita JSON puro ou multipart (campo payload com o JSON de
+        Header opcional Idempotency-Key: repetir o POST com a mesma chave e o mesmo payload não
+        duplica o broadcast (responde duplicate=true); payload divergente na mesma chave é 409.
+        Dispatch parcial responde erro sem fechar o lote: repetir com a mesma chave e payload
+        completa quem faltou. Aceita JSON puro ou multipart (campo payload com o JSON de
         NoticeRequest + campo media com foto até 10 MB ou vídeo/arquivo até 50 MB; o arquivo vira
         file_id via staging no chat privado do admin, exigindo /start prévio no bot).
         deleteAfterMinutes > 0 agenda a exclusão automática de cada mensagem enviada; com usuários
         no alcance o teto é 2820 (47h, margem das 48h do Telegram no chat privado) e acima disso
         só target channels/channel_ids com canais registrados. A mensagem é validada já montada
         (prefixo de suporte nos alvos privados + formatação) nos tetos de 4096/1024 visíveis.
-        Falha antes de enfileirar libera a Idempotency-Key para o retry.'
+        Falha de dispatch libera a Idempotency-Key para o retry completar o mesmo lote.'
       parameters:
       - name: Idempotency-Key
         in: header
@@ -2908,8 +2915,11 @@ paths:
                     - errorsToday
                     - activeChannelsToday
                     - queuePending
+                    - queueBroadcastPending
+                    - queueChannelPostPending
                     - deadLettersBroadcast
                     - deadLettersChannelPost
+                    - queuesAvailable
                     properties:
                       postsToday:
                         type: integer
@@ -2923,16 +2933,132 @@ paths:
                       queuePending:
                         type: integer
                         format: int64
+                        description: Total legado (broadcast + channelPost); parcial se queuesAvailable=false
+                      queueBroadcastPending:
+                        type: integer
+                        format: int64
+                        description: Jobs pendentes só da fila de broadcast (inclui fallback em memória)
+                      queueChannelPostPending:
+                        type: integer
+                        format: int64
+                        description: Jobs pendentes só da fila channelPost (inclui fallback em memória)
                       deadLettersBroadcast:
                         type: integer
                         format: int64
+                        nullable: true
+                        description: null = desconhecido (Redis fora), nunca zero falso
                       deadLettersChannelPost:
                         type: integer
                         format: int64
+                        nullable: true
+                        description: null = desconhecido (Redis fora), nunca zero falso
+                      queuesAvailable:
+                        type: boolean
+                        description: false = retrato parcial (Redis fora; pendentes contam só o fallback em memória)
         '401': *id009
         '403': *id010
       description: 'Agrega channel_events do dia (America/Sao_Paulo, sem auditoria admin) com as
-        filas Redis de broadcast e channelPost. Não substitui o /metrics Prometheus.'
+        filas Redis de broadcast e channelPost (pendentes incluem o fallback em memória).
+        Redis fora não vira zero falso: queuesAvailable=false, pendentes parciais e
+        deadLetters* null. Não substitui o /metrics Prometheus.'
+      x-required-role: *id011
+  /api/admin/broadcasts:
+    get:
+      tags:
+      - Admin
+      operationId: adminListBroadcasts
+      summary: Lotes de broadcast recentes com desfechos finais
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        description: Quantos lotes (default 20, máximo 100)
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Sucesso
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                    - broadcasts
+                    properties:
+                      broadcasts:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                          - id
+                          - createdAt
+                          - actorId
+                          - target
+                          - total
+                          - enqueued
+                          - sent
+                          - failed
+                          - unreachable
+                          - discarded
+                          - pending
+                          - finishedAt
+                          - status
+                          - deleteAfterMinutes
+                          properties:
+                            id:
+                              type: string
+                            createdAt:
+                              type: string
+                              format: date-time
+                            actorId:
+                              type: integer
+                              format: int64
+                            target:
+                              type: string
+                            total:
+                              type: integer
+                            enqueued:
+                              type: integer
+                              description: Jobs na fila; -1 enquanto o dispatch não terminou
+                            sent:
+                              type: integer
+                            failed:
+                              type: integer
+                              description: Falha final (dead-letter)
+                            unreachable:
+                              type: integer
+                              description: Erro permanente (bloqueado/desativado/chat inexistente), sem retry nem dead-letter
+                            discarded:
+                              type: integer
+                              description: Descartados no dispatch (blacklist/inalcançável/desconhecido) + na revalidação do envio
+                            pending:
+                              type: integer
+                              description: Enfileirados sem desfecho final; 0 em lote finished
+                            finishedAt:
+                              type: string
+                              format: date-time
+                              nullable: true
+                            status:
+                              type: string
+                              enum:
+                              - dispatching
+                              - running
+                              - finished
+                            deleteAfterMinutes:
+                              type: integer
+        '401': *id009
+        '403': *id010
+      description: 'Lotes mais recentes primeiro. Todo broadcast (painel ou comando do Telegram, com ou sem exclusão automática) cria um lote; o fechamento registra o evento admin_audit/broadcast_finished.'
       x-required-role: *id011
   /api/admin/alerts:
     get:
@@ -3962,6 +4088,16 @@ components:
           type: integer
           minimum: 1
           maximum: 1000
+        limiarBroadcastFalhas:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          description: Limiar absoluto de falhas FINAIS de broadcast (failed+unreachable) p/ alertar; 0/ausente usa o default 10
+        limiarBroadcastPercentual:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Percentual mínimo de falhas finais sobre os concluídos p/ alertar; 0/ausente usa o default 20
         limiarMinutos:
           type: integer
           minimum: 1

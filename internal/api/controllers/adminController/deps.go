@@ -26,11 +26,12 @@ type Deps struct {
 	// AutoDeleteService fecha o lote de exclusão do broadcast
 	// quando o dispatch termina depois das exclusões (A5).
 	AutoDeleteService *services.AutoDeleteService
-	// AdminPanelRepo cria o lote de broadcast com exclusão
-	// automática (broadcast_batches) no dispatch do notice.
+	// AdminPanelRepo cria o lote de broadcast (broadcast_batches,
+	// sempre — com ou sem exclusão automática) no dispatch do notice.
 	AdminPanelRepo interface {
 		CreateBroadcastBatch(ctx context.Context, batch *models.BroadcastBatch) error
-		SetBroadcastBatchEnqueued(ctx context.Context, id string, enqueued int) error
+		GetBroadcastBatch(ctx context.Context, id string) (*models.BroadcastBatch, error)
+		SetBroadcastBatchDispatch(ctx context.Context, id string, total, enqueued, dispatchDiscarded int) error
 	}
 }
 

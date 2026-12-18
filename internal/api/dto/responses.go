@@ -289,12 +289,42 @@ type BulkDeleteResultDTO struct {
 }
 
 // NoticeEnqueuedDTO é o data de POST /api/admin/notice (auditoria
-// B8): quantos jobs entraram na fila durável. Duplicate=true quando
-// a Idempotency-Key já tinha sido processada (nada foi enfileirado
-// de novo).
+// B8): quantos jobs entraram na fila durável e o broadcastId do
+// lote (sempre criado, com ou sem exclusão automática; acompanhe
+// em GET /api/admin/broadcasts). Duplicate=true quando a
+// Idempotency-Key já tinha sido processada (nada foi enfileirado
+// de novo; broadcastId é o do lote original).
 type NoticeEnqueuedDTO struct {
-	Enqueued  int  `json:"enqueued"`
-	Duplicate bool `json:"duplicate,omitempty"`
+	Enqueued    int    `json:"enqueued"`
+	BroadcastID string `json:"broadcastId,omitempty"`
+	Duplicate   bool   `json:"duplicate,omitempty"`
+}
+
+// BroadcastBatchDTO é um lote de GET /api/admin/broadcasts.
+// discarded soma o descarte no dispatch (blacklist/inalcançável/
+// desconhecido) com o descarte na revalidação do envio; pending é
+// enqueued menos os desfechos finais. status:
+// dispatching|running|finished; finishedAt null até fechar.
+type BroadcastBatchDTO struct {
+	ID                 string     `json:"id"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	ActorID            int64      `json:"actorId"`
+	Target             string     `json:"target"`
+	Total              int        `json:"total"`
+	Enqueued           int        `json:"enqueued"`
+	Sent               int        `json:"sent"`
+	Failed             int        `json:"failed"`
+	Unreachable        int        `json:"unreachable"`
+	Discarded          int        `json:"discarded"`
+	Pending            int        `json:"pending"`
+	FinishedAt         *time.Time `json:"finishedAt"`
+	Status             string     `json:"status"`
+	DeleteAfterMinutes int        `json:"deleteAfterMinutes"`
+}
+
+// BroadcastListDTO é o data de GET /api/admin/broadcasts.
+type BroadcastListDTO struct {
+	Broadcasts []BroadcastBatchDTO `json:"broadcasts"`
 }
 
 type LogsDeletedDTO struct {
@@ -475,27 +505,35 @@ type PublishPostBuilderDTO struct {
 }
 
 // MonitoringSummaryDTO é o data de GET /api/admin/monitoring/summary.
+// Redis fora: deadLetters* vêm null (desconhecido, não zero),
+// pendentes contam só o fallback em memória e queuesAvailable=false
+// marca o retrato como parcial.
 type MonitoringSummaryDTO struct {
-	PostsToday             int64 `json:"postsToday"`
-	ErrorsToday            int64 `json:"errorsToday"`
-	ActiveChannelsToday    int64 `json:"activeChannelsToday"`
-	QueuePending           int64 `json:"queuePending"`
-	DeadLettersBroadcast   int64 `json:"deadLettersBroadcast"`
-	DeadLettersChannelPost int64 `json:"deadLettersChannelPost"`
+	PostsToday              int64  `json:"postsToday"`
+	ErrorsToday             int64  `json:"errorsToday"`
+	ActiveChannelsToday     int64  `json:"activeChannelsToday"`
+	QueuePending            int64  `json:"queuePending"`
+	QueueBroadcastPending   int64  `json:"queueBroadcastPending"`
+	QueueChannelPostPending int64  `json:"queueChannelPostPending"`
+	DeadLettersBroadcast    *int64 `json:"deadLettersBroadcast"`
+	DeadLettersChannelPost  *int64 `json:"deadLettersChannelPost"`
+	QueuesAvailable         bool   `json:"queuesAvailable"`
 }
 
 // AlertConfigDTO é o data de GET/PUT /api/admin/alerts.
 type AlertConfigDTO struct {
-	EnabledErrosSeguidos   bool   `json:"enabledErrosSeguidos"`
-	EnabledBotRemovido     bool   `json:"enabledBotRemovido"`
-	EnabledDeadLetter      bool   `json:"enabledDeadLetter"`
-	EnabledCanalParado     bool   `json:"enabledCanalParado"`
-	EnabledBroadcastFalhas bool   `json:"enabledBroadcastFalhas"`
-	LimiarErros            int    `json:"limiarErros"`
-	LimiarMinutos          int    `json:"limiarMinutos"`
-	SilencioMinutos        int    `json:"silencioMinutos"`
-	ResumoDiario           bool   `json:"resumoDiario"`
-	ResumoHorario          string `json:"resumoHorario"`
+	EnabledErrosSeguidos      bool   `json:"enabledErrosSeguidos"`
+	EnabledBotRemovido        bool   `json:"enabledBotRemovido"`
+	EnabledDeadLetter         bool   `json:"enabledDeadLetter"`
+	EnabledCanalParado        bool   `json:"enabledCanalParado"`
+	EnabledBroadcastFalhas    bool   `json:"enabledBroadcastFalhas"`
+	LimiarErros               int    `json:"limiarErros"`
+	LimiarBroadcastFalhas     int    `json:"limiarBroadcastFalhas"`
+	LimiarBroadcastPercentual int    `json:"limiarBroadcastPercentual"`
+	LimiarMinutos             int    `json:"limiarMinutos"`
+	SilencioMinutos           int    `json:"silencioMinutos"`
+	ResumoDiario              bool   `json:"resumoDiario"`
+	ResumoHorario             string `json:"resumoHorario"`
 }
 
 // BackupStatusDTO é o data de GET /api/admin/backup/status.

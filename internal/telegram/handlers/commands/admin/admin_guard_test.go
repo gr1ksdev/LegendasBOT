@@ -120,7 +120,7 @@ func setupAdminTg(t *testing.T) *adminTgEnv {
 	if err != nil {
 		t.Fatalf("sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.Channel{}, &models.ChannelEvent{}, &models.ServerConfig{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.Channel{}, &models.ChannelEvent{}, &models.ServerConfig{}, &models.BroadcastBatch{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	for _, u := range []models.User{
@@ -156,6 +156,7 @@ func setupAdminTg(t *testing.T) *adminTgEnv {
 		ServerService:       services.NewServerService(repositories.NewServerConfigRepository(db)),
 		BroadcastQueue:      enqueuer,
 		ChannelEventService: services.NewChannelEventService(repositories.NewChannelEventRepository(db)),
+		AdminPanelService:   services.NewAdminPanelService(repositories.NewAdminPanelRepository(db), nil, nil),
 	}
 
 	updates := make(chan telego.Update, 16)

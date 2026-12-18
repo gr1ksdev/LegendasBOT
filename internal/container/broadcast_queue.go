@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
@@ -100,11 +102,65 @@ type BroadcastQueue struct {
 	// ou descarte sem Redis): o container usa para fechar a conta
 	// do auto-delete do lote (deleted+failed == enqueued).
 	onDeadLetter func(job BroadcastJob)
+	// onOutcome é avisado em TODO desfecho final do job (sent,
+	// failed, unreachable, discarded): o container conta no lote,
+	// marca usuário inalcançável e fecha o lote/evento.
+	onOutcome func(job BroadcastJob, outcome BroadcastJobOutcome, err error)
+	// fallbackSeen dedupa enqueue idempotente no fallback em
+	// memória (jobID -> quando entrou): sem Redis, retry com a
+	// mesma Idempotency-Key não duplica quem já está no chan.
+	fallbackSeenMu sync.Mutex
+	fallbackSeen   map[string]time.Time
+}
+
+// BroadcastJobOutcome é o desfecho final de um job de broadcast.
+type BroadcastJobOutcome string
+
+const (
+	BroadcastOutcomeSent        BroadcastJobOutcome = "sent"
+	BroadcastOutcomeFailed      BroadcastJobOutcome = "failed"
+	BroadcastOutcomeUnreachable BroadcastJobOutcome = "unreachable"
+	BroadcastOutcomeDiscarded   BroadcastJobOutcome = "discarded"
+)
+
+// ErrBroadcastDiscarded é devolvido pelo sender quando o job é
+// descartado na revalidação (blacklist, destinatário inexistente,
+// ator sem tier, mídia inválida): desfecho final sem retry e sem
+// dead-letter, contado como discarded no lote.
+var ErrBroadcastDiscarded = errors.New("broadcast: job descartado na revalidação")
+
+// BroadcastDiscardedError carrega o MOTIVO do descarte (preservado
+// no last_error do job e na linha de auto-delete do lote).
+type BroadcastDiscardedError struct{ Reason string }
+
+func (e *BroadcastDiscardedError) Error() string {
+	if e.Reason == "" {
+		return ErrBroadcastDiscarded.Error()
+	}
+	return "broadcast: job descartado na revalidação: " + e.Reason
+}
+func (e *BroadcastDiscardedError) Unwrap() error { return ErrBroadcastDiscarded }
+
+// DiscardBroadcastJob monta o erro de descarte com motivo.
+func DiscardBroadcastJob(reason string) error {
+	return &BroadcastDiscardedError{Reason: reason}
 }
 
 // SetDeadLetterHook registra o aviso de morte definitiva do job.
 func (q *BroadcastQueue) SetDeadLetterHook(fn func(job BroadcastJob)) {
 	q.onDeadLetter = fn
+}
+
+// SetOutcomeHook registra o aviso de desfecho final do job.
+func (q *BroadcastQueue) SetOutcomeHook(fn func(job BroadcastJob, outcome BroadcastJobOutcome, err error)) {
+	q.onOutcome = fn
+}
+
+func (q *BroadcastQueue) notifyOutcome(job BroadcastJob, outcome BroadcastJobOutcome, err error) {
+	metrics.Inc("broadcast_final_outcomes_total", "Desfechos finais de jobs de broadcast.", metrics.Labels{"outcome": string(outcome)})
+	if q.onOutcome != nil {
+		q.onOutcome(job, outcome, err)
+	}
 }
 
 func NewBroadcastQueue() *BroadcastQueue {
@@ -269,18 +325,57 @@ func (q *BroadcastQueue) Enqueue(ctx context.Context, job BroadcastJob) error {
 	} else {
 		logger.WarnCtx(ctx, "APP", "Broadcast: Redis indisponível, usando fila em memória")
 	}
+	if q.markFallbackSeen(job.ID) {
+		// Retry idempotente sem Redis: já entrou no fallback.
+		metrics.Inc("broadcast_enqueue_total", "Jobs de broadcast enfileirados por backend.", metrics.Labels{"backend": "duplicate"})
+		return nil
+	}
 	q.trackFallback(job)
 	select {
 	case q.fallback <- job:
 		metrics.Inc("broadcast_enqueue_total", "Jobs de broadcast enfileirados por backend.", metrics.Labels{"backend": "fallback"})
 		return nil
 	default:
+		q.unmarkFallbackSeen(job.ID)
 		// Não bloqueia o chamador até o ctx expirar: fallback cheio
 		// é erro imediato e visível.
 		q.untrackFallback(job)
 		metrics.Inc("broadcast_enqueue_total", "Jobs de broadcast enfileirados por backend.", metrics.Labels{"backend": "dropped_full"})
 		return ErrBroadcastQueueFull
 	}
+}
+
+// markFallbackSeen registra o jobID no dedup do fallback e diz se
+// ele já estava lá (retry). Entradas vencem em 24h (TTL da
+// Idempotency-Key); limpeza oportunista quando o mapa cresce.
+func (q *BroadcastQueue) markFallbackSeen(jobID string) bool {
+	if jobID == "" {
+		return false
+	}
+	q.fallbackSeenMu.Lock()
+	defer q.fallbackSeenMu.Unlock()
+	if q.fallbackSeen == nil {
+		q.fallbackSeen = make(map[string]time.Time)
+	}
+	now := time.Now()
+	if at, ok := q.fallbackSeen[jobID]; ok && now.Sub(at) < 24*time.Hour {
+		return true
+	}
+	if len(q.fallbackSeen) > 10000 {
+		for id, at := range q.fallbackSeen {
+			if now.Sub(at) >= 24*time.Hour {
+				delete(q.fallbackSeen, id)
+			}
+		}
+	}
+	q.fallbackSeen[jobID] = now
+	return false
+}
+
+func (q *BroadcastQueue) unmarkFallbackSeen(jobID string) {
+	q.fallbackSeenMu.Lock()
+	defer q.fallbackSeenMu.Unlock()
+	delete(q.fallbackSeen, jobID)
 }
 
 // Snapshot devolve profundidade e idade do job mais antigo (segundos)
@@ -419,16 +514,22 @@ func (q *BroadcastQueue) processRedisJob(ctx context.Context, client *redis.Clie
 	var job BroadcastJob
 	if err := json.Unmarshal([]byte(raw), &job); err != nil {
 		logger.ErrorCtx(ctx, "APP", "Broadcast: job inválido na fila, movendo pra dead-letter: %v", err)
-		// Destino antes do ack (B3): grava na dead-letter e só
-		// depois remove de processing.
-		if !q.pushDead(ctx, client, raw) {
-			// Erro ambíguo do pipeline: se o payload já está na
-			// dead-letter, o ack pode sair; senão fica em processing.
-			if found, verr := listContains(ctx, client, BroadcastDeadKey, raw); verr != nil || !found {
+		// Extrai o que der do payload quebrado (broadcast_id/job/
+		// chat) para o lote fechar a conta como failed em vez de
+		// ficar pending para sempre; a dead-letter guarda
+		// last_error/failed_at e o payload cru truncado.
+		job = extractInvalidBroadcastJob(raw, err)
+		payload, merr := json.Marshal(job)
+		if merr != nil {
+			payload = []byte(raw)
+		}
+		if !q.pushDead(ctx, client, string(payload)) {
+			if found, verr := listContains(ctx, client, BroadcastDeadKey, string(payload)); verr != nil || !found {
 				logger.ErrorCtx(ctx, "APP", "Broadcast: erro ao gravar job inválido na dead-letter (fica em processing)")
 				return
 			}
 		}
+		q.notifyOutcome(job, BroadcastOutcomeFailed, err)
 		_ = client.LRem(ctx, BroadcastProcessingKey, 1, raw).Err()
 		metrics.Inc("broadcast_dead_letter_total", "Jobs de broadcast movidos para dead-letter.", nil)
 		return
@@ -445,24 +546,91 @@ func (q *BroadcastQueue) processRedisJob(ctx context.Context, client *redis.Clie
 	defer claim.release(ctx)
 
 	if err := q.send(ctx, job, sender); err != nil {
+		if errors.Is(err, ErrBroadcastDiscarded) {
+			job.LastError = truncateBroadcastError(err)
+			now := time.Now().UTC()
+			job.FailedAt = &now
+			q.notifyOutcome(job, BroadcastOutcomeDiscarded, err)
+			q.ackProcessing(ctx, client, raw)
+			return
+		}
 		logger.ErrorCtx(ctx, "APP", "Erro ao enviar para %d: %v", job.ChatID, err)
 		q.handleFailure(ctx, client, raw, job, err)
 		return
 	}
-	// Ack: sai da lista de processamento. O ID do job torna o LREM
-	// não-ambíguo entre jobs idênticos para o mesmo chat.
+	// Desfecho ANTES do ack: crash/ack falho reprocessa, mas o
+	// claim por job_id impede contar/marcas de novo. Ack primeiro
+	// perdia o desfecho para sempre.
+	q.notifyOutcome(job, BroadcastOutcomeSent, nil)
 	if err := client.LRem(ctx, BroadcastProcessingKey, 1, raw).Err(); err != nil {
 		logger.WarnCtx(ctx, "APP", "Broadcast: erro no ack do job %d (pode reenviar após restart): %v", job.ChatID, err)
 	}
 }
 
+var (
+	invalidJobStringField = func(field string) *regexp.Regexp {
+		return regexp.MustCompile(`"` + field + `"\s*:\s*"([^"]+)"`)
+	}
+	invalidJobIDRe        = invalidJobStringField("id")
+	invalidJobBroadcastRe = invalidJobStringField("broadcast_id")
+	invalidJobChatRe      = regexp.MustCompile(`"chat_id"\s*:\s*(-?\d+)`)
+	invalidJobActorRe     = regexp.MustCompile(`"actor_id"\s*:\s*(-?\d+)`)
+	invalidJobDeleteRe    = regexp.MustCompile(`"delete_after_minutes"\s*:\s*(\d+)`)
+)
+
+// extractInvalidBroadcastJob monta o job mínimo de um payload
+// ilegível: IDs extraídos por regex (quando presentes), motivo em
+// LastError, FailedAt agora e o cru truncado em InvalidRaw (o
+// replay descarta em vez de reenviar job vazio).
+func extractInvalidBroadcastJob(raw string, parseErr error) BroadcastJob {
+	now := time.Now().UTC()
+	job := BroadcastJob{
+		LastError:  truncateBroadcastError(fmt.Errorf("job inválido na fila: %w", parseErr)),
+		FailedAt:   &now,
+		InvalidRaw: truncateRunes(raw, 2000),
+	}
+	if m := invalidJobIDRe.FindStringSubmatch(raw); m != nil {
+		job.ID = m[1]
+	} else {
+		job.ID = broadcastClaimID(BroadcastJob{}, raw)
+	}
+	if m := invalidJobBroadcastRe.FindStringSubmatch(raw); m != nil {
+		job.BroadcastID = m[1]
+	}
+	if m := invalidJobChatRe.FindStringSubmatch(raw); m != nil {
+		job.ChatID, _ = strconv.ParseInt(m[1], 10, 64)
+	}
+	if m := invalidJobActorRe.FindStringSubmatch(raw); m != nil {
+		job.ActorID, _ = strconv.ParseInt(m[1], 10, 64)
+	}
+	if m := invalidJobDeleteRe.FindStringSubmatch(raw); m != nil {
+		job.DeleteAfterMinutes, _ = strconv.Atoi(m[1])
+	}
+	return job
+}
+
+func truncateRunes(s string, max int) string {
+	if r := []rune(s); len(r) > max {
+		return string(r[:max]) + "…"
+	}
+	return s
+}
+
 func (q *BroadcastQueue) processFallbackJob(ctx context.Context, job BroadcastJob, sender BroadcastSender) {
 	q.untrackFallback(job)
 	if err := q.send(ctx, job, sender); err != nil {
+		if errors.Is(err, ErrBroadcastDiscarded) {
+			job.LastError = truncateBroadcastError(err)
+			now := time.Now().UTC()
+			job.FailedAt = &now
+			q.notifyOutcome(job, BroadcastOutcomeDiscarded, err)
+			return
+		}
 		logger.ErrorCtx(ctx, "APP", "Erro ao enviar para %d: %v", job.ChatID, err)
 		q.handleFailure(ctx, q.client(), "", job, err)
 		return
 	}
+	q.notifyOutcome(job, BroadcastOutcomeSent, nil)
 }
 
 func (q *BroadcastQueue) send(ctx context.Context, job BroadcastJob, sender BroadcastSender) error {
@@ -473,7 +641,9 @@ func (q *BroadcastQueue) send(ctx context.Context, job BroadcastJob, sender Broa
 	defer cancel()
 	err := sender(sendCtx, job)
 	result := "sent"
-	if err != nil {
+	if errors.Is(err, ErrBroadcastDiscarded) {
+		result = "discarded"
+	} else if err != nil {
 		result = "failed"
 	}
 	metrics.Inc("broadcast_send_attempts_total", "Tentativas de envio de broadcast por resultado.", metrics.Labels{"result": result})
@@ -494,6 +664,20 @@ func (q *BroadcastQueue) send(ctx context.Context, job BroadcastJob, sender Broa
 // nunca perda silenciosa. O backoff usa contexto desacoplado: shutdown
 // durante a espera não descarta o job.
 func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client, raw string, job BroadcastJob, sendErr error) {
+	job.LastError = truncateBroadcastError(sendErr)
+	// Erro permanente (bloqueado/desativado/chat inexistente/sem
+	// direitos, via tgerr): retry não conserta e dead-letter
+	// replayável só repetiria a recusa. Desfecho final
+	// unreachable: ack, conta no lote e marca o usuário para sair
+	// dos próximos broadcasts (hook do container).
+	if tgerr.Classify(sendErr).Blocked {
+		now := time.Now().UTC()
+		job.FailedAt = &now
+		logger.WarnCtx(ctx, "APP", "Broadcast: destinatário %d inalcançável (erro permanente): %v", job.ChatID, sendErr)
+		q.notifyOutcome(job, BroadcastOutcomeUnreachable, sendErr)
+		q.ackProcessing(ctx, client, raw)
+		return
+	}
 	if wait, ok := tgerr.RetryAfter(sendErr); ok && job.RateLimitWaits < broadcastMaxRateLimitWaits {
 		job.RateLimitWaits++
 		capped := wait
@@ -513,6 +697,8 @@ func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client
 	job.Attempts++
 
 	if job.Attempts >= broadcastMaxAttempts {
+		now := time.Now().UTC()
+		job.FailedAt = &now
 		metrics.Inc("broadcast_dead_letter_total", "Jobs de broadcast movidos para dead-letter.", nil)
 		logger.ErrorCtx(ctx, "APP", "Broadcast: job para %d falhou %d vezes, movendo pra dead-letter", job.ChatID, job.Attempts)
 		if client != nil {
@@ -538,12 +724,14 @@ func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client
 				logger.ErrorCtx(ctx, "APP", "Broadcast: erro ao serializar job para dead-letter (mantido em processing): %v", err)
 				return
 			}
-			q.ackProcessing(ctx, client, raw)
 			q.notifyDeadLetter(job)
+			q.notifyOutcome(job, BroadcastOutcomeFailed, sendErr)
+			q.ackProcessing(ctx, client, raw)
 			return
 		}
 		logger.ErrorCtx(ctx, "APP", "Broadcast: sem Redis, job para %d descartado após %d tentativas", job.ChatID, job.Attempts)
 		q.notifyDeadLetter(job)
+		q.notifyOutcome(job, BroadcastOutcomeFailed, sendErr)
 		return
 	}
 
@@ -551,6 +739,20 @@ func (q *BroadcastQueue) handleFailure(ctx context.Context, client *redis.Client
 	// ctx, a espera encurta mas o requeue acontece mesmo assim.
 	q.wait(context.WithoutCancel(ctx), q.backoff(job.Attempts))
 	q.requeue(ctx, client, raw, job)
+}
+
+// truncateBroadcastError limita o last_error gravado no job
+// (payload da dead-letter expõe; descrição do Telegram é curta,
+// mas erro de rede pode vir gigante).
+func truncateBroadcastError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if r := []rune(msg); len(r) > 500 {
+		return string(r[:500]) + "…"
+	}
+	return msg
 }
 
 func (q *BroadcastQueue) notifyDeadLetter(job BroadcastJob) {
@@ -666,5 +868,11 @@ func (q *BroadcastQueue) requeueAsync(job BroadcastJob) {
 	logger.ErrorCtx(context.Background(), "APP", "Broadcast: requeue em background desistiu do job para %d após 10min", job.ChatID)
 	// Morte definitiva também por aqui: sem o hook, o lote de
 	// auto-delete nunca fecha (enqueued contou este job).
+	now := time.Now().UTC()
+	job.FailedAt = &now
+	if job.LastError == "" {
+		job.LastError = "requeue em background desistiu após 10min"
+	}
 	q.notifyDeadLetter(job)
+	q.notifyOutcome(job, BroadcastOutcomeFailed, errors.New(job.LastError))
 }

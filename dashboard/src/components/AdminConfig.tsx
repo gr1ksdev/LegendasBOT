@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Archive, Bell, Check, Copy, Loader2, X } from "lucide-react";
 import {
   fetchAdminAlerts,
@@ -38,6 +38,8 @@ const DEFAULT_ALERTS: AdminAlerts = {
   enabledCanalParado: false,
   enabledBroadcastFalhas: true,
   limiarErros: 5,
+  limiarBroadcastFalhas: 10,
+  limiarBroadcastPercentual: 20,
   limiarMinutos: 10,
   silencioMinutos: 60,
   resumoDiario: true,
@@ -67,10 +69,32 @@ export function AdminConfig({
   const [pbPayload, setPbPayload] = useState("");
   const [payloadOpen, setPayloadOpen] = useState(false);
   const [alerts, setAlerts] = useState<AdminAlerts>(DEFAULT_ALERTS);
+  // Sem o GET inicial dos alertas não dá para salvar: o formulário
+  // estaria com os padrões e o PUT resetaria a configuração
+  // customizada do owner sem ele perceber.
+  const [alertsLoaded, setAlertsLoaded] = useState(false);
+  const [alertsError, setAlertsError] = useState("");
   const [silenceHours, setSilenceHours] = useState("1");
   const [backup, setBackup] = useState<BackupStatus | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [saving, setSaving] = useState("");
+
+  const loadAlerts = useCallback(async (alive: () => boolean = () => true) => {
+    try {
+      const data = await fetchAdminAlerts();
+      if (!alive()) return;
+      setAlerts(normalizeAlerts(data));
+      setSilenceHours(String(Math.max(1, Math.round((data.silencioMinutos || 60) / 60))));
+      setAlertsLoaded(true);
+      setAlertsError("");
+    } catch (err) {
+      if (!alive()) return;
+      setAlertsLoaded(false);
+      setAlertsError(
+        err instanceof Error ? err.message : "Erro ao carregar os alertas",
+      );
+    }
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -93,15 +117,7 @@ export function AdminConfig({
       .catch((err) => {
         if (alive) setConfigError(err instanceof Error ? err.message : "Erro ao carregar as configurações");
       });
-    fetchAdminAlerts()
-      .then((data) => {
-        if (!alive) return;
-        setAlerts({ ...DEFAULT_ALERTS, ...data });
-        setSilenceHours(String(Math.max(1, Math.round((data.silencioMinutos || 60) / 60))));
-      })
-      .catch(() => {
-        // Alertas são complementares: mantém o padrão do mock.
-      });
+    void loadAlerts(() => alive);
     fetchBackupStatus()
       .then((data) => {
         if (alive) setBackup(data);
@@ -112,7 +128,7 @@ export function AdminConfig({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [loadAlerts]);
 
   const toggle = (key: keyof typeof sys, label: string) => (value: boolean) => {
     setSys((prev) => ({ ...prev, [key]: value }));
@@ -150,16 +166,24 @@ export function AdminConfig({
 
   const saveAlerts = async () => {
     if (!isOwner || saving) return;
+    if (!alertsLoaded) {
+      toast.error(
+        "Não carreguei os alertas atuais — salvar agora resetaria sua configuração. Tente recarregar os alertas.",
+      );
+      return;
+    }
     setSaving("Alertas");
     try {
       const saved = await updateAdminAlerts({
         ...alerts,
         limiarErros: clamp(alerts.limiarErros, 2, 50),
+        limiarBroadcastFalhas: clamp(alerts.limiarBroadcastFalhas, 1, 100_000),
+        limiarBroadcastPercentual: clamp(alerts.limiarBroadcastPercentual, 1, 100),
         limiarMinutos: clamp(alerts.limiarMinutos, 1, 120),
         silencioMinutos: clamp((parseInt(silenceHours, 10) || 0) * 60, 0, 24 * 60),
         resumoHorario: alerts.resumoHorario || "08:00",
       });
-      setAlerts({ ...DEFAULT_ALERTS, ...saved });
+      setAlerts(normalizeAlerts(saved));
       toast.success("Alertas salvo.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao salvar os alertas");
@@ -191,12 +215,12 @@ export function AdminConfig({
     }
   };
 
-  const saveBtn = (label: string, onSave: () => void) => (
+  const saveBtn = (label: string, onSave: () => void, blocked = false) => (
     <button
       type="button"
       className="adm-btn"
       style={{ marginTop: 14 }}
-      disabled={!isOwner || saving === label}
+      disabled={!isOwner || blocked || saving === label}
       onClick={onSave}
       aria-label={isOwner ? `Salvar ${label}` : `Salvar ${label} (só owner)`}
     >
@@ -351,42 +375,95 @@ export function AdminConfig({
             </span>
           </span>
         </div>
+        {alertsError && (
+          <>
+            <p className="adm-error-box" style={{ marginTop: 14 }}>
+              Não consegui carregar os alertas atuais ({alertsError}). Editar e salvar fica
+              bloqueado para não resetar sua configuração com os padrões.
+            </p>
+            <button
+              type="button"
+              className="adm-btn-soft"
+              style={{ marginTop: 10 }}
+              onClick={() => void loadAlerts()}
+            >
+              Tentar carregar os alertas de novo
+            </button>
+          </>
+        )}
         <div className="adm-stack" style={{ marginTop: 14 }}>
           <AdmSwitch
             label="Erros seguidos no canal"
             desc="Mesmo canal falhando várias vezes seguidas."
             checked={alerts.enabledErrosSeguidos}
             onChange={alertToggle("enabledErrosSeguidos", "Alerta de erros seguidos")}
-            disabled={!isOwner}
+            disabled={!isOwner || !alertsLoaded}
           />
           <AdmSwitch
             label="Bot removido ou sem admin"
             desc="O bot saiu do canal ou perdeu o admin."
             checked={alerts.enabledBotRemovido}
             onChange={alertToggle("enabledBotRemovido", "Alerta de bot removido")}
-            disabled={!isOwner}
+            disabled={!isOwner || !alertsLoaded}
           />
           <AdmSwitch
             label="Dead-letter nova"
             desc="Envio que morreu na fila e precisa de decisão."
             checked={alerts.enabledDeadLetter}
             onChange={alertToggle("enabledDeadLetter", "Alerta de dead-letter")}
-            disabled={!isOwner}
+            disabled={!isOwner || !alertsLoaded}
           />
           <AdmSwitch
             label="Canal parado há 48h"
             desc="Canal que postava e ficou 48h sem processar post."
             checked={alerts.enabledCanalParado}
             onChange={alertToggle("enabledCanalParado", "Alerta de canal parado")}
-            disabled={!isOwner}
+            disabled={!isOwner || !alertsLoaded}
           />
           <AdmSwitch
             label="Broadcast com muitas falhas"
-            desc="Broadcast que falhou para muita gente de uma vez."
+            desc={`Alerta quando as falhas finais chegam a ${alerts.limiarBroadcastFalhas || 10} e a ${alerts.limiarBroadcastPercentual || 20}% dos concluídos.`}
             checked={alerts.enabledBroadcastFalhas}
             onChange={alertToggle("enabledBroadcastFalhas", "Alerta de broadcast")}
-            disabled={!isOwner}
+            disabled={!isOwner || !alertsLoaded}
           />
+        </div>
+        <div className="adm-grid2" style={{ marginTop: 14 }}>
+          <div>
+            <p className="adm-label">Limiar broadcast: falhas</p>
+            <input
+              className="adm-input"
+              type="number"
+              min="1"
+              max="100000"
+              value={alerts.limiarBroadcastFalhas}
+              disabled={!isOwner || !alertsLoaded}
+              onChange={(e) =>
+                setAlerts((prev) => ({ ...prev, limiarBroadcastFalhas: Number(e.target.value) }))
+              }
+              aria-label="Limiar de falhas de broadcast"
+              inputMode="numeric"
+            />
+          </div>
+          <div>
+            <p className="adm-label">Limiar broadcast (%)</p>
+            <input
+              className="adm-input"
+              type="number"
+              min="1"
+              max="100"
+              value={alerts.limiarBroadcastPercentual}
+              disabled={!isOwner || !alertsLoaded}
+              onChange={(e) =>
+                setAlerts((prev) => ({
+                  ...prev,
+                  limiarBroadcastPercentual: Number(e.target.value),
+                }))
+              }
+              aria-label="Limiar percentual de falhas de broadcast"
+              inputMode="numeric"
+            />
+          </div>
         </div>
         <div className="adm-grid2" style={{ marginTop: 14 }}>
           <div>
@@ -397,7 +474,7 @@ export function AdminConfig({
               min="2"
               max="50"
               value={alerts.limiarErros}
-              disabled={!isOwner}
+              disabled={!isOwner || !alertsLoaded}
               onChange={(e) => setAlerts((prev) => ({ ...prev, limiarErros: Number(e.target.value) }))}
               aria-label="Limiar de erros seguidos"
               inputMode="numeric"
@@ -411,7 +488,7 @@ export function AdminConfig({
               min="1"
               max="120"
               value={alerts.limiarMinutos}
-              disabled={!isOwner}
+              disabled={!isOwner || !alertsLoaded}
               onChange={(e) => setAlerts((prev) => ({ ...prev, limiarMinutos: Number(e.target.value) }))}
               aria-label="Janela do limiar em minutos"
               inputMode="numeric"
@@ -423,7 +500,7 @@ export function AdminConfig({
             label="Silêncio por canal"
             desc={`Depois de alertar, espera ${silenceHours || "1"}h para repetir do mesmo canal. Se continuar, manda um “continua falhando” com a contagem atualizada.`}
             checked={Number(silenceHours) > 0}
-            disabled={!isOwner}
+            disabled={!isOwner || !alertsLoaded}
             onChange={(value) => {
               setSilenceHours(value ? "1" : "0");
               toast.success(`Silêncio por canal ${value ? "ativado" : "desativado"}.`);
@@ -434,7 +511,7 @@ export function AdminConfig({
             desc={`Posts, erros e canais novos do dia anterior, às ${alerts.resumoHorario || "08:00"}.`}
             checked={alerts.resumoDiario}
             onChange={alertToggle("resumoDiario", "Resumo diário")}
-            disabled={!isOwner}
+            disabled={!isOwner || !alertsLoaded}
           />
         </div>
         <div className="adm-grid2" style={{ marginTop: 14 }}>
@@ -446,7 +523,7 @@ export function AdminConfig({
               min="1"
               max="24"
               value={silenceHours}
-              disabled={!isOwner}
+              disabled={!isOwner || !alertsLoaded}
               onChange={(e) => setSilenceHours(e.target.value)}
               aria-label="Silêncio por canal em horas"
               inputMode="numeric"
@@ -458,7 +535,7 @@ export function AdminConfig({
               className="adm-input"
               type="time"
               value={alerts.resumoHorario}
-              disabled={!isOwner}
+              disabled={!isOwner || !alertsLoaded}
               onChange={(e) => setAlerts((prev) => ({ ...prev, resumoHorario: e.target.value }))}
               aria-label="Horário do resumo diário"
             />
@@ -484,7 +561,7 @@ export function AdminConfig({
             </div>
           </div>
         </div>
-        {saveBtn("Alertas", () => void saveAlerts())}
+        {saveBtn("Alertas", () => void saveAlerts(), !alertsLoaded)}
       </div>
 
       <div className="adm-card">
@@ -612,6 +689,18 @@ export function AdminConfig({
       )}
     </section>
   );
+}
+
+/** 0/ausente nos limiares de broadcast = default do backend
+ * (10 falhas / 20%); a tela mostra e salva o valor efetivo. */
+function normalizeAlerts(data: AdminAlerts): AdminAlerts {
+  return {
+    ...DEFAULT_ALERTS,
+    ...data,
+    limiarBroadcastFalhas: data.limiarBroadcastFalhas || DEFAULT_ALERTS.limiarBroadcastFalhas,
+    limiarBroadcastPercentual:
+      data.limiarBroadcastPercentual || DEFAULT_ALERTS.limiarBroadcastPercentual,
+  };
 }
 
 function clamp(value: number, min: number, max: number): number {

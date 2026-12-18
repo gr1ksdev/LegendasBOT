@@ -48,6 +48,12 @@ func (r *RetentionRepository) DeleteOldBroadcastBatches(ctx context.Context, cut
 	return deleteInBatches(ctx, r.db, &models.BroadcastBatch{}, "created_at < ?", cutoff)
 }
 
+// DeleteOldBroadcastJobOutcomes apaga claims de desfecho antigos
+// (mesma retenção dos lotes: depois disso nenhum ack/replay volta).
+func (r *RetentionRepository) DeleteOldBroadcastJobOutcomes(ctx context.Context, cutoff time.Time) (int64, error) {
+	return deleteInBatches(ctx, r.db, &models.BroadcastJobOutcomeRecord{}, "created_at < ?", cutoff)
+}
+
 // DeleteOldAlertStates apaga estados de alerta vencidos (cooldown
 // máximo é de horas; chave de resumo é por dia).
 func (r *RetentionRepository) DeleteOldAlertStates(ctx context.Context, cutoff time.Time) (int64, error) {

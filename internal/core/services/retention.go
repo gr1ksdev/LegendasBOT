@@ -44,6 +44,7 @@ func (s *RetentionService) CleanupOnce(ctx context.Context, now time.Time) map[s
 		{"scheduled_posts", func() (int64, error) { return s.repo.DeleteFinishedScheduled(ctx, finishedCutoff) }},
 		{"votes", func() (int64, error) { return s.repo.DeleteOldVotes(ctx, votesCutoff) }},
 		{"broadcast_batches", func() (int64, error) { return s.repo.DeleteOldBroadcastBatches(ctx, finishedCutoff) }},
+		{"broadcast_job_outcomes", func() (int64, error) { return s.repo.DeleteOldBroadcastJobOutcomes(ctx, finishedCutoff) }},
 		{"admin_alert_states", func() (int64, error) {
 			return s.repo.DeleteOldAlertStates(ctx, now.AddDate(0, 0, -30))
 		}},

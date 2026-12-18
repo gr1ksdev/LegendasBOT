@@ -41,7 +41,11 @@ func (f *fakeBatchRepo) CreateBroadcastBatch(ctx context.Context, batch *models.
 	return nil
 }
 
-func (f *fakeBatchRepo) SetBroadcastBatchEnqueued(ctx context.Context, id string, enqueued int) error {
+func (f *fakeBatchRepo) GetBroadcastBatch(ctx context.Context, id string) (*models.BroadcastBatch, error) {
+	return nil, nil
+}
+
+func (f *fakeBatchRepo) SetBroadcastBatchDispatch(ctx context.Context, id string, total, enqueued, dispatchDiscarded int) error {
 	f.setCalls++
 	if f.setCalls <= f.failUntil {
 		return errors.New("db fora")
@@ -49,12 +53,12 @@ func (f *fakeBatchRepo) SetBroadcastBatchEnqueued(ctx context.Context, id string
 	return nil
 }
 
-// Erro do SetEnqueued é retentado e, persistindo, propagado —
-// não ignorado com o lote preso em -1.
-func TestSetBroadcastBatchEnqueuedRetry(t *testing.T) {
+// Erro do SetDispatch é retentado e, persistindo, propagado —
+// não ignorado com o lote preso em dispatching.
+func TestSetBroadcastBatchDispatchRetry(t *testing.T) {
 	repo := &fakeBatchRepo{failUntil: 2}
 	c := &UsersAdminController{container: Deps{AdminPanelRepo: repo}}
-	if err := c.setBroadcastBatchEnqueued(context.Background(), "lote", 3); err != nil {
+	if err := c.setBroadcastBatchDispatch(context.Background(), "lote", 3, 3, 0); err != nil {
 		t.Fatalf("deveria recuperar na retentativa: %v", err)
 	}
 	if repo.setCalls != 3 {
@@ -62,7 +66,7 @@ func TestSetBroadcastBatchEnqueuedRetry(t *testing.T) {
 	}
 	repo2 := &fakeBatchRepo{failUntil: 99}
 	c2 := &UsersAdminController{container: Deps{AdminPanelRepo: repo2}}
-	if err := c2.setBroadcastBatchEnqueued(context.Background(), "lote", 3); err == nil {
+	if err := c2.setBroadcastBatchDispatch(context.Background(), "lote", 3, 3, 0); err == nil {
 		t.Fatal("erro persistente deveria propagar")
 	}
 }

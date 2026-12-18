@@ -32,7 +32,7 @@ func setupAdminPanelTest(t *testing.T) (*gorm.DB, *repositories.AdminPanelReposi
 		&models.Separator{}, &models.CustomCaption{}, &models.CustomCaptionButton{},
 		&models.UserPostTemplate{}, &models.UserCaptionTemplate{}, &models.UserCaptionTemplateButton{},
 		&models.ServerConfig{}, &models.AdminAlertConfig{}, &models.AdminAlertState{},
-		&models.AdminBackupRecord{}, &models.BroadcastBatch{}, &models.AutoDeletePost{},
+		&models.AdminBackupRecord{}, &models.BroadcastBatch{}, &models.BroadcastJobOutcomeRecord{}, &models.AutoDeletePost{},
 		&models.ScheduledPost{}, &models.Vote{}, &models.UserEmojiAccess{}, &models.CustomEmoji{},
 		&models.ChannelEventDailySummary{},
 	)
@@ -41,7 +41,9 @@ func setupAdminPanelTest(t *testing.T) (*gorm.DB, *repositories.AdminPanelReposi
 	}
 	repo := repositories.NewAdminPanelRepository(db)
 	svc := NewAdminPanelService(repo,
-		func(ctx context.Context) (int64, int64, int64, error) { return 7, 2, 3, nil },
+		func(ctx context.Context) (QueueSnapshot, error) {
+			return QueueSnapshot{BroadcastPending: 4, ChannelPostPending: 3, DeadBroadcast: 2, DeadChannelPost: 3, DeadKnown: true, Available: true}, nil
+		},
 		func(ctx context.Context) (map[string][]json.RawMessage, map[string]int64, error) {
 			return map[string][]json.RawMessage{"broadcast": {json.RawMessage(`{"chat_id":1}`)}},
 				map[string]int64{"broadcast": 2, "channelpost": 3}, nil
@@ -85,10 +87,12 @@ func TestMonitoringSummaryAggregates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("summary: %v", err)
 	}
-	want := MonitoringSummary{PostsToday: 3, ErrorsToday: 2, ActiveChannelsToday: 3,
-		QueuePending: 7, DeadLettersBroadcast: 2, DeadLettersChannelPost: 3}
-	if summary != want {
-		t.Fatalf("summary = %+v, quer %+v", summary, want)
+	if summary.PostsToday != 3 || summary.ErrorsToday != 2 || summary.ActiveChannelsToday != 3 ||
+		summary.QueuePending != 7 || summary.QueueBroadcastPending != 4 ||
+		summary.QueueChannelPostPending != 3 || !summary.QueuesAvailable ||
+		summary.DeadLettersBroadcast == nil || *summary.DeadLettersBroadcast != 2 ||
+		summary.DeadLettersChannelPost == nil || *summary.DeadLettersChannelPost != 3 {
+		t.Fatalf("summary = %+v", summary)
 	}
 }
 
@@ -193,9 +197,9 @@ func TestAdminAlertsCooldownAndDedup(t *testing.T) {
 			t.Fatalf("alerta para chat errado: %d", msg.ChatID.ID)
 		}
 		markup, ok := msg.ReplyMarkup.(*telego.InlineKeyboardMarkup)
-		if !ok || len(markup.InlineKeyboard) == 0 ||
-			!strings.Contains(markup.InlineKeyboard[0][0].URL, "/admin/dash?tab=monitoramento") {
-			t.Fatalf("alerta sem botão Ver logs: %+v", msg.ReplyMarkup)
+		if !ok || len(markup.InlineKeyboard) == 0 || markup.InlineKeyboard[0][0].WebApp == nil ||
+			!strings.Contains(markup.InlineKeyboard[0][0].WebApp.URL, "/admin/dash?tab=monitoramento") {
+			t.Fatalf("alerta sem botão web_app Ver logs: %+v", msg.ReplyMarkup)
 		}
 	}
 

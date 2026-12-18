@@ -24,6 +24,11 @@ func (r *UserRepository) UpsertUser(ctx context.Context, user *models.User) erro
 		"first_name": clause.Column{Table: "excluded", Name: "first_name"},
 		"username":   clause.Column{Table: "excluded", Name: "username"},
 		"updated_at": clause.Column{Table: "excluded", Name: "updated_at"},
+		// broadcast_unreachable_at NÃO limpa aqui: UpsertUser roda
+		// em login na dashboard, evento de canal (MyChatMember) e
+		// cadastro por terceiro — nenhum prova que o usuário
+		// desbloqueou o bot. Só interação privada com o bot ou
+		// entrega direta limpa (AdminPanelService).
 	}
 	if user.LastName != "" {
 		updates["last_name"] = clause.Column{Table: "excluded", Name: "last_name"}

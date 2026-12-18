@@ -62,7 +62,7 @@ func setupAdminTest(t *testing.T) *adminTestEnv {
 	if err != nil {
 		t.Fatalf("sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.Channel{}, &models.ChannelEvent{}, &models.ServerConfig{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.Channel{}, &models.ChannelEvent{}, &models.ServerConfig{}, &models.BroadcastBatch{}, &models.BroadcastJobOutcomeRecord{}, &models.AutoDeletePost{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	for _, u := range []models.User{
@@ -82,7 +82,10 @@ func setupAdminTest(t *testing.T) *adminTestEnv {
 	}
 
 	userRepo := repositories.NewUserRepository(db)
+	adminPanelRepo := repositories.NewAdminPanelRepository(db)
 	deps := Deps{
+		AdminPanelRepo:      adminPanelRepo,
+		AdminPanelService:   services.NewAdminPanelService(adminPanelRepo, nil, nil),
 		BroadcastQueue:      container.NewBroadcastQueueWithClient(redisCli),
 		UserService:         services.NewUserService(userRepo),
 		ChannelService:      services.NewChannelService(repositories.NewChannelRepository(db), userRepo, repositories.NewSeparatorRepository(db), nil, nil),

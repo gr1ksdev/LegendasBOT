@@ -428,11 +428,16 @@ func (q *BroadcastQueue) ReplayDead(ctx context.Context, limit int) (int, error)
 		payload := ""
 		if err := json.Unmarshal([]byte(raw), &job); err != nil {
 			logger.WarnCtx(ctx, "APP", "Broadcast: dead-letter ilegível descartada no replay: %v", err)
+		} else if job.InvalidRaw != "" {
+			// Job que nasceu ilegível: replay reenviaria vazio.
+			logger.WarnCtx(ctx, "APP", "Broadcast: dead-letter de job inválido descartada no replay: %s", job.LastError)
 		} else {
 			job.ID = newBroadcastJobID()
 			// Replay sai do lote original: a conta
 			// deleted+failed == enqueued já tem o failed deste job;
 			// a exclusão do replay segue agendada, sem grupo.
+			// LastError/FailedAt anteriores são preservados até o
+			// próximo desfecho sobrescrever (motivo não some).
 			job.BroadcastID = ""
 			job.Attempts = 0
 			job.RateLimitWaits = 0

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -336,11 +338,56 @@ func noticeBroadcastID(actor int64, key string) string {
 	return "notice-" + noticeIdempotencyDigest(actor, key)
 }
 
-// setBroadcastBatchEnqueued grava o enqueued final com
-// retentativas: erro ignorado deixava o lote em -1 para sempre e
-// o evento agregado de exclusão nunca fechava. Persistindo o
-// erro, ele sobe para o cliente retentar com a mesma chave.
-func (c *UsersAdminController) setBroadcastBatchEnqueued(ctx context.Context, broadcastID string, enqueued int) error {
+// noticeDispatchFingerprint é o hash canônico do payload do
+// pedido (antes do staging: file_id muda a cada upload, o conteúdo
+// não). Retry com a mesma Idempotency-Key e fingerprint divergente
+// é recusado (409): completar o lote com outra mensagem/mídia/
+// alvo misturaria dois broadcasts numa conta só. Mídia de upload
+// entra pelo hash do conteúdo quando o leitor é seekable.
+func noticeDispatchFingerprint(notice NoticeRequest, media *channelpost.PublishMedia) string {
+	canonical := struct {
+		Message            string
+		Target             string
+		TargetID           int64
+		TargetIDs          []int64
+		ImageUrl           string
+		MediaType          string
+		DeleteAfterMinutes int
+		Buttons            [][3]string
+		MediaKind          string
+		MediaHash          string
+	}{
+		Message: notice.Message, Target: notice.Target, TargetID: notice.TargetID,
+		TargetIDs: notice.TargetIDs, ImageUrl: notice.ImageUrl, MediaType: notice.MediaType,
+		DeleteAfterMinutes: notice.DeleteAfterMinutes,
+	}
+	for _, b := range notice.Buttons {
+		canonical.Buttons = append(canonical.Buttons, [3]string{b.Text, b.Type, b.Value})
+	}
+	if media != nil {
+		canonical.MediaKind = media.Kind
+		canonical.MediaHash = media.Filename
+		if seeker, ok := media.Reader.(io.ReadSeeker); ok {
+			if pos, err := seeker.Seek(0, io.SeekCurrent); err == nil {
+				h := sha256.New()
+				if _, err := io.Copy(h, seeker); err == nil {
+					canonical.MediaHash = hex.EncodeToString(h.Sum(nil))
+				}
+				_, _ = seeker.Seek(pos, io.SeekStart)
+			}
+		}
+	}
+	raw, _ := json.Marshal(canonical)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// setBroadcastBatchDispatch grava o resultado final do dispatch
+// (total/enqueued/descartados) com retentativas: erro ignorado
+// deixava o lote em dispatching para sempre e nenhum fechamento
+// (lote/auto-delete) acontecia. Persistindo o erro, ele sobe para
+// o cliente retentar com a mesma chave.
+func (c *UsersAdminController) setBroadcastBatchDispatch(ctx context.Context, broadcastID string, total, enqueued, dispatchDiscarded int) error {
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -350,7 +397,7 @@ func (c *UsersAdminController) setBroadcastBatchEnqueued(ctx context.Context, br
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			}
 		}
-		if err = c.container.AdminPanelRepo.SetBroadcastBatchEnqueued(ctx, broadcastID, enqueued); err == nil {
+		if err = c.container.AdminPanelRepo.SetBroadcastBatchDispatch(ctx, broadcastID, total, enqueued, dispatchDiscarded); err == nil {
 			return nil
 		}
 		logger.WarnCtx(ctx, "API", "Erro ao gravar enqueued do lote %s (tentativa %d): %v", broadcastID, attempt+1, err)
@@ -403,12 +450,83 @@ func (c *UsersAdminController) SendNoticeAdminController(ctx *gin.Context) {
 		}
 	}
 	idempotencyKey := ctx.GetHeader("Idempotency-Key")
+	fingerprint := ""
+	if strings.TrimSpace(idempotencyKey) != "" {
+		fingerprint = noticeDispatchFingerprint(notice, media)
+	}
+	broadcastID := noticeBroadcastID(actorID(ctx), idempotencyKey)
 	duplicate, releaseIdempotency := claimNoticeIdempotency(reqCtx, actorID(ctx), idempotencyKey)
 	if duplicate {
+		// broadcastId só quando o lote existe de verdade; payload
+		// divergente na mesma chave é recusado mesmo no duplicado.
+		existingID := ""
+		if c.container.AdminPanelRepo != nil {
+			if batch, berr := c.container.AdminPanelRepo.GetBroadcastBatch(reqCtx, broadcastID); berr == nil && batch != nil {
+				if batch.DispatchFingerprint != "" && fingerprint != "" &&
+					batch.DispatchFingerprint != fingerprint {
+					ctx.Error(errors.New(http.StatusConflict,
+						"Idempotency-Key já usada com outro payload de broadcast"))
+					return
+				}
+				existingID = batch.ID
+			}
+		}
 		ctx.JSON(http.StatusOK, types.NewSuccessResponse(
-			dto.NoticeEnqueuedDTO{Enqueued: 0, Duplicate: true},
+			dto.NoticeEnqueuedDTO{Enqueued: 0, BroadcastID: existingID, Duplicate: true},
 			"Broadcast já enfileirado (Idempotency-Key repetida)"))
 		return
+	}
+
+	// Lote SEMPRE criado (com ou sem exclusão automática), antes
+	// do staging/dispatch para o worker já encontrar o
+	// broadcast_batches ao contar os desfechos e para o
+	// fingerprint travar payload divergente no retry. Sem
+	// repo/serviço do lote não há como fechar a conta:
+	// fail-closed antes de enfileirar, não broadcast órfão.
+	if c.container.AdminPanelRepo == nil || c.container.AdminPanelService == nil ||
+		(notice.DeleteAfterMinutes > 0 && c.container.AutoDeleteService == nil) {
+		releaseIdempotency()
+		ctx.Error(errors.Internal(fmt.Errorf("broadcast indisponível: lote/auto-delete não configurado")))
+		return
+	}
+	if err := c.container.AdminPanelRepo.CreateBroadcastBatch(reqCtx, &models.BroadcastBatch{
+		ID: broadcastID, ActorID: actorID(ctx), Target: notice.Target,
+		DeleteAfterMinutes:  notice.DeleteAfterMinutes,
+		DispatchFingerprint: fingerprint,
+		// -1 = dispatch em andamento: o lote só fecha com o
+		// enqueued final (desfechos == enqueued).
+		Enqueued: -1,
+		Status:   "dispatching",
+	}); err != nil {
+		logger.ErrorCtx(reqCtx, "API", "Erro ao criar lote de broadcast: %v", err)
+		releaseIdempotency()
+		ctx.Error(errors.Internal(err))
+		return
+	}
+	if fingerprint != "" {
+		// Retry após falha parcial: o lote já existia — payload
+		// divergente não completa o lote de outro pedido.
+		batch, berr := c.container.AdminPanelRepo.GetBroadcastBatch(reqCtx, broadcastID)
+		if berr != nil {
+			releaseIdempotency()
+			ctx.Error(errors.Internal(berr))
+			return
+		}
+		if batch != nil && batch.DispatchFingerprint != "" &&
+			batch.DispatchFingerprint != fingerprint {
+			releaseIdempotency()
+			ctx.Error(errors.New(http.StatusConflict,
+				"Idempotency-Key já usada com outro payload de broadcast"))
+			return
+		}
+		if batch != nil && batch.Status == "finished" {
+			// Dispatch anterior completou e o lote já fechou, mas a
+			// resposta se perdeu: duplicado honesto, sem reenviar.
+			ctx.JSON(http.StatusOK, types.NewSuccessResponse(
+				dto.NoticeEnqueuedDTO{Enqueued: 0, BroadcastID: batch.ID, Duplicate: true},
+				"Broadcast já enfileirado (Idempotency-Key repetida)"))
+			return
+		}
 	}
 
 	// Upload vira file_id via staging no chat privado do admin
@@ -428,65 +546,42 @@ func (c *UsersAdminController) SendNoticeAdminController(ctx *gin.Context) {
 		notice.ImageUrl = fileID
 	}
 
-	// Lote p/ exclusão automática: criado antes do dispatch para o
-	// worker já encontrar o broadcast_batches ao fechar as exclusões.
-	broadcastID := ""
-	if notice.DeleteAfterMinutes > 0 {
-		// Sem repo do lote ou sem serviço de auto-delete, a
-		// exclusão automática não tem como fechar a conta:
-		// fail-closed antes de enfileirar, não broadcast órfão.
-		if c.container.AdminPanelRepo == nil || c.container.AutoDeleteService == nil {
-			releaseIdempotency()
-			ctx.Error(errors.Internal(fmt.Errorf("exclusão automática indisponível: lote/auto-delete não configurado")))
-			return
-		}
-		broadcastID = noticeBroadcastID(actorID(ctx), idempotencyKey)
-		if err := c.container.AdminPanelRepo.CreateBroadcastBatch(reqCtx, &models.BroadcastBatch{
-			ID: broadcastID, ActorID: actorID(ctx), Target: notice.Target,
-			DeleteAfterMinutes: notice.DeleteAfterMinutes,
-			// -1 = dispatch em andamento: o lote só fecha com o
-			// enqueued final (deleted+failed == enqueued, A5).
-			Enqueued: -1,
-		}); err != nil {
-			logger.ErrorCtx(reqCtx, "API", "Erro ao criar lote de broadcast: %v", err)
-			releaseIdempotency()
-			ctx.Error(errors.Internal(err))
-			return
-		}
-	}
-
-	enqueued, err := c.dispatchNotice(reqCtx, notice, actorID(ctx), broadcastID, idempotencyKey)
-	if broadcastID != "" {
-		// Grava o enqueued final mesmo se o dispatch falhou no
-		// meio: jobs já enfileirados geram exclusões e o lote
-		// precisa fechar a conta delas. Erro aqui não é ignorado:
-		// sem o enqueued o lote nunca fecha.
-		if serr := c.setBroadcastBatchEnqueued(reqCtx, broadcastID, enqueued); serr != nil {
-			logger.ErrorCtx(reqCtx, "API", "Erro ao gravar enqueued do lote %s: %v", broadcastID, serr)
-			if err == nil {
-				err = errors.Internal(serr)
-			}
-		}
-		if c.container.AutoDeleteService != nil {
-			c.container.AutoDeleteService.MaybeRecordBroadcastAutoDelete(reqCtx, broadcastID, actorID(ctx))
-		}
-	}
+	result, err := c.dispatchNotice(reqCtx, notice, actorID(ctx), broadcastID, idempotencyKey)
+	enqueued := result.enqueued
 	if err != nil {
-		// Libera a chave sempre: com IDs de job/lote estáveis
-		// derivados da chave, o retry reenfileira só quem faltou
-		// (seen dedupa quem já entrou) em vez de duplicar — e
-		// falha individual de enqueue não queima a chave com
-		// destinatário perdido.
+		// Dispatch parcial/erro NÃO grava conta final nem fecha
+		// lote/auto-delete: o lote fica dispatching (enqueued=-1)
+		// e o retry com a mesma chave+payload completa quem
+		// faltou (IDs estáveis dedupam quem já entrou, desfechos
+		// já contados têm claim por job). Fechar com a conta
+		// parcial quebrava o retry e o evento de exclusão.
+		logger.ErrorCtx(reqCtx, "API", "Dispatch do broadcast %s incompleto (%d enfileirados): %v", broadcastID, enqueued, err)
 		releaseIdempotency()
 		ctx.Error(err)
 		return
 	}
+	if serr := c.setBroadcastBatchDispatch(reqCtx, broadcastID, result.total(), result.enqueued, result.discarded); serr != nil {
+		logger.ErrorCtx(reqCtx, "API", "Erro ao gravar dispatch do lote %s: %v", broadcastID, serr)
+		releaseIdempotency()
+		ctx.Error(errors.Internal(serr))
+		return
+	}
+	// Jobs podem já ter terminado durante o dispatch (ou nada foi
+	// enfileirado): fecha o lote/evento agora se for o caso.
+	c.container.AdminPanelService.FinishBroadcastBatchIfDone(reqCtx, broadcastID, actorID(ctx))
+	if c.container.AutoDeleteService != nil {
+		c.container.AutoDeleteService.MaybeRecordBroadcastAutoDelete(reqCtx, broadcastID, actorID(ctx))
+	}
 
+	// Log do enqueue intitulado "enfileirado" (não "enviado"): o
+	// desfecho final vem depois, no evento broadcast_finished.
 	c.audit(ctx, "broadcast_notice", "target:"+notice.Target,
-		map[string]any{"enqueued": enqueued, "delete_after_minutes": notice.DeleteAfterMinutes,
-			"broadcast_id": broadcastID, "media_type": notice.MediaType})
+		map[string]any{"title": "Broadcast enfileirado", "status": "enqueued",
+			"enqueued": enqueued, "total": result.total(), "discarded": result.discarded,
+			"delete_after_minutes": notice.DeleteAfterMinutes,
+			"broadcast_id":         broadcastID, "media_type": notice.MediaType})
 	ctx.JSON(http.StatusOK, types.NewSuccessResponse(
-		dto.NoticeEnqueuedDTO{Enqueued: enqueued},
+		dto.NoticeEnqueuedDTO{Enqueued: enqueued, BroadcastID: broadcastID},
 		fmt.Sprintf("Broadcast enfileirado para %d destinatário(s)", enqueued)))
 }
 
@@ -502,10 +597,20 @@ func (c *UsersAdminController) enqueueBroadcast(ctx context.Context, job contain
 	return nil
 }
 
+// noticeDispatchResult é a conta do dispatch: enfileirados e
+// descartados antes da fila (blacklist/inalcançável/desconhecido).
+// total = enqueued + discarded.
+type noticeDispatchResult struct {
+	enqueued  int
+	discarded int
+}
+
+func (r noticeDispatchResult) total() int { return r.enqueued + r.discarded }
+
 // dispatchNotice resolve os destinatários e enfileira um job por
-// destinatário, devolvendo quantos entraram na fila. Erro ao buscar
+// destinatário, devolvendo a conta do dispatch. Erro ao buscar
 // destinatários propaga (antes era engolido com cara de sucesso).
-func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice NoticeRequest, actor int64, broadcastID, idempotencyKey string) (int, error) {
+func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice NoticeRequest, actor int64, broadcastID, idempotencyKey string) (noticeDispatchResult, error) {
 	var buttons []container.BroadcastButton
 	for _, btn := range notice.Buttons {
 		buttons = append(buttons, container.BroadcastButton{
@@ -520,22 +625,45 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 
 	// Blacklist fora do broadcast (usuário bloqueado e canal de dono
 	// bloqueado). Falha ao carregar = aborta (fail-closed).
-	blocked, knownUsers, err := c.blacklistedUserIDs(ctx)
+	blocked, knownUsers, unreachable, err := c.blacklistedUserIDs(ctx)
 	if err != nil {
 		logger.ErrorCtx(ctx, "API", "Broadcast abortado: erro ao carregar blacklist: %v", err)
-		return 0, err
+		return noticeDispatchResult{}, err
+	}
+	// Canal inalcançável (erro permanente anterior) sai da massa
+	// igual ao usuário; leitura fresca do banco (cache de canal
+	// pode estar sem a marca). Erro = fail-closed nos alvos com
+	// canal.
+	unreachableChannels := map[int64]bool{}
+	if notice.Target == "channels" || notice.Target == "channel_ids" || notice.Target == "all" {
+		channels, cerr := c.container.ChannelService.GetAllChannels(ctx)
+		if cerr != nil {
+			logger.ErrorCtx(ctx, "API", "Broadcast abortado: erro ao carregar canais: %v", cerr)
+			return noticeDispatchResult{}, cerr
+		}
+		for _, channel := range channels {
+			if channel.BroadcastUnreachableAt != nil {
+				unreachableChannels[channel.ID] = true
+			}
+		}
 	}
 	skipped := 0
 	enqueued := 0
 	var enqueueErr error
-	enqueueTargets := func(ids []int64, text string) {
+	// Inalcançável (bloqueou/desativou) sai dos broadcasts em
+	// massa; target=single explícito ainda tenta (suporte pode
+	// ser o caminho de volta — entrega limpa a marca).
+	enqueueTargets := func(ids []int64, text string, excludeUnreachable bool) {
 		sent := make(map[int64]bool, len(ids))
 		for _, id := range ids {
 			if id == 0 || sent[id] {
+				// Duplicado/zero conta como descartado: total =
+				// enqueued + discarded fecha com o submetido.
+				skipped++
 				continue
 			}
 			sent[id] = true
-			if blocked[id] {
+			if blocked[id] || (excludeUnreachable && (unreachable[id] || unreachableChannels[id])) {
 				skipped++
 				continue
 			}
@@ -549,6 +677,9 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 				DeleteAfterMinutes: notice.DeleteAfterMinutes,
 				BroadcastID:        broadcastID,
 				ActorID:            actor,
+				// single é envio direto: entrega limpa a marca de
+				// inalcançável; massa não reativa.
+				Direct: notice.Target == "single",
 			}); err == nil {
 				enqueued++
 			} else if enqueueErr == nil {
@@ -563,7 +694,7 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 	// single/user_ids: só usuário registrado (ID arbitrário não
 	// recebe mensagem do bot via broadcast).
 	knownOnly := func(ids []int64) []int64 {
-		out := ids[:0]
+		out := make([]int64, 0, len(ids))
 		for _, id := range ids {
 			if !knownUsers[id] {
 				skipped++
@@ -575,9 +706,9 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 	}
 	switch notice.Target {
 	case "single":
-		enqueueTargets(knownOnly([]int64{notice.TargetID}), supportText)
+		enqueueTargets(knownOnly([]int64{notice.TargetID}), supportText, false)
 	case "user_ids":
-		enqueueTargets(knownOnly(append([]int64(nil), notice.TargetIDs...)), supportText)
+		enqueueTargets(knownOnly(append([]int64(nil), notice.TargetIDs...)), supportText, true)
 	case "channel_ids":
 		var allowed []int64
 		for _, channelID := range notice.TargetIDs {
@@ -594,11 +725,11 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 			}
 			allowed = append(allowed, channelID)
 		}
-		enqueueTargets(allowed, baseText)
+		enqueueTargets(allowed, baseText, true)
 	case "users":
 		users, err := c.container.UserService.GetAllUsersWithChannels(ctx)
 		if err != nil {
-			return 0, err
+			return noticeDispatchResult{}, err
 		}
 		ids := make([]int64, 0, len(users))
 		for _, user := range users {
@@ -608,11 +739,11 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 			}
 			ids = append(ids, user.UserId)
 		}
-		enqueueTargets(ids, baseText)
+		enqueueTargets(ids, baseText, true)
 	case "channels":
 		channels, err := c.container.ChannelService.GetAllChannels(ctx)
 		if err != nil {
-			return 0, err
+			return noticeDispatchResult{}, err
 		}
 		ids := make([]int64, 0, len(channels))
 		for _, channel := range channels {
@@ -622,15 +753,15 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 			}
 			ids = append(ids, channel.ID)
 		}
-		enqueueTargets(ids, baseText)
+		enqueueTargets(ids, baseText, true)
 	case "all":
 		users, err := c.container.UserService.GetAllUsersWithChannels(ctx)
 		if err != nil {
-			return 0, err
+			return noticeDispatchResult{}, err
 		}
 		channels, err := c.container.ChannelService.GetAllChannels(ctx)
 		if err != nil {
-			return 0, err
+			return noticeDispatchResult{}, err
 		}
 		ids := make([]int64, 0, len(users)+len(channels))
 		for _, user := range users {
@@ -647,8 +778,8 @@ func (c *UsersAdminController) dispatchNotice(ctx context.Context, notice Notice
 			}
 			ids = append(ids, channel.ID)
 		}
-		enqueueTargets(ids, baseText)
+		enqueueTargets(ids, baseText, true)
 	}
 	logSkippedBlacklisted(ctx, notice.Target, skipped)
-	return enqueued, enqueueErr
+	return noticeDispatchResult{enqueued: enqueued, discarded: skipped}, enqueueErr
 }

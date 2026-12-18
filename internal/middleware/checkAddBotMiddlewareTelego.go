@@ -107,6 +107,10 @@ func handleMyChatMemberTelego(ctx context.Context, b *telego.Bot, chatMember *te
 		ownerID = channel.OwnerID
 	}
 	recordBotMembershipEvent(ctx, c, chatMember, "bot_restored", ownerID)
+	// Bot voltou a ser admin: canal volta aos broadcasts em massa.
+	if c.AdminPanelService != nil {
+		c.AdminPanelService.ClearChannelBroadcastUnreachable(ctx, chatId)
+	}
 
 	logger.BotCtx(ctx, "Bot promovido a admin com sucesso no canal %d. Prosseguindo para convite.", chatId)
 	return true
