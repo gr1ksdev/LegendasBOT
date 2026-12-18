@@ -4,10 +4,11 @@ on:
   push:
     branches:
       - main
+      - dev
   workflow_dispatch:
 
 concurrency:
-  group: legendasbot-production
+  group: legendasbot-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -42,7 +43,8 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=latest
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=beta,enable=${{ github.ref_name == 'dev' }}
             type=sha,prefix=sha-
 
       - name: Build e Push
